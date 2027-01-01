@@ -21,7 +21,7 @@ runs:
         cache-dependency-path: package-lock.json
     - name: Node packages
       shell: bash
-      run: npm ci
+      run: npm ci --ignore-scripts
     - name: OpenScript runner bundle
       shell: bash
       run: npm run build:runner-embedded

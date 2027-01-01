@@ -20,6 +20,7 @@ mod attachments;
 mod bots;
 mod cards;
 mod directory;
+mod drawn_views;
 mod follow_ups;
 mod kept;
 pub(crate) mod live;

@@ -9,7 +9,7 @@ use crate::agent::conversations::store::{
 };
 use crate::agent::tools::testkit::{map, Kit};
 use crate::brokers::types::{Candle, Quote, Trade, Traded};
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 /// A conversation of `user`'s.
 fn chat(kit: &Kit, user: &str) -> Option<i64> {
@@ -66,17 +66,24 @@ async fn a_card_reads_what_the_agents_own_tool_reads() {
     assert_eq!(answer.as_of, 1_791_520_200.0);
 }
 
-/// The account is read again each time, in the mode that is on then.
+/// The account is read again each time, in the mode that is on then, and the
+/// line under the view says when it was the sandbox's.
 #[tokio::test]
 async fn an_account_read_is_never_an_earlier_one() {
     let kit = Kit::new();
-    let mode = |r: Result<ViewAnswer, ViewRefused>| {
-        r.map(|a| a.data["mode"].clone())
-            .unwrap_or_else(|r| panic!("{:?}", r))
-    };
-    assert_eq!(mode(ask(&kit, "positions", json!({})).await), "live");
-    kit.analyzer(true);
-    assert_eq!(mode(ask(&kit, "positions", json!({})).await), "analyze");
+    for (analyzer, mode, source) in [
+        (false, "live", "Positions"),
+        (true, "analyze", "Positions (sandbox)"),
+        (false, "live", "Positions"),
+    ] {
+        kit.analyzer(analyzer);
+        let answer = ask(&kit, "positions", json!({})).await;
+        let answer = answer.unwrap_or_else(|r| panic!("{:?}", r));
+        assert_eq!(
+            (&answer.data["mode"], answer.source.as_str()),
+            (&json!(mode), source)
+        );
+    }
 }
 
 /// A card in the chat of a bot that trades in the sandbox reads the sandbox
@@ -90,6 +97,8 @@ async fn a_card_of_a_sandbox_bot_reads_the_sandbox() {
             let answer = ask_in(&kit, bot, name).await;
             let answer = answer.unwrap_or_else(|r| panic!("{}: {:?}", name, r));
             assert_eq!(answer.data["mode"], mode, "{}", name);
+            let says_so = answer.source.ends_with(" (sandbox)");
+            assert_eq!(says_so, paper, "{}: {}", name, answer.source);
             assert_eq!(kit.account_calls().is_empty(), paper, "{}", name);
         }
     }
@@ -303,7 +312,7 @@ async fn the_choices_of_a_view_are_read_like_its_figures() {
 }
 
 /// Every entry names a tool its toolkit has, and none of them is a tool that
-/// waits for the trader's approval.
+/// changes something or waits for the trader's approval, not even sometimes.
 #[tokio::test]
 async fn every_read_names_a_tool_that_only_reads() {
     let kit = Kit::new();
@@ -312,8 +321,43 @@ async fn every_read_names_a_tool_that_only_reads() {
         let tools = (view.group.build)(&ctx);
         let tool = tools.iter().find(|t| t.spec().name == view.tool);
         let tool = tool.unwrap_or_else(|| panic!("{} names no tool", view.name));
-        assert!(!tool.spec().needs_approval, "{}", view.name);
+        let asks = tool.spec().needs_approval || tool.may_ask();
+        assert!(!asks && !tool.changes(&Map::new()), "{}", view.name);
     }
+}
+
+/// A market component of a view gets the card its tool draws in an answer.
+#[tokio::test]
+async fn a_market_component_gets_the_card_its_tool_draws() {
+    let kit = Kit::new();
+    kit.mock.set_quote(Quote {
+        symbol: "INFY".into(),
+        exchange: "NSE".into(),
+        ltp: 1520.5,
+        close: 1510.0,
+        ..Default::default()
+    });
+    let args = json!({"symbols": [{"symbol": "INFY", "exchange": "NSE"}], "mode": "Quote"});
+    let card = ask(&kit, "live_quotes", args).await;
+    let card = card.unwrap_or_else(|r| panic!("{:?}", r));
+    assert_eq!(card.data["kind"], "live_quotes");
+    assert!(card.data["spec"].to_string().contains("INFY"));
+    assert!(card.data["title"].is_string() && card.data["source"].is_string());
+}
+
+/// The payoff of the trader's own legs reads the position book, which a bot
+/// without the account tools may not; legs that are named do not.
+#[tokio::test]
+async fn a_payoff_of_open_positions_needs_the_account_tools() {
+    let kit = Kit::new();
+    let bot = json!({"name": "Desk", "toolkits": ["option_viz"]});
+    let refused = refusal(ask_in(&kit, bot, "payoff").await);
+    assert_eq!((refused.status, refused.state.as_str()), (403, "off"));
+    assert_eq!(
+        refused.message,
+        "Desk has its account tools off, so this view cannot read payoff from the account."
+    );
+    assert!(kit.account_calls().is_empty());
 }
 
 /// Nothing that writes can be named, nobody else's chat can be read, and a

@@ -1,17 +1,25 @@
-//! `POST /agent/api/view-data`: one read of a card in the trader's own
-//! conversation (the web's `blueprints/agent_views.py`). The body is
-//! `{conversation_id, tool, args}`, `tool` a name of
-//! [`crate::agent::views::registry`]; the answer is `{status, data, source,
-//! as_of, cached}`, or the trader's words for why it did not read, with its
-//! `state`.
+//! What a card in an answer asks the server (the web's
+//! `blueprints/agent_views.py`), in the trader's own conversation.
+//!
+//! - `POST /agent/api/view-data`: one read. The body is `{conversation_id,
+//!   tool, args}`, `tool` a name of [`crate::agent::views::registry`]; the
+//!   answer is `{status, data, source, as_of, cached}`, or the trader's
+//!   words for why it did not read, with its `state`.
+//! - `PUT /agent/api/views/{id}/{view}/state`: what the trader picked in a
+//!   view of that conversation, as `{state}`
+//!   ([`crate::agent::views::state`]).
 
-use super::{refused, AgentBody, Caller, ViewCaller};
+use super::{path_id, refused, AgentBody, Caller, ViewCaller, ViewStateCaller};
 use crate::agent::reply::Refusal;
-use crate::agent::views::read;
 use crate::agent::views::registry::ViewRefused;
+use crate::agent::views::{read, state};
 use crate::server::envelope::json_response;
 use crate::state::AppState;
-use axum::{extract::State, http::StatusCode, response::Response};
+use axum::{
+    extract::{OriginalUri, Path, State},
+    http::StatusCode,
+    response::Response,
+};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -45,5 +53,24 @@ pub async fn read(
             message,
             Some(json!({"state": state.as_str()})),
         )),
+    }
+}
+
+pub async fn save_state(
+    State(ctx): State<Arc<AppState>>,
+    Caller(caller): ViewStateCaller,
+    OriginalUri(uri): OriginalUri,
+    Path((id, view)): Path<(String, String)>,
+    AgentBody(body): AgentBody,
+) -> Response {
+    let id = match path_id(&id, uri.path()) {
+        Ok(id) => id,
+        Err(reply) => return *reply,
+    };
+    match state::save(&ctx, &caller.user, id, view, body.get("state")).await {
+        Ok(()) => json_response(StatusCode::OK, json!({"status": "success"})),
+        Err(ViewRefused {
+            status, message, ..
+        }) => refused(Refusal::new(status, message, None)),
     }
 }

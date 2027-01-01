@@ -67,8 +67,8 @@ describe('VizBlock', () => {
     // The OpenUI branch is a lazy import, and resolving it for the first time
     // pulls in the whole component library. Warming the module cache here
     // keeps that cost out of a per-test timeout.
-    await import('./OpenUiViz')
-  }, 30000)
+    await Promise.all([import('./StoredCardViz'), import('./OpenUiViz')])
+  }, 120_000)
 
   it('renders nothing, and says nothing, for a kind it does not know', () => {
     for (const kind of ['sankey', '', 'CANDLES', 'openui ', 'live', 'live_quote', 'SNAPSHOT']) {
@@ -90,6 +90,22 @@ describe('VizBlock', () => {
     // and is fetched only once a turn actually composes markup, so the block
     // arrives on the chunk rather than with the page.
     expect(await screen.findByText('Funds available')).toBeInTheDocument()
+  })
+
+  it('draws a view by its id, with the values picked in it (desktop)', async () => {
+    const program = [
+      '$tf = "D"',
+      'root = Col([pick, said])',
+      'pick = SegmentedControl($tf, [{value: "D", label: "Day"}, {value: "5m", label: "5 minutes"}])',
+      'said = Text("Candles of " + $tf)',
+    ].join('\n')
+    render(
+      <VizBlock
+        item={{ ...item(OPENUI_VIZ), spec: openUiSpec(program, '0123456789ab', { $tf: '5m' }) }}
+        conversationId={9}
+      />
+    )
+    expect(await screen.findByText('Candles of 5m')).toBeInTheDocument()
   })
 
   it('draws a snapshot, whose trend line reads in the chat the block is in', async () => {

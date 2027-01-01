@@ -56,3 +56,19 @@ pub fn premium(drawn: &[Frame]) -> Option<Value> {
         "notices": spec.get("notices").cloned().unwrap_or(json!([])),
     }))
 }
+
+/// The first card of `kind` a tool drew, as the page draws it; None when it
+/// drew none.
+pub fn card(drawn: Vec<Frame>, kind: &str) -> Option<Value> {
+    drawn.into_iter().find_map(|frame| match frame {
+        Frame::Viz {
+            kind: drawn,
+            spec,
+            title,
+            source,
+        } if drawn == kind => {
+            Some(json!({"kind": drawn, "spec": spec, "title": title, "source": source}))
+        }
+        _ => None,
+    })
+}

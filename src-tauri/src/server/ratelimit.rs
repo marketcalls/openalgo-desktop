@@ -67,6 +67,7 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
                     | Bucket::AgentStream
                     | Bucket::AgentTest
                     | Bucket::AgentViews
+                    | Bucket::AgentViewState
                     | Bucket::AlertTest
                     | Bucket::ChartSyncSave
                     | Bucket::ChartSyncSummary
@@ -141,6 +142,8 @@ pub enum Bucket {
     /// The reads the cards of an answer make (web `VIEW_DATA_RATE_LIMIT`,
     /// 300 per minute), apart from the other Agent routes.
     AgentViews,
+    /// What the trader picks in a view, kept with the answer.
+    AgentViewState,
     /// An alert channel's test message (web `TEST_RATE_LIMIT` in
     /// `blueprints/alert_channels.py`, 5 per minute): a real send to a real
     /// account.
@@ -182,6 +185,7 @@ impl Bucket {
             Bucket::AgentStream => (30, Duration::from_secs(60)),
             Bucket::AgentTest => (12, Duration::from_secs(60)),
             Bucket::AgentViews => (300, Duration::from_secs(60)),
+            Bucket::AgentViewState => (60, Duration::from_secs(60)),
             Bucket::AlertTest => (5, Duration::from_secs(60)),
             Bucket::ChartSyncSave | Bucket::ChartSyncState | Bucket::DeviceWatchlists => {
                 (60, Duration::from_secs(60))

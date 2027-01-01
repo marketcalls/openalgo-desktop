@@ -415,6 +415,22 @@
       },
       "needs_approval": false
     },
+    "render_ui": {
+      "description": "Render a view: cards, tables, charts and live market components.\nBind what OpenAlgo or a connector set to Allow can read with Query;\nmarket components fetch their own prices. Never type a price, a\ncandle or anything worked out from them, volume, open interest, a\nGreek, P&L or an account figure. Literal numbers, such as a\nshareholding from the web, come from a page this turn's web steps\nreturned, cited in WebSources, or from the operator or your own\nworking, labelled as typed. Read its guide first.\n\nSeveral calls draw several views, in order. Ordinary answers stay markdown.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "markup": {
+            "type": "string",
+            "description": "The whole OpenUI Lang program, starting with\n``root = Dashboard([...])`` or ``root = Col([...])``. Query\ndefaults hold no figures. Send it alone, unfenced."
+          }
+        },
+        "required": [
+          "markup"
+        ]
+      },
+      "needs_approval": false
+    },
     "ask_trader": {
       "description": "Ask the trader when the choice is theirs and neither their words nor a tool settle it: which instrument or expiry, how much, which plan. Ask everything in one call, with the likely answers as options; they may also answer in their own words. Your turn ends with this call. Never ask what a tool can tell you, nor to approve an order: placing one asks.",
       "parameters": {
@@ -665,6 +681,26 @@
         ]
       },
       "needs_approval": false
+    },
+    "read_ui_guide": {
+      "description": "Read a guide to drawing in this chat before your first call of the tools it covers in a conversation, and again once its text has left it. Topics: openui, the OpenUI Lang that render_ui takes for a root = Col( view and the reads a view can make; dashboard, the charts, KPIs and tables render_ui takes for a root = Dashboard( view.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "topic": {
+            "type": "string",
+            "enum": [
+              "openui",
+              "dashboard"
+            ]
+          }
+        },
+        "required": [
+          "topic"
+        ],
+        "additionalProperties": false
+      },
+      "needs_approval": false
     }
   },
   "toolkits": [
@@ -685,6 +721,22 @@
       ]
     },
     {
+      "key": "openui",
+      "class": "OpenUiToolkit",
+      "module": "services.agent.tools.openui",
+      "order": 46,
+      "surfaces": [
+        "chat",
+        "chart",
+        "voice"
+      ],
+      "requires": [],
+      "description": "Render a card of general data: bar, line, area and pie charts, tables, metric callouts. The model composes the markup, so never prices.",
+      "tools": [
+        "render_ui"
+      ]
+    },
+    {
       "key": "ask",
       "class": "AskToolkit",
       "module": "services.agent.tools.ask",
@@ -697,6 +749,24 @@
       "description": "Ask the trader questions with their likely answers as buttons. The turn ends with the questions and their answer is their next message.",
       "tools": [
         "ask_trader"
+      ]
+    },
+    {
+      "key": "skills",
+      "class": "SkillsToolkit",
+      "module": "services.agent.tools.skills",
+      "order": 58,
+      "surfaces": [
+        "chat",
+        "chart"
+      ],
+      "requires": [
+        "skills"
+      ],
+      "description": "Read the instructions and reference pages of the skills turned on.",
+      "tools": [
+        "get_skill_instructions",
+        "get_skill_reference"
       ]
     },
     {
@@ -747,6 +817,22 @@
       "description": "Name a switch that keeps an ability off, with a button to its page. Changes no setting.",
       "tools": [
         "show_setting"
+      ]
+    },
+    {
+      "key": "ui_guide",
+      "class": "guide_toolkit",
+      "module": "services.agent.engines.bridge_tools",
+      "order": 1000,
+      "surfaces": [
+        "chat",
+        "chart",
+        "voice"
+      ],
+      "requires": [],
+      "description": "",
+      "tools": [
+        "read_ui_guide"
       ]
     }
   ]

@@ -227,6 +227,21 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - Ask for a comparison, a ranking or a trend of what the Agent read, and it
   shows the rows as a view. A value the broker did not send is marked as
   missing.
+- **Ask for a dashboard, and the Agent puts one together**: figures, tables,
+  charts, live prices and option chains in one view, with lists to change the
+  symbol, expiry or candle size. The view then reads again from OpenAlgo, with
+  no new question. What you pick is there when you open the conversation again.
+  - A view only reads. It places no order, and its buttons only write into the
+    message box: you read the text and send it, and an order still waits for
+    your approval.
+  - The line under a view says where its figures come from, and when they are
+    your sandbox's. Numbers the Agent typed itself are marked "Numbers typed by
+    the assistant", and a dashboard with a typed price or profit is refused.
+  - Where a value is missing, the total is left open. It is not counted as zero.
+- **There are no maps in a view.** The maps at hand show Gilgit, Skardu,
+  Muzaffarabad and Aksai Chin outside India. The Agent ranks countries, states
+  and cities with their figures instead.
+- Cards in your earlier conversations open as before.
 - Save a card as a PNG or a PDF.
 - The Agent finds the near-month future of a commodity or currency by name, and
   can chart the last trading sessions you ask for.

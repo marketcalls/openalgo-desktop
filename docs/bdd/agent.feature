@@ -3285,3 +3285,380 @@ Feature: The Agent and the chart Assistant
     When the Agent draws open interest by strike
     Then that option has no bar
     And the answer has no total, no put-call ratio and no highest strike
+
+  # Source: src/components/agent/viz/StoredCardViz.tsx
+  # Test: src/components/agent/viz/StoredCardViz.test.tsx "shows all it showed then"
+  # Test: src/lib/agent/storedCards.test.ts "has a stored card of every component"
+  @FR-AI-145
+  Scenario: A chat of an earlier version is opened
+    Given an answer that version 1.0.16 drew as a card with a table and a chart
+    When the trader opens that chat in this version
+    Then the card shows the same table and the same chart
+    And the figures are the stored ones
+
+  # Source: src/components/agent/viz/StoredCardViz.tsx
+  # Test: src/components/agent/viz/StoredCardViz.test.tsx "shows a part no version ever had as its words, under a sentence"
+  # Test: src/components/agent/viz/StoredCardViz.test.tsx "shows a card that fails while it is drawn as text"
+  @FR-AI-145
+  Scenario: A part of an old card cannot be drawn
+    Given an answer with a card of which one part cannot be drawn
+    When the trader opens that chat
+    Then the words of that part are shown as text
+    And a sentence says that it is shown as text
+
+  # Source: src/components/agent/viz/DataViewCard.tsx
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "opens on its chart and offers the stored rows in the library Table"
+  # Test: src/components/agent/viz/DataViewCard.test.tsx "goes back to its chart from the table"
+  @FR-AI-146
+  Scenario: The trader looks at the rows behind a chart
+    Given a ranking of five holdings shown as bars
+    When the trader chooses the table
+    Then the same five rows are shown with the same figures
+    And nothing is read from the broker again
+
+  # Source: src/components/agent/viz/DataViewCard.tsx
+  # Test: src/components/agent/viz/DataViewCard.fallback.test.tsx "when the library throws while drawing, and says so in the console"
+  # Test: src/components/agent/viz/DataViewCard.fallback.test.tsx "when the chart chunk fails to load"
+  @FR-AI-146
+  Scenario: The chart of a view cannot be drawn
+    Given a view whose chart cannot be drawn
+    When the Agent shows it
+    Then the rows are shown in its place
+    And a sentence says that the chart could not be drawn
+
+  # Source: src-tauri/src/agent/openui/check.rs
+  # Test: src-tauri/src/agent/openui/tests.rs "every_view_is_answered_as_the_web_answers_it"
+  # Test: src-tauri/src/agent/tools/openui/tests.rs "a_view_reaches_the_page_and_not_the_model"
+  @FR-AI-147
+  Scenario: The Agent answers with a view
+    Given the trader asks for an option chain with its open interest
+    When the Agent draws a view for it
+    Then the view is shown in the answer
+    And its figures are read from OpenAlgo, not written by the model
+
+  # Source: src-tauri/src/agent/openui/check.rs
+  # Test: src-tauri/src/agent/tools/openui/tests.rs "what_is_refused_draws_nothing"
+  # Test: src-tauri/src/agent/openui/tests.rs "every_view_is_answered_as_the_web_answers_it"
+  @FR-AI-147
+  Scenario Outline: A view that is not shown
+    Given the model writes a view with <part>
+    When the view is checked
+    Then nothing of it is shown
+    And the Agent is told what to change
+
+    Examples:
+      | part                                         |
+      | a part that does not exist                   |
+      | a read that OpenAlgo does not list           |
+      | an action that writes                        |
+      | a script, a link or a picture                |
+      | parts inside each other more than 64 deep    |
+
+  # Source: src/components/agent/viz/OpenUiViz.tsx
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "reruns its Query when a picker changes, with no new answer"
+  @FR-AI-147
+  Scenario: The trader changes a control
+    Given a view with candles of NIFTY and a list of candle sizes
+    When the trader picks another candle size
+    Then the view reads the candles of that size
+    And no new question is sent to the model
+
+  # Source: src-tauri/src/agent/views/registry.rs
+  # Test: src-tauri/src/agent/views/registry.rs "the_reads_here_are_the_ones_the_page_and_the_guide_know"
+  # Test: src-tauri/src/agent/views/tests.rs "every_read_names_a_tool_that_only_reads"
+  @FR-AI-148
+  Scenario: What a view can read
+    Given the list of reads the model is told about
+    Then the server answers each of them with the same arguments
+    And it answers no other
+
+  # Source: src/lib/agent/viewData.ts
+  # Test: src/lib/agent/viewData.test.ts "wait until the view is on screen, and a closed view reads nothing"
+  # Test: src/lib/agent/viewData.test.ts "subscribe on the first read, tick from the cache and release on unmount"
+  @FR-AI-148
+  Scenario: A view that is not on the screen
+    Given a view with live prices
+    When the trader scrolls it off the screen
+    Then it asks the server for nothing
+    And it takes no more live prices once the chat is left
+
+  # Source: src/lib/agent/viewData.ts
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "keeps a view whose read failed on screen and says why, with no figure in its place"
+  # Test: src/lib/agent/viewData.test.ts "keeps the last figures through a passing failure, marked stale"
+  @FR-AI-148
+  Scenario: A read of a view fails
+    Given a view whose read of positions fails
+    When the view is shown
+    Then no figure stands in the place of the positions
+    And the line under the view says why
+
+  # Source: src/lib/agent/viewActions.ts
+  # Test: src/lib/agent/viewActions.test.ts "fills an order request and never more"
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "puts @ToAssistant, Form values and @FillOrderTicket in the composer and opens nothing"
+  @FR-AI-149
+  Scenario: A button that suggests an order
+    Given a view with a button to buy 75 of a NIFTY call
+    When the trader clicks it
+    Then the message box holds the request as a sentence
+    And nothing is sent and no order is placed
+
+  # Source: src/lib/agent/viewActions.ts
+  # Test: src/lib/agent/viewActions.test.ts "refuses"
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "sends %s to the view route only, as a read of this chat, and orders nothing"
+  @FR-AI-149
+  Scenario: A button that tries more
+    Given a view with a button that names an order tool or a web address
+    When the trader clicks it
+    Then nothing happens
+
+  # Source: src/lib/agent/viewGuard.ts
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "is shown as text in every part that takes a word, written or read"
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "lets no URL leave the browser, whether the model wrote it or a read did"
+  @FR-AI-150
+  Scenario: A text that holds a script or a link
+    Given a read that returned a text with a script, a picture and a link
+    When a view shows that text
+    Then it is shown as plain text
+    And nothing in it runs, loads or opens
+
+  # Source: src-tauri/src/agent/openui/check.rs
+  # Test: src-tauri/src/agent/openui/tests.rs "a_program_made_to_be_slow_or_deep_is_answered_quickly"
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "nested 20,000 levels deep under %s leaves the page standing"
+  @FR-AI-150
+  Scenario: A view made to be too large
+    Given a view of very many parts inside each other
+    When it is checked
+    Then it is refused within a second
+    And the page stays usable if such a view is opened
+
+  # Source: src/lib/agent/writtenFigures.ts
+  # Test: src/lib/agent/writtenFigures.test.ts "src-tauri/tests/fixtures/agent/typed_figures.json"
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "says the numbers were typed when the markup holds them, and not for a label"
+  @FR-AI-151
+  Scenario: Figures the model typed
+    Given a view with a table of figures the model wrote itself
+    When it is shown
+    Then the line under it says that the figures were typed by the model
+
+  # Source: src-tauri/src/agent/openui/figures.rs
+  # Test: src-tauri/src/agent/openui/tests.rs "every_view_is_answered_as_the_web_answers_it"
+  @FR-AI-151
+  Scenario: A price the model typed
+    Given a dashboard that shows a price the model wrote itself
+    When the view is checked
+    Then it is not shown
+    And the Agent is told to read the price
+
+  # Source: vite/viewLanguage.ts
+  # Test: src/components/agent/viz/OpenUiViz.missing.test.tsx "shows no total, average, smallest or largest of it, and those of the whole column"
+  # Test: src/components/agent/viz/OpenUiViz.missing.test.tsx "shows no total of a read that failed"
+  @FR-AI-151
+  Scenario: A view works a total out over a gap
+    Given an option chain in which one put has no open interest reported
+    When a view adds up the open interest of the calls and of the puts
+    Then the total of the calls is shown
+    And no total is shown for the puts
+
+  # Source: src-tauri/src/agent/views/read.rs
+  # Test: src-tauri/src/agent/views/tests.rs "a_card_of_a_sandbox_bot_reads_the_sandbox"
+  # Test: src-tauri/src/agent/views/tests.rs "an_account_read_is_never_an_earlier_one"
+  @FR-AI-151
+  Scenario: A view of the sandbox's positions
+    Given a bot that trades in the sandbox while OpenAlgo is Live
+    When a view in its chat shows the open positions
+    Then the line under the view says "Positions (sandbox)"
+    And the same view in the chat of a bot that trades Live says "Positions"
+
+  # Source: src-tauri/src/agent/openui/web_pages.rs
+  # Test: src-tauri/src/agent/openui/tests.rs "a_view_cites_only_pages_the_turn_has_seen"
+  # Test: src-tauri/src/agent/tools/openui/tests.rs "a_view_names_the_pages_this_turn_opened"
+  @FR-AI-152
+  Scenario: A view names a web page
+    Given the Agent opened a page of the central bank in this turn
+    When a view names that page as its source
+    Then the page is listed under the view with its site, title and address
+    And a page that was not returned or opened in this turn is refused
+
+  # Source: src/lib/agent/webSources.ts
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "loads no favicon, image or page for a cited page, and reads nothing"
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "opens a cited page on a click, in a new tab with no opener and no referrer"
+  @FR-AI-152
+  Scenario: The trader opens a named page
+    Given a view that names a web page
+    Then nothing of that page is loaded
+    When the trader clicks it
+    Then it opens in the browser
+
+  # Source: src-tauri/src/agent/views/state.rs
+  # Test: src-tauri/src/agent/views/state.rs "picked_values_are_kept_with_their_own_view"
+  # Test: src/components/agent/viz/OpenUiViz.test.tsx "keeps a picked value with its view and starts from it after a reload"
+  @FR-AI-153
+  Scenario: A chat with a changed view is opened again
+    Given the trader picked another candle size in a view
+    When the chat is opened again
+    Then the view shows that candle size
+
+  # Source: src-tauri/src/agent/views/state.rs
+  # Test: src-tauri/src/agent/views/state.rs "only_a_view_of_the_traders_own_chat_keeps_them"
+  # Test: src-tauri/src/agent/views/state.rs "what_is_no_picked_value_is_refused"
+  @FR-AI-153
+  Scenario Outline: What is not kept
+    Given a request to keep <what>
+    When it is received
+    Then nothing is stored
+
+    Examples:
+      | what                                  |
+      | values for a chat of somebody else    |
+      | values for a view the chat has not    |
+      | a list or a text of 201 characters    |
+      | 49 values                             |
+
+  # Source: src-tauri/src/agent/run/recorder.rs
+  # Test: src-tauri/src/agent/run/recorder.rs "the_first_eight_views_of_an_answer_are_kept"
+  # Test: src-tauri/src/agent/tools/openui/tests.rs "each_call_draws_a_view_of_its_own"
+  @FR-AI-154
+  Scenario: An answer with several views
+    Given an answer that drew two views
+    When the chat is opened again
+    Then both are shown, each on its own, in the same order
+
+  # Source: src-tauri/src/agent/run/recorder.rs
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_and_a_question_in_one_answer_are_both_shown_and_kept"
+  @FR-AI-154
+  Scenario: A view and a question in one answer
+    Given an answer that draws a view and asks the trader which symbol to go on with
+    When the chat is opened again
+    Then the view is shown and the question still has its buttons
+
+  # Source: src-tauri/src/agent/openui/budget.rs
+  # Test: src-tauri/src/agent/openui/tests.rs "what_a_program_multiplies_is_refused_before_it_is_made"
+  # Test: src-tauri/tests/it/agent_view_bounds.rs
+  @FR-AI-155
+  Scenario Outline: A short program that stands for very much
+    Given a view that <repeats>
+    When it is checked
+    Then it is refused before any of it is made
+    And the Agent is told that it reuses its lists and names in too many places
+
+    Examples:
+      | repeats                                       |
+      | joins one long text to itself again and again |
+      | uses a wide list by name in very many places  |
+
+  # Source: vite/viewLanguage.ts
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "draws none of it and says so: %s"
+  # Test: src/components/agent/viz/OpenUiViz.hostile.test.tsx "keeps a picked text that would double with each click at its last length"
+  @FR-AI-155
+  Scenario: A view that grows too large with what was read or picked
+    Given a view that passed the check
+    When what it draws would pass the limit
+    Then nothing of it is drawn
+    And the view says that it could not be drawn
+
+  # Source: vite/viewLanguage.ts
+  # Test: src/components/agent/viz/OpenUiViz.missing.test.tsx "leaves the total and the average of the column open, and adds up the whole one"
+  @FR-AI-156
+  Scenario: A dashboard table with a gap in one column
+    Given an option chain in which one put has no open interest reported
+    When a dashboard shows it in a table with totals
+    Then the total of the calls is shown
+    And the total of the puts is left open
+
+  # Source: vite/viewLanguage.ts
+  # Test: src/components/agent/viz/OpenUiViz.missing.test.tsx "says the shares and the total leave it out: %s"
+  # Test: src/components/agent/viz/OpenUiViz.missing.test.tsx "draws no running total over it: %s"
+  @FR-AI-156
+  Scenario: A dashboard chart over a gap
+    Given the same option chain
+    When a dashboard draws the puts as shares of a whole
+    Then the chart names the strike that is left out
+    When it draws them as steps that add up
+    Then it is not drawn, and the strike without a value is named
+
+  # Source: src-tauri/src/agent/openui/check.rs
+  # Test: src-tauri/src/agent/openui/tests.rs "a_map_is_refused_and_named_to_no_model"
+  # Test: src/lib/agent/openuiLibrary.test.ts "has nothing left that only a map would need, and says what to draw instead"
+  @FR-AI-157
+  Scenario: The Agent asks for a map
+    Given a trader who asks where a company's exports go
+    When the Agent writes a view with a map of the world
+    Then no view is shown
+    And the Agent is told to rank the countries or list them in a table
+
+  # Source: src/components/agent/viz/MapRows.tsx
+  # Test: src/components/agent/viz/OpenUiViz.maps.test.tsx "of the %s by country or state is its rows, and no shape"
+  @FR-AI-157
+  Scenario: A map that reaches the page
+    Given an answer with a view that holds a map with figures for India and Nepal
+    When the trader opens the chat
+    Then its card says that maps are not shown in OpenAlgo Desktop
+    And India and Nepal are ranked below it with their figures
+
+  # Source: vite/viewLanguage.ts
+  # Test: src/lib/agent/viewMaps.test.ts "are not in a build with the plugin, nor is a map"
+  # Test: src/lib/agent/viewMaps.test.ts "fail the build when anything brings them back"
+  @FR-AI-157
+  Scenario: The app is built without a file of borders
+    Given a chart library that brings maps of the world and of the United States
+    When the app is built
+    Then no map and no file of a country's borders is in it
+    And a build that would hold one fails
+
+  # Source: src-tauri/src/agent/views/state.rs
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_above_a_summary_or_a_fresh_start_still_reads_and_keeps_picks"
+  @FR-AI-158
+  Scenario Outline: A view above a divider of the chat
+    Given a chat whose first answer drew a view
+    When the trader has <done>
+    Then the view still reads its figures
+    And a candle size picked in it is kept with that answer
+
+    Examples:
+      | done                                   |
+      | the earlier turns summarised           |
+      | started fresh in the same chat         |
+      | started fresh and taken the start back |
+
+  # Source: src-tauri/src/agent/views/read.rs
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_reads_for_an_archived_bot_and_for_the_builtin_one_after_a_delete"
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_view_reads_nothing_for_a_bot_that_cannot_be_read"
+  @FR-AI-158
+  Scenario Outline: A view in the chat of a bot that is put away
+    Given a view in the chat of a bot without account tools
+    When that bot <is>
+    Then the view reads the positions as <whom>
+
+    Examples:
+      | is             | whom                                                      |
+      | is archived    | that bot, which may not, and says that its tools are off  |
+      | is deleted     | the built-in bot, whose chat it is now                    |
+      | cannot be read | nobody, and no broker is asked                            |
+
+  # Source: src/lib/agent/viewActions.ts
+  # Test: src/pages/agent/AgentChat.views.test.tsx "waits in the box for the trader (the chat answers: %s)"
+  # Test: src/pages/agent/AgentChat.views.test.tsx "goes under a waiting message being edited, which stays taken back"
+  @FR-AI-159
+  Scenario Outline: A button of a view while the chat is busy
+    Given a view with a button that asks for more
+    And <busy>
+    When the trader presses the button
+    Then its words are in the message box, under what was there
+    And nothing is sent, goes into the answer or waits until the trader sends it
+
+    Examples:
+      | busy                                          |
+      | an answer is being written                    |
+      | a waiting message is being edited in the box  |
+
+  # Source: src/components/agent/viz/OpenUiViz.tsx
+  # Test: src/pages/agent/AgentChat.views.test.tsx "stays picked when a message is taken into the answer that drew it"
+  # Test: src-tauri/src/agent/chat/tests/drawn_views.rs "a_message_taken_in_keeps_the_pages_and_an_answer_after_it_does_not"
+  # Test: src-tauri/src/agent/run/recorder.rs "the_answer_after_a_message_taken_in_keeps_eight_views_of_its_own"
+  @FR-AI-159
+  Scenario: A message taken into an answer that drew a view
+    Given an answer that is still being written and has drawn a view
+    And a candle size the trader picked in it
+    When a message of the trader's is taken into the answer
+    Then the view stays above the message with the candle size picked
+    And the choice is kept with the answer that drew it

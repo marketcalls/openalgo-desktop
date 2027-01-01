@@ -54,7 +54,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Build the pages the server serves
         # Debug builds read dist/ from disk (src-tauri/src/server/spa.rs).
         run: npx vite build

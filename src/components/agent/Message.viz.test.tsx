@@ -87,7 +87,7 @@ describe('Message visualizations', () => {
   beforeAll(async () => {
     // See VizBlock.test.tsx: the OpenUI branch is a lazy import, and the first
     // resolution pulls in the whole component library.
-    await import('./viz/OpenUiViz')
+    await import('./viz/StoredCardViz')
   }, 30000)
 
   it('puts a block between the prose that came before it and after it', async () => {

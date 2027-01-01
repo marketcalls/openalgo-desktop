@@ -71,6 +71,9 @@ impl WebTool {
             return failure(o.provider, &p);
         }
         self.shared.budget.record(&ctx.app).await;
+        for source in &o.citations {
+            self.shared.run.cite(&source.url);
+        }
         let payload = Answer {
             ok: true,
             provider: o.provider,

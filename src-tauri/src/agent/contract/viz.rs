@@ -259,20 +259,23 @@ mod tests {
         assert!(sink.drain().is_empty());
     }
 
+    fn view(markup: &str) -> Frame {
+        Frame::Ui {
+            delta: markup.into(),
+            view: String::new(),
+            pages: Vec::new(),
+        }
+    }
+
     #[test]
     fn an_undrained_sink_keeps_only_the_newest() {
         let sink = VizSink::new();
         for i in 0..(MAX_SINK_ENTRIES + 3) {
-            sink.emit_frame(
-                "ui",
-                Frame::Ui {
-                    delta: i.to_string(),
-                },
-            );
+            sink.emit_frame("ui", view(&i.to_string()));
         }
         let frames = sink.drain();
         assert_eq!(frames.len(), MAX_SINK_ENTRIES);
-        assert_eq!(frames[0], Frame::Ui { delta: "3".into() });
+        assert_eq!(frames[0], view("3"));
     }
 
     /// The fifth chart of an answer is left out and said so; a data tool's
@@ -337,7 +340,7 @@ mod tests {
     fn no_sink_draws_nothing_and_says_so() {
         let sink = VizSink::none();
         assert!(!sink.is_present() && VizSink::new().is_present());
-        assert!(!sink.emit_frame("ui", Frame::Ui { delta: "x".into() }));
+        assert!(!sink.emit_frame("ui", view("x")));
         assert!(sink.drain().is_empty());
         assert_eq!(
             no_sink_message("chart"),

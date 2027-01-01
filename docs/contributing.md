@@ -113,7 +113,7 @@ starts the feed server; `dev_server` does not):
 ```bash
 git clone https://github.com/marketcalls/openalgo-desktop.git
 cd openalgo-desktop
-npm ci
+npm ci                 # .npmrc: no package runs a script of its own here
 ```
 
 ### Ports

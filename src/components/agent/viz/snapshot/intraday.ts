@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { readView, type ViewAnswer } from '@/lib/agent/viewData'
+import { readView, type ViewAnswer } from '@/lib/agent/viewRead'
 import { asNumber, asRecord } from '../spec'
 
 /** How long one intraday series is reused before it is read again. */

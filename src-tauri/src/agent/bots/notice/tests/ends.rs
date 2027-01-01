@@ -190,6 +190,16 @@ async fn what_changes_while_the_model_answers_holds() {
         within("the pass to end", held.pass).await.unwrap();
         assert_eq!(notes(&h), "");
         assert_eq!(memory_of(&h, Some(bot)).notes, "");
+        // Nor is the chat marked as read, for whoever answers it next.
+        let conn = h.ctx().sqlite.conn().unwrap();
+        let read: Option<i64> = conn
+            .query_row(
+                "SELECT noticed_through FROM ag_conversation WHERE id = ?1",
+                [held.chat.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(read, None);
     }
 }
 
