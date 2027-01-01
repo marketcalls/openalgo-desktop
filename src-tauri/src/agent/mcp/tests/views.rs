@@ -104,7 +104,7 @@ async fn a_view_reads_a_tool_set_to_allow_and_asks_for_it_once_a_minute() {
     assert_eq!(first.source, "Acme (connector) search_notes");
     assert!(!first.cached);
     let asked = json!({"name": "search_notes", "arguments": {"query": "SBIN"}});
-    assert_eq!(sent(&d.server), [asked.clone()]);
+    assert_eq!(sent(&d.server), [asked]);
 
     d.t.clock.advance(chrono::Duration::seconds(5));
     let again = notes(&d, chat).await.unwrap();
