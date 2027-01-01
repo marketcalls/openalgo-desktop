@@ -2,7 +2,7 @@ name: CI
 
 # Job graph
 #
-#   rust-lint --> rust-test (ubuntu x64, ubuntu arm64, macos, windows) --+
+#   rust-lint --> rust-test (ubuntu x64, ubuntu arm64, macos, windows x2) --+
 #             \-> rust-test (windows-11-arm)  (ci-ok needs it; tauri-build does not)
 #             \-> rust-coverage (line-coverage ratchet, a gate)           |
 #   frontend (biome, tsc, vite build) -----------------------------------+--> tauri-build (6 targets)
@@ -94,7 +94,7 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
   rust-test:
-    name: rust-test (${{ matrix.os }})
+    name: rust-test (${{ matrix.os }}${{ matrix.parts > 1 && format(', part {0} of {1}', matrix.part, matrix.parts) || '' }})
     needs: rust-lint
     runs-on: ${{ matrix.os }}
     # Cold DuckDB (bundled C++) + SQLite builds take 20-40 minutes, longest on
@@ -109,7 +109,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+        # Windows runs the tests on two machines, half each: every test
+        # starts a process and opens a data folder of its own, about three
+        # times as slow there as on Linux. 9,358 tests took 107 minutes
+        # (run 53091612886), 9,745 took 139 and did not fit in the job (run
+        # 53096613268). test_release_workflow.py checks that the parts of a
+        # system are all there.
+        include:
+          - { os: ubuntu-22.04, part: 1, parts: 1 }
+          - { os: ubuntu-22.04-arm, part: 1, parts: 1 }
+          - { os: macos-latest, part: 1, parts: 1 }
+          - { os: windows-latest, part: 1, parts: 2 }
+          - { os: windows-latest, part: 2, parts: 2 }
     env:
       # RUSTFLAGS replaces .cargo/config.toml's rustflags, so Windows repeats
       # its static C runtime and the tests run the build that ships. ARM64
@@ -150,11 +161,13 @@ jobs:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
         working-directory: src-tauri
-        run: cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci
+        run: cargo nextest run --locked --all-targets --partition count:${{ matrix.part }}/${{ matrix.parts }} --config-file ../.github/nextest.toml --profile ci
       - name: Doc tests (nextest does not run them)
+        if: matrix.part != 2
         working-directory: src-tauri
         run: cargo test --locked --doc
       - name: KEY-01 keys without the OS keychain, on this system
+        if: matrix.part != 2
         # Maintainer decision 2026-10-13: no OS keychain on any platform
         # (macOS Keychain, Windows Credential Manager, Linux Secret Service
         # alike). The key vault's acceptance tests by name,
@@ -179,7 +192,7 @@ jobs:
         # reason. Windows has no /dev/fd or ps, so there it checks the
         # registrations and tasks only. It runs even when the full suite
         # failed, so the measurement is always in the log.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != 2 }}
         working-directory: src-tauri
         run: >-
           cargo nextest run --locked --lib --config-file ../.github/nextest.toml
@@ -202,7 +215,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rust-test-junit-${{ matrix.os }}
+          name: rust-test-junit-${{ matrix.os }}-${{ matrix.part }}
           path: |
             src-tauri/target/nextest/ci/junit.xml
             src-tauri/target/nextest/key01/junit.xml
@@ -224,6 +237,11 @@ jobs:
     # tests and a cache save included (run 44056867081); this job's own
     # cold time is not measured yet, so it gets the 240-minute ceiling.
     timeout-minutes: 240
+    strategy:
+      matrix:
+        # All the tests on one machine; rust-test halves them for x64 Windows.
+        include:
+          - { part: 1, parts: 1 }
     env:
       # RUSTFLAGS replaces .cargo/config.toml's rustflags, so the static C
       # runtime is repeated and the tests run the build that ships.
@@ -244,8 +262,9 @@ jobs:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
         working-directory: src-tauri
-        run: cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci
+        run: cargo nextest run --locked --all-targets --partition count:${{ matrix.part }}/${{ matrix.parts }} --config-file ../.github/nextest.toml --profile ci
       - name: KEY-01 keys without the OS keychain, on this system
+        if: matrix.part != 2
         # Maintainer decision 2026-10-13: no OS keychain on any platform
         # (macOS Keychain, Windows Credential Manager, Linux Secret Service
         # alike). The key vault's acceptance tests by name,
@@ -270,7 +289,7 @@ jobs:
         # reason. Windows has no /dev/fd or ps, so there it checks the
         # registrations and tasks only. It runs even when the full suite
         # failed, so the measurement is always in the log.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != 2 }}
         working-directory: src-tauri
         run: >-
           cargo nextest run --locked --lib --config-file ../.github/nextest.toml
