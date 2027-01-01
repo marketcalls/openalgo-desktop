@@ -27,9 +27,11 @@ use super::address::same_server;
 use super::headers::{secret_name, Credentials, Given, Header};
 use super::modules;
 use super::oauth::record::{self, Record, Stored};
+use super::oauth::words;
 use super::permissions::{all_accepted, Permission, Permissions};
 use super::registry::{Connector, McpServerSpec, Source};
 use super::saved_tools::with_accepted;
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::conversations::store::stamp;
 use crate::agent::models::{error_kind, secrets};
 use crate::agent::reply::Refusal;
@@ -90,7 +92,7 @@ impl AuthMethod {
 /// One connector as it was saved at one moment: its row and that row's
 /// `config_rev`. A module's server has row 0 whether it has a row yet or
 /// not: it cannot be deleted, so its key is never taken again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Version {
     pub row: i64,
     pub revision: i64,
@@ -348,40 +350,62 @@ fn save_record(
         .map_err(|_| Refusal::new(500, NOT_SAVED, None).into())
 }
 
-/// Put a sign-in the trader just made in place of the one the connector has,
-/// or only forget that one; it is answered. Another sign-in may be another
-/// account, so the connector's revision moves: an approval given for the one
-/// before is not sent for this one, and an answer still running ends there.
+/// Put a sign-in the trader just made, begun under `began`, in place of the
+/// one the connector has.
 pub fn put_sign_in(
     app: &AppState,
-    key: &str,
-    version: Version,
-    sign_in: Option<&Record>,
-) -> std::result::Result<Option<Record>, Refusal> {
-    write(app, "sign in to", |conn| {
-        let row = custom(conn, key, "signed in to")?;
-        if row.version() != version {
-            return Err(Refusal::new(409, CHANGED, None).into());
-        }
-        let before = record::load(conn, &app.security, key, &row.url).record();
-        match sign_in {
-            Some(record) if record.url != row.url => {
-                return Err(Refusal::new(409, CHANGED, None).into())
-            }
-            Some(record) => {
-                save_record(app, conn, key, record)?;
-            }
-            None => record::forget(conn, key)?,
-        }
-        conn.execute(
-            "UPDATE ag_mcp_server
-                SET tested_rev = CASE WHEN tested_rev = config_rev THEN config_rev + 1 END,
-                    config_rev = config_rev + 1, updated_at = ?2
-              WHERE key = ?1",
-            params![key, stamp(app.now())],
-        )?;
-        Ok(before)
+    began: Began,
+    (key, version): (&str, Version),
+    sign_in: &Record,
+) -> std::result::Result<(), Refusal> {
+    write_given(app, began, "sign in to", |conn| {
+        exchange_sign_in(app, conn, (key, version), Some(sign_in)).map(|_| ())
     })
+}
+
+/// Forget the sign-in a connector has, and answer it. `kept` is what of it
+/// the next one uses again.
+pub fn take_sign_in(
+    app: &AppState,
+    at: (&str, Version),
+    kept: Option<&Record>,
+) -> std::result::Result<Option<Record>, Refusal> {
+    write(app, "sign out of", |conn| {
+        exchange_sign_in(app, conn, at, kept)
+    })
+}
+
+/// The one sign-in for the other. Another sign-in may be another account, so
+/// the connector's revision moves: an approval given for the one before is
+/// not sent for this one, and an answer still running ends there.
+fn exchange_sign_in(
+    app: &AppState,
+    conn: &Connection,
+    (key, version): (&str, Version),
+    sign_in: Option<&Record>,
+) -> std::result::Result<Option<Record>, Failure> {
+    let row = custom(conn, key, "signed in to")?;
+    if row.version() != version {
+        return Err(Refusal::new(409, CHANGED, None).into());
+    }
+    let before = record::load(conn, &app.security, key, &row.url).record();
+    match sign_in {
+        Some(record) if record.url != row.url => {
+            return Err(Refusal::new(409, CHANGED, None).into())
+        }
+        Some(record) => {
+            save_record(app, conn, key, record)?;
+        }
+        None => record::forget(conn, key)?,
+    }
+    conn.execute(
+        "UPDATE ag_mcp_server
+            SET tested_rev = CASE WHEN tested_rev = config_rev THEN config_rev + 1 END,
+                config_rev = config_rev + 1, updated_at = ?2
+          WHERE key = ?1",
+        params![key, stamp(app.now())],
+    )?;
+    Ok(before)
 }
 
 /// Save a renewed sign-in over the one it was renewed from; `None`, and
@@ -487,6 +511,29 @@ fn write<T>(
     done.map_err(|failure| failure.refusal(action))
 }
 
+/// [`write`] of what was given under one login of the app: a sign-in, or a
+/// key the trader entered, tried at its server in between. Nothing is saved
+/// once the app signed out, was locked or has another login; none of them can
+/// come between the last look and the commit.
+fn write_given<T>(
+    app: &AppState,
+    began: Began,
+    action: &str,
+    work: impl FnOnce(&Connection) -> std::result::Result<T, Failure>,
+) -> std::result::Result<T, Refusal> {
+    let gone = || words::conflict(words::SIGNED_OUT_MEANWHILE);
+    let given = |conn: &Connection| -> std::result::Result<T, Failure> {
+        let done = work(conn)?;
+        match began.is_current(app) {
+            true => Ok(done),
+            false => Err(gone().into()),
+        }
+    };
+    began
+        .save(app, || write(app, action, given))
+        .unwrap_or_else(|| Err(gone()))
+}
+
 /// A test's outcome as it is saved.
 #[derive(Debug, Clone, Default)]
 pub struct Tested {
@@ -562,8 +609,13 @@ fn as_json<T: serde::Serialize>(value: &T) -> String {
 /// Save a new connector that has just passed its test, switched on, its
 /// header values and its test with it. Its tools are accepted as they are:
 /// the trader has just named that server.
-pub fn create(app: &AppState, draft: &Draft, tested: &Tested) -> std::result::Result<(), Refusal> {
-    write(app, "add", |conn| {
+pub fn create(
+    app: &AppState,
+    began: Began,
+    draft: &Draft,
+    tested: &Tested,
+) -> std::result::Result<(), Refusal> {
+    write_given(app, began, "add", |conn| {
         room_for(conn, &draft.key)?;
         let names: Vec<&str> = draft
             .headers
@@ -793,8 +845,13 @@ fn keep_to_their_server(row: &Row, edit: &Edit) -> std::result::Result<(), Refus
 /// again, unless the edit is `proven`; a new address forgets what the old
 /// server listed and said and every Allow (`Permissions::elsewhere`), and
 /// takes no saved header value to another server.
-pub fn update(app: &AppState, key: &str, edit: &Edit) -> std::result::Result<(), Refusal> {
-    write(app, "edit", |conn| {
+pub fn update(
+    app: &AppState,
+    began: Began,
+    key: &str,
+    edit: &Edit,
+) -> std::result::Result<(), Refusal> {
+    write_given(app, began, "edit", |conn| {
         let row = custom(conn, key, "edited")?;
         if row.version() != edit.version {
             return Err(Refusal::new(409, CHANGED, None).into());

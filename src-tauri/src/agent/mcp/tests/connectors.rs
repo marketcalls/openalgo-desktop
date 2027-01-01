@@ -3,6 +3,7 @@
 //! for every address ([`super::desk`]).
 
 use super::desk::{acme, desk, key, names, object, other_key, wants, HEADER, OTHER_URL, URL};
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::contract::tool::{Capabilities, Surface};
 use crate::agent::mcp::adding::{self, off_runtime};
 use crate::agent::mcp::errors::Kind;
@@ -178,8 +179,9 @@ async fn at_most_twenty_are_kept() {
         auth_method: AuthMethod::None,
         sign_in: None,
     };
+    let began = Began::now(&d.t.ctx);
     for n in 0..store::MAX_CUSTOM {
-        store::create(&d.t.ctx, &draft(n), &Tested::default()).unwrap();
+        store::create(&d.t.ctx, began, &draft(n), &Tested::default()).unwrap();
     }
     let refused = d.add(acme()).await.unwrap_err();
     assert_eq!(refused.status, 409);
@@ -188,7 +190,7 @@ async fn at_most_twenty_are_kept() {
         d.server.seen.lock().is_empty(),
         "told before it is contacted"
     );
-    let full = store::create(&d.t.ctx, &draft(99), &Tested::default());
+    let full = store::create(&d.t.ctx, began, &draft(99), &Tested::default());
     assert_eq!(
         full.unwrap_err().status,
         409,
@@ -667,7 +669,7 @@ async fn a_name_taken_again_is_another_connector() {
                     message: "Not reached yet.".into(),
                     ..Tested::default()
                 };
-                store::create(&app, &draft, &tested).unwrap();
+                store::create(&app, Began::now(&app), &draft, &tested).unwrap();
             }
             server.default_reply(seen)
         }),

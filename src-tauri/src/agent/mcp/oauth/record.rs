@@ -56,7 +56,7 @@ impl Why {
 
 #[derive(Clone)]
 pub struct Record {
-    stamp: String,
+    pub(super) stamp: String,
     /// The connector's address, as it is saved.
     pub url: String,
     pub issuer: String,

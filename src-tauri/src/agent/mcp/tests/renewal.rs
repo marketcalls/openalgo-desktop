@@ -8,11 +8,13 @@ use super::desk::{acme, object, OTHER_URL};
 use super::permissions::{agent_tools, turn};
 use super::service::{gives, signing, token, Signing};
 use super::toolkit::payload;
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::contract::frames::Frame;
 use crate::agent::mcp::errors::{Kind, McpError};
 use crate::agent::mcp::headers::Credentials;
-use crate::agent::mcp::oauth::record::{self, Stored};
+use crate::agent::mcp::oauth::record::{self, Stored, Tokens};
 use crate::agent::mcp::oauth::tokens;
+use crate::agent::mcp::store::{self, AuthMethod, Edit, Proven, Tested};
 use crate::agent::mcp::{adding, manage};
 use crate::agent::outbound::fake::Answer;
 use crate::security::Secret;
@@ -195,6 +197,113 @@ async fn a_sign_out_during_a_renewal_wins() {
     assert_eq!(ended, [token("refresh", 1), token("refresh", 2)]);
     assert_eq!(s.state(), "needs_sign_in");
     assert!(renewals(&s).len() == 1 && app.agent.mcp().renewals().is_idle());
+}
+
+/// "Acme" moved to another address, with a sign-in made there whose access is
+/// about to end as well.
+fn moved(s: &Signing, to: &str) -> Edit {
+    let row = s.d.connector("acme").row.unwrap();
+    let mut made = saved(s).unwrap();
+    made.url = to.to_string();
+    made.tokens = Some(Tokens {
+        access: token("access", 8).into(),
+        refresh: Some(token("refresh", 8).into()),
+        ..made.tokens.unwrap()
+    });
+    Edit {
+        version: row.version(),
+        title: row.title,
+        url: made.url.clone(),
+        description: row.description,
+        use_for: row.use_for,
+        headers: Vec::new(),
+        auth: Some((AuthMethod::Browser, Some(made))),
+        proven: Some(Proven {
+            tested: Tested {
+                ok: true,
+                ..Tested::default()
+            },
+            enabled: true,
+        }),
+    }
+}
+
+/// The trader moves the connector and signs in there while the access of the
+/// old address is being renewed. The renewal ends with what was there before
+/// it, good for another minute: it is not for the new server, and not used at
+/// the old one any more either.
+#[tokio::test]
+async fn a_renewal_is_shared_by_one_sign_in_only() {
+    let slow = Answer::none().after(Duration::from_millis(600));
+    let s = held(vec![slow, gives(3, 3600)]).await;
+    later(&s, 3600 - 60);
+    let app = &s.d.t.ctx;
+    let (before, other) = (s.d.connector("acme").spec, s.http.url("/other"));
+    let moving = async {
+        until_asked(&s, 2).await;
+        store::update(app, Began::now(app), "acme", &moved(&s, &other)).unwrap();
+        *s.takes.lock() = token("access", 3);
+        lists(&s).await
+    };
+    let (old, listed) = tokio::join!(tokens::access(app, &before), moving);
+    assert!(listed.unwrap() > 0);
+    assert_eq!(renewals(&s), [token("refresh", 1), token("refresh", 8)]);
+    let seen = s.d.server.seen.lock();
+    let sent: Vec<&str> = seen
+        .iter()
+        .filter(|r| r.url == other)
+        .map(|r| r.headers["Authorization"].as_str())
+        .collect();
+    let expected = format!("Bearer {}", token("access", 3));
+    assert!(
+        !sent.is_empty() && sent.iter().all(|a| *a == expected),
+        "{:?}",
+        sent
+    );
+    assert_eq!(old.unwrap_err().kind, Kind::Changed);
+}
+
+/// Access that is good for another minute is not used after a sign-out.
+#[tokio::test]
+async fn what_is_left_of_the_access_ends_with_a_sign_out() {
+    let s = held(vec![Answer::none().after(Duration::from_millis(300))]).await;
+    later(&s, 3600 - 60);
+    let (app, spec) = (&s.d.t.ctx, s.d.connector("acme").spec);
+    let out = async {
+        until_asked(&s, 2).await;
+        tokens::sign_out(app, &spec).await.unwrap();
+    };
+    let (given, ()) = tokio::join!(tokens::access(app, &spec), out);
+    assert_eq!(given.unwrap_err().kind, Kind::Changed);
+}
+
+/// A renewal the database does not take is good for this one time, and only
+/// for the connector as it was.
+#[tokio::test]
+async fn a_renewal_that_could_not_be_saved_is_for_the_same_connector_only() {
+    for changed in [false, true] {
+        let s = held(vec![gives(2, 3600).after(Duration::from_millis(300))]).await;
+        later(&s, 3600);
+        let (app, spec) = (&s.d.t.ctx, s.d.connector("acme").spec);
+        let full = async {
+            until_asked(&s, 2).await;
+            let conn = app.sqlite.conn().unwrap();
+            conn.execute_batch(
+                "CREATE TRIGGER no_room BEFORE INSERT ON ag_secret
+                 BEGIN SELECT RAISE(ABORT, 'the disk is full'); END;",
+            )
+            .unwrap();
+            if changed {
+                conn.execute("UPDATE ag_mcp_server SET config_rev = config_rev + 1", [])
+                    .unwrap();
+            }
+        };
+        let (given, ()) = tokio::join!(tokens::access(app, &spec), full);
+        match changed {
+            false => assert_eq!(given.unwrap().expose(), token("access", 2)),
+            true => assert_eq!(given.unwrap_err().kind, Kind::Changed),
+        }
+    }
 }
 
 /// Access the connector's server turned away is renewed once; what it turns

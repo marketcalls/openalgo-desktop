@@ -98,7 +98,8 @@ function OwnClientFields({
   update,
   disabled,
   callback,
-}: FieldsProps & { callback: string | null }) {
+  tokenHost,
+}: FieldsProps & { callback: string | null; tokenHost: string | null }) {
   const idId = useId()
   const secretId = useId()
   const auto = draft.method === 'auto'
@@ -130,6 +131,11 @@ function OwnClientFields({
           />
         </div>
       </div>
+      {tokenHost ? (
+        <p className="text-xs text-muted-foreground">
+          OpenAlgo sends them only to <span className="font-mono break-all">{tokenHost}</span>.
+        </p>
+      ) : null}
       {callback && !auto ? (
         <p className="text-xs text-muted-foreground">
           Its return address (redirect URI) at the service has to be{' '}
@@ -201,6 +207,11 @@ export function McpSignInMethodFields({
         </div>
       ) : null}
 
+      {offer?.sign_in_refused ? (
+        <p role="alert" className="text-sm text-loss">
+          {offer.sign_in_refused}
+        </p>
+      ) : null}
       {draft.method === 'oauth' && offer?.provider ? (
         <p className="text-xs text-muted-foreground">
           You sign in at {offer.provider} in your browser. OpenAlgo keeps the sign-in encrypted and
@@ -216,6 +227,7 @@ export function McpSignInMethodFields({
           update={update}
           disabled={disabled}
           callback={offer?.callback ?? null}
+          tokenHost={offer?.token_host ?? null}
         />
       ) : null}
 

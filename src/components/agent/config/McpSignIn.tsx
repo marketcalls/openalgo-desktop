@@ -26,7 +26,7 @@ export function McpSignInProgress({ title, signIn }: { title: string; signIn: Mc
     <div className="space-y-2 rounded-md border border-border bg-muted/40 p-3">
       <p role="status" className="text-sm">
         {returned
-          ? `${flow.provider} signed you in. Connect ${title} with that sign-in?`
+          ? `${flow.provider} signed you in. Connect ${title} with that sign-in? OpenAlgo then sends the sign-in code to ${flow.token_host} and gets the access there.`
           : `The sign-in page of ${flow.provider} opened in your browser. Sign in and allow OpenAlgo there, then come back here.`}
       </p>
       {flow.authorization_url ? (

@@ -255,6 +255,10 @@ export interface McpProbe {
   client_credentials: boolean
   /** The host the trader signs in at. */
   provider: string | null
+  /** The host that gets the code, or a client ID and secret, and gives the access. */
+  token_host: string | null
+  /** Why the sign-in the server describes is not used. */
+  sign_in_refused: string | null
   /** OpenAlgo's return address, which an OAuth client of the trader's has to name. */
   callback: string | null
   /** The server's own name, else its host. */
@@ -302,6 +306,8 @@ export interface McpSignInStatus {
   authorization_url: string | null
   /** The host the trader signs in at. */
   provider: string
+  /** The host the code goes to once the trader presses Connect. */
+  token_host: string
   message: string | null
 }
 
@@ -621,6 +627,8 @@ export async function probeMcpServer(url: string): Promise<McpProbe> {
     registration: raw.registration === true,
     client_credentials: raw.client_credentials === true,
     provider: textOrNull(raw.provider),
+    token_host: textOrNull(raw.token_host),
+    sign_in_refused: textOrNull(raw.sign_in_refused),
     callback: textOrNull(raw.callback),
     name: text(raw.name) || text(raw.host),
   }
@@ -639,6 +647,7 @@ function signInFrom(body: unknown): McpSignInStatus {
     state: SIGN_IN_STATES.find((state) => state === raw.state) ?? 'failed',
     authorization_url: signInPageLink(textOrNull(raw.authorization_url)),
     provider: text(raw.provider),
+    token_host: text(raw.token_host),
     message: textOrNull(raw.message),
   }
 }

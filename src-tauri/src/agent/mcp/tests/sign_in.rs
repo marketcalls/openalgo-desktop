@@ -5,14 +5,28 @@
 
 use super::desk::object;
 use super::service::{asked_of, form_of, id_of, signing, token, Signing, ABOUT, METADATA, OWNER};
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::mcp::adding;
 use crate::agent::mcp::oauth::flow::{self, Arrived, Back};
 use crate::agent::mcp::oauth::{record, words};
+use crate::agent::mcp::store;
+use crate::agent::mcp::testing::respond;
 use crate::agent::models::secrets;
 use crate::agent::outbound::fake::Answer;
+use crate::security::Unlocked;
+use crate::state::AppState;
 use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+fn sign_in_of(s: &Signing) -> record::Record {
+    let app = &s.d.t.ctx;
+    let conn = app.sqlite.conn().unwrap();
+    let held = record::load(&conn, &app.security, "acme", &s.url()).record();
+    held.unwrap()
+}
 
 fn sealed(s: &Signing) -> Option<String> {
     let app = &s.d.t.ctx;
@@ -319,6 +333,172 @@ async fn a_service_cannot_lead_openalgo_astray() {
     s.says(json!({"revocation_endpoint": "https://elsewhere.example.com/revoke"}));
     s.signed_in().await;
     assert!(!sealed(&s).unwrap().contains("elsewhere"));
+}
+
+/// The connector's server names a page the trader knows and an address of its
+/// own that gives the access: the code would go there with its verifier. It is
+/// refused before anything is registered or opened, and both are named.
+#[tokio::test]
+async fn the_page_and_the_address_of_the_access_are_one_service() {
+    let s = signing().await;
+    let known = "https://accounts.google.com/o/oauth2/v2/auth";
+    let apart = words::two_services("accounts.google.com", "127.0.0.1");
+    s.says(json!({"authorization_endpoint": known}));
+    assert_eq!(s.begin().await.unwrap_err().message(), apart);
+    // Also where only a client ID and a secret would go there.
+    s.says(json!({"authorization_endpoint": known,
+                  "code_challenge_methods_supported": null,
+                  "grant_types_supported": ["client_credentials"]}));
+    let app = &s.d.t.ctx;
+    let client = json!({"id": "my-app", "secret": "not-a-real-word"});
+    let form = s.form(json!({"auth_method": "auto", "client": client}));
+    assert_eq!(adding::add(app, &form).await.unwrap_err().message(), apart);
+    let url = object(json!({"url": s.url()}));
+    let found = adding::probe(app, &url, Some(s.back())).await.unwrap();
+    assert_eq!(
+        (&found["detected"], &found["sign_in_refused"]),
+        (&json!("header"), &json!(apart))
+    );
+    s.says(json!({"registration_endpoint": "https://elsewhere.example.com/register"}));
+    assert_eq!(
+        s.begin().await.unwrap_err().message(),
+        words::two_registrations("127.0.0.1", "elsewhere.example.com")
+    );
+    for path in ["/register", "/token"] {
+        assert!(s.http.seen_at(path).is_empty(), "{}", path);
+    }
+    assert!(s.d.sealed().is_empty());
+}
+
+/// The window before Connect names where the code goes, and so does the form a
+/// client secret is entered in.
+#[tokio::test]
+async fn the_host_that_gets_the_code_is_named() {
+    let s = signing().await;
+    let url = object(json!({"url": s.url()}));
+    let found = adding::probe(&s.d.t.ctx, &url, None).await.unwrap();
+    assert_eq!(
+        (&found["token_host"], &found["sign_in_refused"]),
+        (&json!("127.0.0.1"), &Value::Null)
+    );
+    let begun = s.begin().await.unwrap();
+    assert_eq!(begun["token_host"], "127.0.0.1");
+    assert_eq!(s.status(id_of(&begun))["token_host"], "127.0.0.1");
+}
+
+/// The app is locked and opened again, which may be by somebody else.
+fn relogin(app: &AppState) {
+    app.security.lock();
+    app.security.install(&Unlocked::random().unwrap());
+}
+
+/// The next time the connector's server is asked, the app is locked while it
+/// answers.
+fn locked_while_asked(s: &Signing) {
+    let (app, once) = (s.d.t.ctx.clone(), AtomicBool::new(false));
+    s.d.server.on(
+        "initialize",
+        respond(move |server, seen| {
+            if !once.swap(true, Ordering::SeqCst) {
+                relogin(&app);
+            }
+            server.default_reply(seen)
+        }),
+    );
+}
+
+fn ended(s: &Signing) -> Vec<String> {
+    let forms = s.forms("/revoke").into_iter();
+    forms.filter_map(|mut f| f.remove("token")).collect()
+}
+
+/// A sign-in, a client's access and a key that were given under one login of
+/// the app are not saved after a lock, and what was given is ended.
+#[tokio::test]
+async fn nothing_given_before_a_lock_is_saved_after_it() {
+    let s = signing().await;
+    let begun = s.begin().await.unwrap();
+    locked_while_asked(&s);
+    let refused = s.through(&begun).await.unwrap_err();
+    assert_eq!(refused.message(), words::SIGNED_OUT_MEANWHILE);
+    assert_eq!(ended(&s), [token("refresh", 1)]);
+    assert!(s.d.sealed().is_empty());
+    assert!(crate::agent::mcp::manage::require(&s.d.t.ctx, "acme").is_err());
+
+    for form in [
+        json!({"auth_method": "auto", "client": {"id": "my-app", "secret": "not-a-real-word"}}),
+        json!({"auth_method": "header", "headers": {"X-Key": "not-a-real-key"}}),
+    ] {
+        let s = signing().await;
+        s.says(json!({"grant_types_supported": ["client_credentials"]}));
+        locked_while_asked(&s);
+        let app = &s.d.t.ctx;
+        s.d.server.on(
+            "tools/list",
+            respond(|server, seen| server.default_reply(seen)),
+        );
+        let refused = adding::add(app, &s.form(form.clone())).await.unwrap_err();
+        assert_eq!(refused.message(), words::SIGNED_OUT_MEANWHILE, "{}", form);
+        assert!(s.d.sealed().is_empty());
+        let given = s.http.seen_at("/token").len();
+        assert_eq!(ended(&s).len(), given, "{}", form);
+    }
+}
+
+/// The same for a connector that is there already: it keeps what it had.
+#[tokio::test]
+async fn a_lock_keeps_a_saved_connector_as_it_was() {
+    let s = signing().await;
+    s.signed_in().await;
+    let app = &s.d.t.ctx;
+    let connector = s.d.connector("acme");
+    let was = connector.spec.version;
+
+    // At the last moment, between the answer and the save.
+    let (began, held) = (Began::now(app), sign_in_of(&s));
+    relogin(app);
+    let refused = store::put_sign_in(app, began, ("acme", was), &held).unwrap_err();
+    assert_eq!(refused.message(), words::SIGNED_OUT_MEANWHILE);
+
+    // While a new way to sign in is tried at the server.
+    s.says(json!({"grant_types_supported": ["client_credentials"]}));
+    s.http
+        .script("/token", vec![super::service::gives(2, 3600)]);
+    *s.takes.lock() = token("access", 2);
+    locked_while_asked(&s);
+    let auto = json!({"auth_method": "auto", "headers": {},
+                      "client": {"id": "my-app", "secret": "not-a-real-word"}});
+    let refused = s.d.change_auth("acme", auto).await.unwrap_err();
+    assert_eq!(refused.message(), words::SIGNED_OUT_MEANWHILE);
+    assert_eq!(ended(&s), [token("refresh", 2)], "the new one only");
+    assert_eq!(s.d.connector("acme").spec.version, was);
+}
+
+/// Connecting again with a client ID and secret, and the app is locked while
+/// the service answers.
+#[tokio::test]
+async fn a_lock_during_a_reconnect_saves_nothing() {
+    let s = signing().await;
+    s.says(json!({"authorization_endpoint": null,
+                  "grant_types_supported": ["client_credentials"]}));
+    let app = &s.d.t.ctx;
+    let client = json!({"id": "my-app", "secret": "not-a-real-word"});
+    let form = s.form(json!({"auth_method": "auto", "client": client}));
+    adding::add(app, &form).await.unwrap();
+    let connector = s.d.connector("acme");
+    let slow = super::service::gives(2, 3600).after(Duration::from_millis(300));
+    s.http.script("/token", vec![slow]);
+    let locks = async {
+        while s.http.seen_at("/token").len() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        relogin(app);
+    };
+    let at = (OWNER.to_string(), s.back());
+    let (refused, ()) = tokio::join!(adding::sign_in(app, &connector, at), locks);
+    assert_eq!(refused.unwrap_err().message(), words::SIGNED_OUT_MEANWHILE);
+    assert_eq!(ended(&s), [token("refresh", 2)]);
+    assert_eq!(s.d.connector("acme").spec.version, connector.spec.version);
 }
 
 /// Neither for a document nor with a code or a secret.

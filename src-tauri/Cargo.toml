@@ -175,6 +175,9 @@ async-trait = "0.1"
 
 # URL parsing
 url = "2.5"
+# The public suffix list: whether the two addresses of a connector's sign-in
+# are one service's (agent::mcp::oauth::party). Generated code, no build step.
+psl = "2.1"
 # Secret-shaped text in Agent tool results and service messages
 # (agent::redact, agent::tools::service), as the web's patterns.
 regex = "1"

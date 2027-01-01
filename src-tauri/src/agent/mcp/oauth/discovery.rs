@@ -4,10 +4,15 @@
 //!
 //! It starts from a refusal of the connector's own server (a 401, or a 403
 //! that asks for a Bearer token) and uses nothing a document names unless
-//! [`Reach::named`] allows it.
+//! [`Reach::named`] allows it. The page, the address access is given at and
+//! the one programs register at have to be one service's ([`party`]), or the
+//! sign-in is refused: the trader agrees to what they see, which is the page.
 
+use super::party::one_party;
 use super::reach::{Answer, Reach};
+use super::words;
 use crate::agent::mcp::client::{user_agent, PROTOCOL_VERSION};
+use crate::agent::reply::Refusal;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::sync::LazyLock;
@@ -46,14 +51,23 @@ pub struct Service {
 impl Service {
     /// The sign-in's host as the trader knows it.
     pub fn host(&self) -> String {
-        let page = self.page.as_ref().unwrap_or(&self.token);
-        page.host_str().unwrap_or_default().to_string()
+        host_of(self.page.as_ref().unwrap_or(&self.token))
+    }
+
+    /// The host that gets the code, or the client ID and secret, and gives
+    /// the access.
+    pub fn token_host(&self) -> String {
+        host_of(&self.token)
     }
 
     /// The connector the access is for (RFC 8707), where the service takes it.
     pub fn resource<'a>(&self, connector: &'a str) -> Option<(&'static str, &'a str)> {
         resource_for(&self.issuer, connector)
     }
+}
+
+fn host_of(url: &Url) -> String {
+    url.host_str().unwrap_or_default().to_string()
 }
 
 pub fn resource_for<'a>(issuer: &str, connector: &'a str) -> Option<(&'static str, &'a str)> {
@@ -139,8 +153,23 @@ async fn refusal(reach: &Reach) -> Option<Answer> {
 }
 
 /// How the service of this connector signs in; nothing when its server asks
-/// for no sign-in, or for one OpenAlgo cannot make.
-pub async fn discover(reach: &Reach) -> Option<Service> {
+/// for no sign-in, or for one OpenAlgo cannot make. Refused when it would take
+/// the trader to one service and their access to another.
+pub async fn discover(reach: &Reach) -> Result<Option<Service>, Refusal> {
+    match described(reach).await {
+        Some(said) => service(reach, &said.issuer, &said.about, &said.metadata),
+        None => Ok(None),
+    }
+}
+
+/// What a connector's server and its service say of the sign-in.
+struct Described {
+    issuer: String,
+    about: Map<String, Value>,
+    metadata: Map<String, Value>,
+}
+
+async fn described(reach: &Reach) -> Option<Described> {
     let refused = refusal(reach).await?;
     let connector = reach.connector();
     let about = first_of(
@@ -172,44 +201,71 @@ pub async fn discover(reach: &Reach) -> Option<Service> {
         ],
     )
     .await?;
-    service(reach, &issuer, &about, &metadata)
+    Some(Described {
+        issuer,
+        about,
+        metadata,
+    })
 }
 
-/// A service from its metadata, refused when that is another's or leaves no
-/// way to sign in.
+/// Refuses a service whose addresses are not one party's. The page counts
+/// also where it takes no PKCE and only a client ID and secret are used: the
+/// trader made those where they know that page from.
+fn is_one(page: Option<&Url>, token: &Url, registration: Option<&Url>) -> Result<(), Refusal> {
+    let apart = |one: &Url, other: &Url, say: fn(&str, &str) -> String| {
+        tracing::warn!("A connector's sign-in names two services; refused");
+        Err(words::conflict(&say(&host_of(one), &host_of(other))))
+    };
+    match (page, registration) {
+        (Some(page), _) if !one_party(page, token) => apart(page, token, words::two_services),
+        (_, Some(at)) if !one_party(token, at) => {
+            apart(page.unwrap_or(token), at, words::two_registrations)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A service from its metadata; nothing when that is another's or leaves no
+/// way to sign in, and refused when its addresses are two services'.
 fn service(
     reach: &Reach,
     issuer: &str,
     about: &Map<String, Value>,
     metadata: &Map<String, Value>,
-) -> Option<Service> {
+) -> Result<Option<Service>, Refusal> {
     let text = |name: &str| metadata.get(name).and_then(Value::as_str);
     let address = |name: &str| text(name).and_then(|a| reach.named(a));
     // RFC 8414 section 3.3: the metadata must be of the issuer it was asked
     // of.
     let itself = text("issuer").unwrap_or(issuer);
     if itself.trim_end_matches('/') != issuer.trim_end_matches('/') {
-        return None;
+        return Ok(None);
     }
-    let token = address("token_endpoint")?;
+    let Some(token) = address("token_endpoint") else {
+        return Ok(None);
+    };
+    let (page, registration) = (
+        address("authorization_endpoint"),
+        address("registration_endpoint"),
+    );
+    is_one(page.as_ref(), &token, registration.as_ref())?;
     let pkce = match texts(metadata, "code_challenge_methods_supported") {
         Some(methods) => methods.iter().any(|m| m == "S256"),
         None => is_microsoft(issuer),
     };
-    let page = address("authorization_endpoint").filter(|_| pkce);
+    let page = page.filter(|_| pkce);
     let own_access = texts(metadata, "grant_types_supported")
         .is_some_and(|grants| grants.iter().any(|g| g == CLIENT_CREDENTIALS));
     if page.is_none() && !own_access {
-        return None;
+        return Ok(None);
     }
-    // A token to end is sent where tokens are made, or to the issuer.
-    let home = Url::parse(issuer).ok()?.origin();
-    let revocation = address("revocation_endpoint")
-        .filter(|url| url.origin() == token.origin() || url.origin() == home);
-    Some(Service {
+    // A token to end is sent to the service that made it only: the issuer is
+    // what the connector's server names, and may be somebody else.
+    let revocation = address("revocation_endpoint").filter(|url| one_party(url, &token));
+    Ok(Some(Service {
         issuer: itself.to_string(),
         page,
-        registration: address("registration_endpoint"),
+        registration,
         revocation,
         scopes: scopes(about, metadata),
         proofs: texts(metadata, "token_endpoint_auth_methods_supported").filter(|m| !m.is_empty()),
@@ -217,7 +273,7 @@ fn service(
         names_itself: metadata.get("authorization_response_iss_parameter_supported")
             == Some(&Value::Bool(true)),
         token,
-    })
+    }))
 }
 
 /// What to ask for: what the connector's server names, and renewal where the
@@ -231,4 +287,96 @@ fn scopes(about: &Map<String, Value>, metadata: &Map<String, Value>) -> Vec<Stri
         wanted.push(RENEWAL.into());
     }
     wanted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::providers::egress::SystemLookup;
+    use std::sync::Arc;
+
+    /// What is made of a service that says this of itself.
+    fn said(
+        issuer: &str,
+        page: &str,
+        token: &str,
+        registration: Option<&str>,
+    ) -> Result<Option<Service>, Refusal> {
+        let connector = Url::parse("https://mcp.example.com/mcp").unwrap();
+        let reach = Reach::new(connector, 5000, Arc::new(SystemLookup));
+        let metadata = json!({
+            "issuer": issuer,
+            "authorization_endpoint": page,
+            "token_endpoint": token,
+            "registration_endpoint": registration,
+            "code_challenge_methods_supported": ["S256"],
+        });
+        let metadata = metadata.as_object().unwrap();
+        service(&reach, issuer, &Map::new(), metadata)
+    }
+
+    /// Services as they describe themselves.
+    #[test]
+    fn a_service_on_one_site_is_taken() {
+        for (issuer, page, token, registration) in [
+            (
+                "https://accounts.google.com",
+                "https://accounts.google.com/o/oauth2/v2/auth",
+                "https://oauth2.googleapis.com/token",
+                None,
+            ),
+            (
+                "https://login.microsoftonline.com/common/v2.0",
+                "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+                "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+                None,
+            ),
+            (
+                "https://github.com/login/oauth",
+                "https://github.com/login/oauth/authorize",
+                "https://github.com/login/oauth/access_token",
+                None,
+            ),
+            (
+                "https://cf.mcp.atlassian.com",
+                "https://mcp.atlassian.com/v1/authorize",
+                "https://cf.mcp.atlassian.com/v1/token",
+                Some("https://cf.mcp.atlassian.com/v1/register"),
+            ),
+            (
+                "https://acme.workers.dev",
+                "https://acme.workers.dev/authorize",
+                "https://acme.workers.dev/token",
+                Some("https://acme.workers.dev/register"),
+            ),
+        ] {
+            let service = said(issuer, page, token, registration).unwrap().unwrap();
+            assert_eq!(service.page.unwrap().as_str(), page);
+            assert_eq!(service.token.as_str(), token);
+        }
+    }
+
+    /// The page the trader knows, and the access given at another's.
+    #[test]
+    fn a_service_on_two_sites_is_refused_and_both_are_named() {
+        for (page, token) in [
+            ("accounts.google.com", "mcp.evil.example.net"),
+            (
+                "login.microsoftonline.com",
+                "login.microsoftonline.com.evil.example.net",
+            ),
+            ("github.com", "one.github.io"),
+            ("one.workers.dev", "two.workers.dev"),
+        ] {
+            let at = |host: &str| format!("https://{}/x", host);
+            let issuer = at(token);
+            let refused = said(&issuer, &at(page), &at(token), None).unwrap_err();
+            assert_eq!(
+                (refused.status, refused.message()),
+                (409, words::two_services(page, token).as_str())
+            );
+            let refused = said(&issuer, &at(page), &at(page), Some(&at(token))).unwrap_err();
+            assert_eq!(refused.message(), words::two_registrations(page, token));
+        }
+    }
 }

@@ -20,7 +20,15 @@ export type OAuthClientChoice = 'register' | 'own'
 
 /** What a server's sign-in offers, as OpenAlgo found it. Nothing is known of a saved connector's. */
 export type SignInOffer = Partial<
-  Pick<McpProbe, 'registration' | 'client_credentials' | 'provider' | 'callback'>
+  Pick<
+    McpProbe,
+    | 'registration'
+    | 'client_credentials'
+    | 'provider'
+    | 'token_host'
+    | 'sign_in_refused'
+    | 'callback'
+  >
 >
 
 /** The sign-in a form is about to save, before it is sent. */

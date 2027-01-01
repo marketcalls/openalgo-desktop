@@ -162,6 +162,28 @@ Different from the web, each on purpose:
   address it gives is checked, and the request goes to those; a redirect is not
   followed, no proxy is used, and no more than 64 KiB is read. A connector on the
   internet cannot name an address on this computer or its network.
+- **The page and the address that gives the access are one service's.** A
+  connector's server names both. On the web it can name a well known sign-in page
+  and a token address of its own: the trader sees and trusts the page, and the code
+  goes with its PKCE verifier to the other one, which can redeem it. **The web has
+  this fault** (`oauth_discovery.py`). Here the page, the token address and the
+  registration address have to be on one host or one site (the registrable domain of
+  the public suffix list, the `psl` crate; names below `workers.dev`, `vercel.app` or
+  `github.io` are separate sites), and anything else is refused with both hosts
+  named. One exception is listed by name, Google (`accounts.google.com` with
+  `oauth2.googleapis.com`). The revocation address is used only when it is the token
+  address's service too. A service that really uses two sites is refused until it is
+  added to that list (`oauth/party.rs`) with a source; its key still works in a
+  header. The page says before Connect which host the code goes to, and next to a
+  client secret which host gets it.
+- **A renewal is shared by one sign-in only**, as on the web, which finds the running
+  one by the connector's key and its whole saved sign-in (`oauth.py`, `_renew`). Here
+  it is the key and the connector's version, and every access a renewal gives, also
+  one that could not be saved, is used only while the connector is still at that
+  version.
+- **What was given under one login is not saved under another.** A sign-in, a
+  client's access or a key that was tried at its server while OpenAlgo was locked or
+  signed out is not saved, and the access is ended at the service.
 - **A refresh token is marked as spent, on disk, before it is sent.** One whose
   renewal got no clear answer, also because OpenAlgo was closed, is not sent again:
   a service that changes them with each use takes a second one for a thief and ends

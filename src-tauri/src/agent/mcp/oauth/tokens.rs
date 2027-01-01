@@ -2,9 +2,12 @@
 //! `token_refused` and `sign_out`): read for each operation, renewed shortly
 //! before it ends and once when the connector's server turns it away.
 //!
-//! One renewal runs for a connector at a time, in a task the app owns, and
+//! One renewal runs for a sign-in at a time, in a task the app owns, and
 //! everybody who needs it waits for that one: an answer the trader stops half
-//! way would otherwise drop the next refresh token with it. The refresh token
+//! way would otherwise drop the next refresh token with it. It is shared under
+//! the connector's key and version, which a new sign-in and a new address both
+//! move, and what it gives is used only while the connector is still at that
+//! version: the access of one service never goes to another. The refresh token
 //! is marked as spent in the saved row before it leaves. The mark goes only
 //! when the service provably did not use it: the request never left, the
 //! service was busy or failing, or it answered with new access. Without that
@@ -52,9 +55,12 @@ enum Lost {
 type Renewed = Result<Secret, Lost>;
 type Renewal = watch::Receiver<Option<Renewed>>;
 
-/// The renewals running now: one a connector, gone when it ends.
+/// A connector's key, and the version of it a sign-in belongs to.
+type Held = (String, Version);
+
+/// The renewals running now: one a sign-in, gone when it ends.
 #[derive(Default)]
-pub struct Renewals(Mutex<HashMap<String, Renewal>>);
+pub struct Renewals(Mutex<HashMap<Held, Renewal>>);
 
 #[cfg(test)]
 impl Renewals {
@@ -87,7 +93,8 @@ pub async fn access(app: &Arc<AppState>, spec: &Arc<McpServerSpec>) -> Result<Se
         if tokens.expires_at.is_none_or(|at| at > unix(app) + MARGIN) {
             return Ok(tokens.access.clone());
         }
-        if let Some(done) = told(spec, renewed(app, spec, record, false).await) {
+        let renewed = renewed(app, spec, record, false).await;
+        if let Some(done) = told(app, spec, renewed).await {
             return done;
         }
     }
@@ -120,7 +127,7 @@ pub async fn turned_away(
             }
             _ => renewed(app, spec, record, true).await,
         };
-        if let Some(done) = told(spec, renewed) {
+        if let Some(done) = told(app, spec, renewed).await {
             return done;
         }
     }
@@ -128,10 +135,16 @@ pub async fn turned_away(
 }
 
 /// A renewal as the operation that waited for it is told; nothing when the
-/// sign-in has to be read again.
-fn told(spec: &McpServerSpec, renewed: Renewed) -> Option<Result<Secret, McpError>> {
+/// sign-in has to be read again. Access it gave, or that is good for a little
+/// longer, is used only when the connector is still the one that asked: a
+/// renewal takes seconds, and it also answers what it could not save.
+async fn told(
+    app: &Arc<AppState>,
+    spec: &Arc<McpServerSpec>,
+    renewed: Renewed,
+) -> Option<Result<Secret, McpError>> {
     match renewed {
-        Ok(access) => Some(Ok(access)),
+        Ok(access) => Some(read(app, spec).await.map(|_| access)),
         Err(Lost::Ended) => Some(Err(errors::sign_in(spec, true))),
         Err(Lost::Later) => Some(Err(errors::not_renewed(spec))),
         Err(Lost::Changed) => None,
@@ -146,7 +159,7 @@ async fn renewed(
     record: Record,
     forced: bool,
 ) -> Renewed {
-    let mut renewal = join(app, &spec.key, record, forced);
+    let mut renewal = join(app, (spec.key.clone(), spec.version), record, forced);
     let answer = async {
         let answer = renewal.wait_for(Option::is_some).await.ok()?;
         answer.clone()
@@ -158,19 +171,19 @@ async fn renewed(
     }
 }
 
-fn join(app: &Arc<AppState>, key: &str, record: Record, forced: bool) -> Renewal {
+fn join(app: &Arc<AppState>, held: Held, record: Record, forced: bool) -> Renewal {
     let mut running = app.agent.mcp().renewals().0.lock();
     // A closed channel is a renewal that ended without an answer.
-    if let Some(one) = running.get(key).filter(|one| one.has_changed().is_ok()) {
+    if let Some(one) = running.get(&held).filter(|one| one.has_changed().is_ok()) {
         return one.clone();
     }
     let (tell, renewal) = watch::channel(None);
-    running.insert(key.to_string(), renewal.clone());
+    running.insert(held.clone(), renewal.clone());
     drop(running);
-    let (owned, key) = (app.clone(), key.to_string());
+    let owned = app.clone();
     app.spawn(async move {
-        let result = renew(&owned, &key, record, forced).await;
-        owned.agent.mcp().renewals().0.lock().remove(&key);
+        let result = renew(&owned, &held.0, record, forced).await;
+        owned.agent.mcp().renewals().0.lock().remove(&held);
         let _ = tell.send(Some(result));
     });
     renewal
@@ -344,7 +357,7 @@ pub async fn connect(
     }
     let reach = reach_for(app, url)?;
     let service = discovery::discover(&reach)
-        .await
+        .await?
         .ok_or_else(|| words::conflict(words::NO_OWN_ACCESS))?;
     let own = match saved {
         Some(saved) => same_service(saved, &service)?,
@@ -375,7 +388,7 @@ pub async fn sign_out(app: &Arc<AppState>, spec: &Arc<McpServerSpec>) -> Result<
             SignedIn::Is(Stored::Saved(record)) => record.without_tokens(),
             _ => None,
         };
-        store::put_sign_in(app, &key, version, kept.as_ref())
+        store::take_sign_in(app, (&key, version), kept.as_ref())
     })
     .await?;
     if let Some(held) = held {

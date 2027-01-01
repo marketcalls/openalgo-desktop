@@ -176,6 +176,7 @@ struct Flow {
     issuer: String,
     names_itself: bool,
     provider: String,
+    token_host: String,
     page: Secret,
     /// Unix seconds an open one ends, and a finished one is forgotten.
     until: f64,
@@ -202,6 +203,7 @@ impl Flow {
             "state": self.phase.as_str(),
             "authorization_url": waiting.then(|| self.page.expose()),
             "provider": self.provider,
+            "token_host": self.token_host,
             "expires_at": until.map(|t| t.to_rfc3339()),
             "message": self.message,
         })
@@ -454,7 +456,7 @@ pub async fn start(app: &Arc<AppState>, mut begin: Begin) -> Result<Value, Refus
     let began = Began::now(app);
     let reach = reach_for(app, &begin.url)?;
     let service = discovery::discover(&reach)
-        .await
+        .await?
         .ok_or_else(|| words::conflict(words::NOT_OFFERED))?;
     let Some(mut page) = service.page.clone() else {
         return Err(words::conflict(words::NOT_IN_BROWSER));
@@ -481,6 +483,7 @@ pub async fn start(app: &Arc<AppState>, mut begin: Begin) -> Result<Value, Refus
         issuer: service.issuer.clone(),
         names_itself: service.names_itself,
         provider: service.host(),
+        token_host: service.token_host(),
         page: Secret::new(page.as_str()),
         until: now + LIFETIME,
         phase: Phase::Waiting,
@@ -567,7 +570,7 @@ async fn complete(app: &Arc<AppState>, kept: Kept) -> Result<String, Refusal> {
     let record = exchange(app, &reach, &kept).await?;
     // Whatever keeps it from being saved, it is not left open at the service.
     let saved = match kept.began.is_current(app) {
-        true => save(app, kept.what, &record).await,
+        true => save(app, kept.began, kept.what, &record).await,
         false => Err(words::conflict(words::SIGNED_OUT_MEANWHILE)),
     };
     if saved.is_err() {
@@ -576,15 +579,22 @@ async fn complete(app: &Arc<AppState>, kept: Kept) -> Result<String, Refusal> {
     saved
 }
 
-async fn save(app: &Arc<AppState>, what: What, record: &Record) -> Result<String, Refusal> {
+/// Save it, unless the app signed out or was locked since it began: the store
+/// looks again as it commits.
+async fn save(
+    app: &Arc<AppState>,
+    began: Began,
+    what: What,
+    record: &Record,
+) -> Result<String, Refusal> {
     match what {
-        What::New(draft) => adding::add_signed_in(app, *draft, record.clone()).await,
+        What::New(draft) => adding::add_signed_in(app, began, *draft, record.clone()).await,
         What::Saved { key, version } => {
             // The one it replaces is forgotten and not ended at the service:
             // some end every sign-in of a program and its account at once.
             let (at, sign_in) = (key.clone(), record.clone());
             adding::off_runtime(app, move |app| {
-                store::put_sign_in(app, &at, version, Some(&sign_in)).map(|_| ())
+                store::put_sign_in(app, began, (&at, version), &sign_in)
             })
             .await?;
             // What it lists for this account is what the page shows from now

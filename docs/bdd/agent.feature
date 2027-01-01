@@ -2042,6 +2042,28 @@ Feature: The Agent and the chart Assistant
     Then OpenAlgo does not contact that address
     And the trader is told that the sign-in cannot be used
 
+  # Source: src-tauri/src/agent/mcp/oauth/party.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "the_page_and_the_address_of_the_access_are_one_service"
+  # Test: src-tauri/src/agent/mcp/oauth/discovery.rs "a_service_on_two_sites_is_refused_and_both_are_named"
+  # Test: src/components/agent/config/McpSignIn.test.tsx "says why a sign-in the server describes is not used"
+  @FR-AI-89
+  Scenario: A server that shows one service and sends the access to another
+    Given a server that names a sign-in page the trader knows
+    When the address that would give the access belongs to somebody else
+    Then OpenAlgo does not connect the two and names both
+    And nothing is registered, opened or sent
+
+  # Source: src-tauri/src/agent/mcp/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "nothing_given_before_a_lock_is_saved_after_it"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_lock_keeps_a_saved_connector_as_it_was"
+  # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_lock_during_a_reconnect_saves_nothing"
+  @FR-AI-89
+  Scenario: OpenAlgo is locked while a service answers
+    Given a sign-in to a connector that is about to be saved
+    When OpenAlgo is locked or signed out before it is
+    Then nothing is saved, also when somebody has signed in to OpenAlgo again since
+    And the access just given is ended at the service
+
   # Source: src-tauri/src/agent/mcp/oauth/client.rs
   # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_client_id_and_secret_connect_at_once"
   # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "the_traders_own_client_goes_only_to_its_service"
@@ -2096,6 +2118,17 @@ Feature: The Agent and the chart Assistant
     When its address is changed
     Then the sign-in is not sent to the new address
     And no token is in the log or on a page
+
+  # Source: src-tauri/src/agent/mcp/oauth/tokens.rs
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_renewal_is_shared_by_one_sign_in_only"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "what_is_left_of_the_access_ends_with_a_sign_out"
+  # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_renewal_that_could_not_be_saved_is_for_the_same_connector_only"
+  @FR-AI-90
+  Scenario: The connector changes while its access is renewed
+    Given a connector whose access is being renewed
+    When the trader gives it another address and signs in there, or signs out
+    Then the access of the sign-in before is sent to nobody
+    And the new sign-in is renewed on its own
 
   # Source: src-tauri/src/agent/mcp/oauth/tokens.rs
   # Test: src-tauri/src/agent/mcp/tests/renewal.rs "a_sign_out_during_a_renewal_wins"

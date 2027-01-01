@@ -46,6 +46,7 @@ function waiting(change: Record<string, unknown> = {}) {
     state: 'waiting',
     authorization_url: PAGE,
     provider: 'accounts.acme.example',
+    token_host: 'tokens.acme.example',
     message: null,
     ...change,
   }
@@ -129,6 +130,7 @@ describe('a saved connector', () => {
     comesBack()
     const connect = await screen.findByRole('button', { name: 'Connect' }, atOnce)
     expect(screen.getByText(/accounts\.acme\.example signed you in/)).toBeVisible()
+    expect(screen.getByText(/sends the sign-in code to tokens\.acme\.example/)).toBeVisible()
     expect(posts(FLOW)).toHaveLength(0)
     await user.click(connect)
     await waitFor(() => expect(posts(FLOW)).toHaveLength(1))
@@ -272,10 +274,12 @@ describe('a connector being added', () => {
     found = {
       detected: 'oauth',
       registration: false,
+      token_host: 'tokens.acme.example',
       callback: 'http://127.0.0.1:5000/agent/mcp/oauth/callback',
     }
     await stepTwo(user)
     expect(screen.getByText('http://127.0.0.1:5000/agent/mcp/oauth/callback')).toBeVisible()
+    expect(screen.getByText('tokens.acme.example')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(screen.getByText("Enter your OAuth client's ID, as the service shows it.")).toBeVisible()
     await user.type(screen.getByLabelText('Client ID'), 'my-app')
@@ -283,6 +287,15 @@ describe('a connector being added', () => {
     await waitFor(() =>
       expect(posts('/agent/api/mcp/sign-ins')[0]?.[1]).toMatchObject({ client: { id: 'my-app' } })
     )
+  })
+
+  it('says why a sign-in the server describes is not used', async () => {
+    const apart =
+      'It asks you to sign in at accounts.acme.example and would send the access to other.example. OpenAlgo does not connect the two.'
+    found = { detected: 'header', registration: false, sign_in_refused: apart }
+    await stepTwo(userEvent.setup())
+    expect(screen.getByRole('alert')).toHaveTextContent(apart)
+    expect(screen.queryByText(/You sign in at/)).not.toBeInTheDocument()
   })
 
   it('ends the sign-in when the dialog closes', async () => {

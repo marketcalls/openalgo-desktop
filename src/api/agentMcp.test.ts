@@ -138,6 +138,7 @@ describe('connector routes', () => {
           detected: 'oauth',
           registration: true,
           provider: 'accounts.acme.example',
+          token_host: 'tokens.acme.example',
           callback: 'http://127.0.0.1:5000/agent/mcp/oauth/callback',
         },
       },
@@ -150,6 +151,8 @@ describe('connector routes', () => {
       registration: true,
       client_credentials: false,
       provider: 'accounts.acme.example',
+      token_host: 'tokens.acme.example',
+      sign_in_refused: null,
       callback: 'http://127.0.0.1:5000/agent/mcp/oauth/callback',
       name: 'mcp.acme.example',
     })

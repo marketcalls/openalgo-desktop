@@ -4,6 +4,7 @@
 
 use super::desk::{acme, desk, Desk, HEADER, OTHER_URL, URL};
 use super::permissions::{allowed, listed, permission, reads, runs, tool};
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::mcp::permissions::{Permission, Permissions};
 use crate::agent::mcp::store::{self, Edit};
 use crate::agent::models::secrets;
@@ -169,12 +170,12 @@ fn move_to(d: &Desk, version: store::Version) -> Edit {
 async fn the_second_of_two_edits_is_refused_and_keeps_the_settings() {
     let d = with_settings().await;
     let edit = move_to(&d, d.connector("acme").spec.version);
-    store::update(&d.t.ctx, "acme", &edit).unwrap();
+    store::update(&d.t.ctx, Began::now(&d.t.ctx), "acme", &edit).unwrap();
     d.test("acme").await;
     d.patch("acme", json!({"permissions": {"default": "allow"}}))
         .unwrap();
     let set = permissions(&d);
-    let refused = store::update(&d.t.ctx, "acme", &edit).unwrap_err();
+    let refused = store::update(&d.t.ctx, Began::now(&d.t.ctx), "acme", &edit).unwrap_err();
     assert_eq!(refused.status, 409);
     assert_eq!(permissions(&d), set);
 }
@@ -197,7 +198,7 @@ async fn a_block_saved_during_another_change_is_kept() {
             let first = s.spawn(|| block("default"));
             let second = s.spawn(|| block("later"));
             together.wait();
-            store::update(&d.t.ctx, "acme", &edit).unwrap();
+            store::update(&d.t.ctx, Began::now(&d.t.ctx), "acme", &edit).unwrap();
             [first.join().unwrap(), second.join().unwrap()]
         });
         let held = permissions(&d);

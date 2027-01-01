@@ -26,6 +26,7 @@ use super::registry::{custom_spec, Connector, McpServerSpec, Source};
 use super::server_info::plain;
 use super::store::{self, AuthMethod, Draft, Edit, Proven, Row, Version};
 use super::{credentials_for, modules};
+use crate::agent::chatgpt::custody::Began;
 use crate::agent::reply::Refusal;
 use crate::security::Secret;
 use crate::state::AppState;
@@ -99,6 +100,7 @@ pub async fn update(
     connector: &Connector,
     body: &Map<String, Value>,
 ) -> Refused<()> {
+    let began = Began::now(app);
     let url = checked_url(app, body.get("url")).await?;
     let edit = Edit {
         version: connector.spec.version,
@@ -116,7 +118,7 @@ pub async fn update(
         false => None,
     };
     let key = connector.spec.key.clone();
-    off_runtime(app, move |app| store::update(app, &key, &edit)).await?;
+    off_runtime(app, move |app| store::update(app, began, &key, &edit)).await?;
     app.agent.mcp().sign_ins().forget(&connector.spec.key);
     if let Some(left) = left {
         end_at_service(app, &left).await;
@@ -244,7 +246,9 @@ async fn trial(app: &AppState, spec: &Arc<McpServerSpec>, sent: &Credentials) ->
 /// when the server answered; when it wants a credential, `oauth` for a
 /// sign-in in the browser its service describes, `auto` when that service
 /// only takes a client ID and secret, and else `header`. `registration` says
-/// that OpenAlgo can register itself there. `callback` is where a browser
+/// that OpenAlgo can register itself there. `token_host` gets the client ID
+/// and secret, and `sign_in_refused` says why a sign-in the server describes
+/// is not used. `callback` is where a browser
 /// opened by this page comes back to, which the trader's own OAuth client has
 /// to name.
 pub async fn probe(
@@ -256,6 +260,7 @@ pub async fn probe(
     let host = url.host_str().unwrap_or_default().to_string();
     let spec = unsaved(("probe", &host, url.as_str()), Vec::new(), None);
     let check = trial(app, &spec, &Credentials::default()).await;
+    let mut refused = None;
     let (service, info) = match check.result {
         Ok(answered) => (Some(None), answered.server_info),
         Err(McpError {
@@ -263,7 +268,11 @@ pub async fn probe(
             ..
         }) => {
             let reach = reach_for(app, url.as_str())?;
-            (discovery::discover(&reach).await.map(Some), Map::new())
+            let found = discovery::discover(&reach).await.unwrap_or_else(|apart| {
+                refused = Some(apart.message().to_string());
+                None
+            });
+            (found.map(Some), Map::new())
         }
         Err(McpError {
             kind: Kind::Protocol(_),
@@ -288,6 +297,8 @@ pub async fn probe(
             .is_some_and(|s| s.page.is_some() && s.registration.is_some()),
         "client_credentials": service.as_ref().is_some_and(|s| s.own_access),
         "provider": service.as_ref().map(|s| s.host()),
+        "token_host": service.as_ref().map(|s| s.token_host()),
+        "sign_in_refused": refused,
         "callback": back.map(|back| back.address()),
         "name": own_name("title").or_else(|| own_name("name")).unwrap_or(&host),
         "server_info": manage::server_info_json(&info),
@@ -337,7 +348,7 @@ fn fits(method: AuthMethod, headers: &[Header]) -> Refused<()> {
 }
 
 /// Save a connector its server has just answered to.
-async fn save_new(app: &Arc<AppState>, draft: Draft) -> Refused<String> {
+async fn save_new(app: &Arc<AppState>, began: Began, draft: Draft) -> Refused<String> {
     let key = draft.key.clone();
     let names = draft.headers.iter().map(|(name, _)| name.clone()).collect();
     let at = (draft.key.as_str(), draft.title.as_str(), draft.url.as_str());
@@ -347,13 +358,14 @@ async fn save_new(app: &Arc<AppState>, draft: Draft) -> Refused<String> {
         sent = sent.with_access(tokens.access.clone());
     }
     let tested = passed(&spec, trial(app, &spec, &sent).await)?;
-    off_runtime(app, move |app| store::create(app, &draft, &tested)).await?;
+    off_runtime(app, move |app| store::create(app, began, &draft, &tested)).await?;
     Ok(key)
 }
 
 /// `POST /agent/api/mcp/servers`: test a new connector, then save it
 /// switched on. Answers the name it was saved under.
 pub async fn add(app: &Arc<AppState>, body: &Map<String, Value>) -> Refused<String> {
+    let began = Began::now(app);
     let method = auth_method(body)?;
     if method == AuthMethod::Browser {
         return refuse(409, SIGN_IN_FIRST);
@@ -361,12 +373,12 @@ pub async fn add(app: &Arc<AppState>, body: &Map<String, Value>) -> Refused<Stri
     let own = OwnClient::given(body)?;
     let mut draft = draft(app, body, method).await?;
     if method != AuthMethod::Auto {
-        return save_new(app, draft).await;
+        return save_new(app, began, draft).await;
     }
     let own = own.ok_or_else(|| Refusal::bad_request(words::NEEDS_SECRET))?;
     let record = tokens::connect(app, (&draft.url, &draft.title), own, None).await?;
     draft.sign_in = Some(record.clone());
-    let saved = save_new(app, draft).await;
+    let saved = save_new(app, began, draft).await;
     if saved.is_err() {
         end_at_service(app, &record).await;
     }
@@ -404,12 +416,17 @@ pub async fn sign_in_new(
 /// Save a new connector with the sign-in just made for it. Called in a task
 /// of its own (`oauth::flow::finish`), which ends the sign-in when this does
 /// not succeed.
-pub async fn add_signed_in(app: &Arc<AppState>, draft: Draft, record: Record) -> Refused<String> {
+pub async fn add_signed_in(
+    app: &Arc<AppState>,
+    began: Began,
+    draft: Draft,
+    record: Record,
+) -> Refused<String> {
     let draft = Draft {
         sign_in: Some(record),
         ..draft
     };
-    save_new(app, draft).await
+    save_new(app, began, draft).await
 }
 
 /// `POST /agent/api/mcp/servers/{key}/sign-in`: sign in to a saved connector,
@@ -420,6 +437,7 @@ pub async fn sign_in(
     connector: &Connector,
     (owner, back): (String, Back),
 ) -> Refused<Value> {
+    let began = Began::now(app);
     let row = signing_in(connector)?;
     checked_url(app, Some(&json!(row.url))).await?;
     let saved = saved_sign_in(app, connector).await?;
@@ -432,7 +450,7 @@ pub async fn sign_in(
         let record = tokens::connect(app, (&row.url, &row.title), own, Some(&saved)).await?;
         let (key, version, given) = (row.key.clone(), row.version(), record.clone());
         let kept = off_runtime(app, move |app| {
-            store::put_sign_in(app, &key, version, Some(&given)).map(|_| ())
+            store::put_sign_in(app, began, (&key, version), &given)
         });
         if let Err(refused) = kept.await {
             end_at_service(app, &record).await;
@@ -506,6 +524,7 @@ pub async fn change_auth(
     connector: &Connector,
     body: &Map<String, Value>,
 ) -> Refused<()> {
+    let began = Began::now(app);
     let Some(row) = connector.row.clone().filter(|r| r.source == Source::Custom) else {
         let fixed = format!("{} signs in as OpenAlgo set it up.", connector.spec.title);
         return refuse(409, fixed);
@@ -530,7 +549,8 @@ pub async fn change_auth(
         AuthMethod::Header | AuthMethod::None => (None, true),
     };
     let given = record.clone();
-    let changed = save_auth(app, connector, row, headers, (method, record), proven).await;
+    let auth = (method, record);
+    let changed = save_auth(app, began, connector, row, headers, auth, proven).await;
     match &changed {
         Ok(()) => {
             app.agent.mcp().sign_ins().forget(&connector.spec.key);
@@ -555,7 +575,7 @@ async fn to_sign_in(
     client: Option<OwnClient>,
 ) -> Refused<Option<Record>> {
     let service = discovery::discover(&reach_for(app, &row.url)?)
-        .await
+        .await?
         .ok_or_else(|| words::conflict(words::NOT_OFFERED))?;
     if service.page.is_none() {
         return Err(words::conflict(words::NOT_IN_BROWSER));
@@ -569,6 +589,7 @@ async fn to_sign_in(
 /// Save a new way to prove who a connector is, tested first when `proven`.
 async fn save_auth(
     app: &Arc<AppState>,
+    began: Began,
     connector: &Connector,
     row: Row,
     headers: Vec<Header>,
@@ -605,7 +626,7 @@ async fn save_auth(
         auth: Some(auth),
         proven,
     };
-    off_runtime(app, move |app| store::update(app, &row.key, &edit)).await
+    off_runtime(app, move |app| store::update(app, began, &row.key, &edit)).await
 }
 
 /// What a test of changed headers sends: each new value, and the saved one

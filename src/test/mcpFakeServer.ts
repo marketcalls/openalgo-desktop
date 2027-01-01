@@ -67,6 +67,8 @@ export class FakeMcpServer {
       registration: this.probeFinds === 'oauth',
       client_credentials: this.probeFinds === 'auto',
       provider: null,
+      token_host: null,
+      sign_in_refused: null,
       callback: null,
       name: 'Acme MCP',
     }
