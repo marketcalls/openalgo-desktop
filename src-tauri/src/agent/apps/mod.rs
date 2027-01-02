@@ -40,7 +40,8 @@ const AT_ONCE: usize = 8;
 pub struct Apps {
     approvals: Approvals,
     asking: Semaphore,
-    /// Held while a page is written: two answers may keep the same one.
+    /// Held while a page is written, and while the start tidies: two answers
+    /// may keep the same one, and an empty folder may be about to be filled.
     writing: Mutex<()>,
 }
 

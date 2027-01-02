@@ -348,6 +348,8 @@ pub fn forget_all(conn: &Connection) -> Result<()> {
 /// file. A file written since `started` belongs to an answer that runs
 /// already.
 pub fn sweep(app: &AppState, started: SystemTime) -> Result<()> {
+    // An answer makes its chat's folder first and writes into it after that.
+    let _one_at_a_time = app.agent.apps().writing.lock();
     let conn = app.sqlite.conn()?;
     forget_older(&conn, app.now())?;
     let mut rows = conn.prepare("SELECT conversation_id, kind, digest FROM ag_app")?;

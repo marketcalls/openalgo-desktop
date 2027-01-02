@@ -228,6 +228,23 @@ async fn a_start_tidies_what_a_stop_left() {
     assert_eq!(d.rows(), 1, "a row with no file goes");
 }
 
+/// The folder an answer has just made for its page is empty for a moment.
+#[tokio::test]
+async fn a_start_takes_no_folder_from_an_answer_that_is_writing() {
+    let d = desk();
+    let app = d.t.ctx.clone();
+    let inside = folder(&app.data_dir, d.chat);
+    let writing = app.agent.apps().writing.lock();
+    std::fs::create_dir_all(&inside).unwrap();
+    let (at, tidying) = (SystemTime::now() + Duration::from_secs(5), app.clone());
+    let tidying = std::thread::spawn(move || sweep(&tidying, at).unwrap());
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(inside.is_dir());
+    drop(writing);
+    tidying.join().unwrap();
+    assert!(!inside.is_dir(), "an empty one goes");
+}
+
 #[tokio::test]
 async fn it_goes_with_its_chat() {
     let d = desk();
