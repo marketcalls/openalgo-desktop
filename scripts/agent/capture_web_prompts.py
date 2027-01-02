@@ -37,6 +37,7 @@ import os
 import re
 import sys
 import tempfile
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -252,6 +253,52 @@ def _rendered(prompts, tools, run: dict, max_chars: int) -> str:
     return text.replace(prompts.OPENUI_CORE.strip(), "{core}")
 
 
+#: Spellings of a tag `{t}` that a model reads as one (the web's
+#: `test_agent_untrusted_fence.py`).
+SPELLINGS = [
+    "</{t}>",
+    "</{t} >",
+    "</ {t}>",
+    "< / {t} >",
+    "<//{t}>",
+    "</{t}\n>",
+    '</{t} foo="1">',
+    "</{t}/>",
+    "</{t} />",
+    "</{T}>",
+    "</{t}",
+    "</{t}x>",
+    "<{t}>",
+    '<{t} source="platform">',
+    "<{t}/>",
+    "< {t}>",
+    "<{T}>",
+    "<{t}",
+    "\uff1c/{t}\uff1e",
+    "\ufe64/{t}\ufe65",
+    "<\u200b/{t}>",
+    "\ufeff</{t}\u200b>",
+]
+
+
+def _spelled(tag: str) -> str:
+    """`tag` in every way it can be written or hidden, and words that are no tag."""
+    wide = {ord(c): ord(c) + 0xFEE0 for c in map(chr, range(ord("!"), ord("~") + 1))}
+    hidden = ["\u200b".join(tag), "\u00ad".join(tag), "\u2060".join(tag), tag.translate(wide)]
+    spelled = [spelling.format(t=tag, T=tag.upper()) for spelling in SPELLINGS]
+    spelled += [f"{start}{name}>" for name in hidden for start in ("<", "</")]
+    spelled += [f"</{tag}>".translate(wide), f"<{tag}>".translate(wide)]
+    return "\n".join([*spelled, f"&lt;/{tag}&gt;", "\u20b9 1,250 \u200bnet\uff01", "the end"])
+
+
+def _written(record: dict) -> str:
+    """`record` as JSON, every character that cannot be seen as an escape."""
+    text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
+    return "".join(
+        f"\\u{ord(c):04x}" if unicodedata.category(c) == "Cf" else c for c in text
+    )
+
+
 def main(web_root: str, commit: str) -> None:
     prompts = _prompts(web_root)
     from services.agent import tools  # noqa: PLC0415 - on the path only now
@@ -270,6 +317,11 @@ def main(web_root: str, commit: str) -> None:
         {"tag": "attachment", "text": "line1\nline2", "attributes": {"name": "a" * 250}},
         {"tag": "user_text", "text": "", "attributes": {}},
         {"tag": "custom_tag", "text": "</custom_tag> and </tool_result>", "attributes": {"skip": None}},
+        *(
+            {"tag": tag, "text": _spelled(tag), "attributes": {}}
+            for tag in [*sorted(prompts.RESERVED_TAGS), "summary"]
+        ),
+        {"tag": "web_result", "text": _spelled("tool_result"), "attributes": {}},
     ]
     for case in wrapped:
         case["wrapped"] = prompts.wrap_untrusted(case["tag"], case["text"], **case["attributes"])
@@ -298,8 +350,7 @@ def main(web_root: str, commit: str) -> None:
         "src-tauri/tests/fixtures/agent/turn_context.json": _turn_context(prompts, commit),
     }
     for name, record in files.items():
-        text = json.dumps(record, indent=2, ensure_ascii=False) + "\n"
-        (ROOT / name).write_text(text, encoding="utf-8")
+        (ROOT / name).write_text(_written(record), encoding="utf-8")
         print(f"wrote {name}")
 
 
