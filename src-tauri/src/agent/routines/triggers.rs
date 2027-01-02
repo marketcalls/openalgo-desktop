@@ -3,7 +3,7 @@
 //! ([`super::webhooks`]; the web's `routine_triggers.py`).
 
 use super::schedule::Said;
-use super::store::{Routine, Trigger};
+use super::store::{Fields, Routine, Trigger};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -60,7 +60,8 @@ pub struct WaitsFor {
     pub symbol: String,
 }
 
-fn is_symbol(text: &str) -> bool {
+/// Whether `text` can be an OpenAlgo symbol, or an exchange.
+pub fn is_symbol(text: &str) -> bool {
     let mut chars = text.chars();
     chars.next().is_some_and(|c| c.is_ascii_alphanumeric())
         && chars.all(|c| c.is_ascii_alphanumeric() || "&_.:-".contains(c))
@@ -94,8 +95,12 @@ impl WaitsFor {
 
 /// When an automation runs, in words.
 pub fn described(routine: &Routine) -> String {
-    let fields = &routine.fields;
-    let said = match routine.trigger {
+    when(routine.trigger, &routine.fields)
+}
+
+/// [`described`] for one that is not stored yet.
+pub fn when(trigger: Trigger, fields: &Fields) -> String {
+    let said = match trigger {
         Trigger::Schedule => fields.schedule.as_ref().map(|s| s.describe()),
         Trigger::Event => fields.event.as_ref().map(WaitsFor::describe),
         Trigger::Webhook => Some("When its webhook is called".into()),

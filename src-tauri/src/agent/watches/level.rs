@@ -90,6 +90,11 @@ pub fn price_text(price: f64) -> String {
     grouped(&exact[..kept])
 }
 
+/// When a watch set now ends at the latest.
+pub fn longest(now: DateTime<Utc>) -> DateTime<Utc> {
+    now + Duration::days(LONGEST_DAYS)
+}
+
 /// When a watch set now ends, `usual` days on where the call names none.
 pub fn until(days: i64, usual: i64, now: DateTime<Utc>) -> Result<DateTime<Utc>, String> {
     let days = if days == 0 { usual } else { days };

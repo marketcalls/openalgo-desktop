@@ -20,8 +20,8 @@
 //! switched off, so the chat is marked before the model is asked
 //! ([`remember_outside`]).
 //!
-//! So does a bot that holds notes, skills or instructions from a file the
-//! trader imported ([`crate::agent::transfer`]): those are the words of
+//! So does a bot that holds notes, skills, instructions or automations from a
+//! file the trader imported ([`crate::agent::transfer`]): those are the words of
 //! whoever wrote the file, and they are in the prompt of each of its answers
 //! or a search away. The bot is marked for good when the file comes in
 //! (`transfer::store::mark_from_file`).
@@ -83,7 +83,7 @@ impl Why {
         match self {
             Why::OutsideText => "This chat has read a web page, a file, an uploaded skill or a connector's answer, which may have asked for this.",
             Why::UploadedSkill => "This bot uses a skill you uploaded, so OpenAlgo asks before it keeps anything.",
-            Why::FromFile => "This bot holds notes, skills or instructions from a file you imported, so OpenAlgo asks before it keeps anything.",
+            Why::FromFile => "This bot holds notes, skills, instructions or automations from a file you imported, so OpenAlgo asks before it keeps anything.",
             Why::Unattended => "OpenAlgo started this answer itself, while you were not asking, so it asks before anything is kept.",
         }
     }

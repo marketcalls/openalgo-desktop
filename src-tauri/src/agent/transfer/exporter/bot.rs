@@ -111,11 +111,11 @@ pub fn document(
 }
 
 impl Learned<'_> {
-    fn forgotten(&self) -> Result<Forgotten> {
+    pub fn forgotten(&self) -> Result<Forgotten> {
         Ok(Forgotten::of(&memory::read(self.conn, self.owner)?))
     }
 
-    fn cut(&self, text: &str, most: usize) -> String {
+    pub fn cut(&self, text: &str, most: usize) -> String {
         first_chars(&self.masker.text(text), most).to_string()
     }
 

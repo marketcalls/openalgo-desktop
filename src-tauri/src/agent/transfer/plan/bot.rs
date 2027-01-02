@@ -5,12 +5,14 @@
 //! trader ticked; the others go to its archive, which no answer reads
 //! unasked. What is here already (the same fact, skill, call or chat) is
 //! skipped, so a file merged twice into one bot adds nothing the second
-//! time. What the trader told a bot to forget never comes back.
+//! time. What the trader told a bot to forget never comes back. Automations
+//! and price watches come in off ([`super::automations`]).
 //!
 //! Nothing a bot here keeps makes room for a file (the web drops the oldest
 //! lines of its archive): what does not fit is left out, and the review says
 //! so.
 
+use super::automations::{automation_json, automations, watch_json, watches, Picked};
 use super::names::free_name;
 use super::Here;
 use crate::agent::bots::learned_skills::plan::folded;
@@ -25,7 +27,9 @@ use crate::agent::bots::store::Owner;
 use crate::agent::bots::{self, BUILTIN_REF};
 use crate::agent::conversations::store::stamp;
 use crate::agent::transfer::choices::{Target, NO_SUCH_BOT};
-use crate::agent::transfer::package::{Bot, Call, Chat, Checked, LearnedSkill, Stop};
+use crate::agent::transfer::package::{
+    Automation, Bot, Call, Chat, Checked, LearnedSkill, PriceWatch, Stop,
+};
 use crate::agent::transfer::store::{call_keys, chat_keys};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
@@ -80,6 +84,8 @@ pub struct BotPlan<'p> {
     /// Its memory as it is then; none when nothing is added to it.
     pub memory: Option<State>,
     pub skills: Vec<Skill<'p>>,
+    pub automations: Picked<'p, Automation>,
+    pub watches: Picked<'p, PriceWatch>,
     pub calls: Vec<&'p Call>,
     pub chats: Vec<&'p Chat>,
     skipped: Skipped,
@@ -181,6 +187,8 @@ impl<'p> BotPlan<'p> {
             archive: Vec::new(),
             memory: None,
             skills: Vec::new(),
+            automations: Picked::default(),
+            watches: Picked::default(),
             calls: Vec::new(),
             chats: Vec::new(),
             skipped: Skipped::default(),
@@ -358,25 +366,48 @@ impl<'p> BotPlan<'p> {
         }
     }
 
+    /// The watches for a price it brings, in what `room` the trader has left
+    /// for all the bots of the file.
+    pub fn watch(&mut self, conn: &Connection, user: &str, room: &mut usize) -> Checked<()> {
+        let owner = self.owner(user);
+        self.watches = watches(conn, self.source, owner.as_ref(), room, &mut self.said)?;
+        Ok(())
+    }
+
+    /// The bot here that it goes into; none for a new one.
+    fn owner(&self, user: &str) -> Option<Owner> {
+        let Target::Here(bot) = self.target else {
+            return None;
+        };
+        Some(Owner {
+            user: user.to_string(),
+            bot,
+        })
+    }
+
     /// Whether the bot holds text of the file that its answers may follow:
-    /// its job, its instructions, its notes or its skills.
+    /// its job, its instructions, its notes, its skills, or what one of its
+    /// automations or watches asks for.
     pub fn brings_text(&self) -> bool {
-        self.written.is_some() || self.memory.is_some() || !self.skills.is_empty()
+        self.written.is_some()
+            || self.memory.is_some()
+            || !self.skills.is_empty()
+            || !self.automations.added.is_empty()
+            || !self.watches.added.is_empty()
     }
 
     pub fn adds_nothing(&self) -> bool {
         !self.brings_text() && self.calls.is_empty() && self.chats.is_empty()
     }
 
-    /// What the import adds of each kind, as the web counts it. This version
-    /// takes no automations.
+    /// What the import adds of each kind, as the web counts it.
     pub fn added(&self) -> [(&'static str, usize); 7] {
         [
             ("facts", self.notes.len()),
             ("archive", self.archive.len()),
             ("skills", self.skills.len()),
-            ("routines", 0),
-            ("watches", 0),
+            ("routines", self.automations.added.len()),
+            ("watches", self.watches.added.len()),
             ("calls", self.calls.len()),
             ("chats", self.chats.len()),
         ]
@@ -386,6 +417,8 @@ impl<'p> BotPlan<'p> {
         match kind {
             "facts" => self.skipped.facts,
             "skills" => self.skipped.skills,
+            "routines" => self.automations.skipped,
+            "watches" => self.watches.skipped,
             "calls" => self.skipped.calls,
             "chats" => self.skipped.chats,
             _ => 0,
@@ -439,6 +472,8 @@ impl<'p> BotPlan<'p> {
             "switches": self.source.switches,
             "counts": counts.collect::<Map<String, Value>>(),
             "archive_lines": self.archive.len(),
+            "automations": self.automations.added.iter().map(|a| automation_json(a)).collect::<Vec<_>>(),
+            "price_watches": self.watches.added.iter().map(|w| watch_json(w)).collect::<Vec<_>>(),
             "renamed": self.renamed,
             "notes": self.said,
         })
@@ -458,6 +493,7 @@ pub fn planned<'p>(
         let mut plan = BotPlan::new_bot(source, here, keys);
         plan.remember(State::default(), here, label, ticked);
         plan.learn(&[])?;
+        plan.automations = automations(conn, source, None, &mut plan.said)?;
         plan.did(HashSet::new(), HashSet::new());
         return Ok(plan);
     };
@@ -469,6 +505,7 @@ pub fn planned<'p>(
     let mut plan = BotPlan::merged(source, bot.clone(), ticked.take);
     plan.remember(memory::store::read(conn, &owner)?, here, label, ticked);
     plan.learn(&learned_skills::store::list(conn, &owner)?)?;
+    plan.automations = automations(conn, source, Some(&owner), &mut plan.said)?;
     let calls = match source.calls.is_empty() {
         true => HashSet::new(),
         false => call_keys(conn, &*here.app.logs.conn()?, &owner)?,

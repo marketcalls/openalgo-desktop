@@ -2,6 +2,7 @@
 //! the web's exporter gives it, so a file reads the same whichever OpenAlgo
 //! made it.
 
+use crate::agent::routines::triggers::WaitsFor;
 use crate::error::Result;
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -77,6 +78,44 @@ pub struct SkillChange {
     pub summary: String,
     pub before: Option<String>,
     pub after: Option<String>,
+}
+
+/// An automation. `may_trade` is the web's switch for one that places orders
+/// by itself, which none here does; no code runs here either.
+#[derive(Serialize)]
+pub struct Automation {
+    pub name: String,
+    pub task: String,
+    pub trigger: &'static str,
+    pub schedule: Option<Value>,
+    pub event: Option<WaitsFor>,
+    pub kind: &'static str,
+    pub code: Option<String>,
+    pub check: Option<Page>,
+    pub address_hidden: bool,
+    pub time_limit: Option<i64>,
+    pub ai_runs_per_day: i64,
+    pub enabled: bool,
+    pub web_search: bool,
+    pub may_trade: bool,
+}
+
+/// The page an automation watches.
+#[derive(Serialize)]
+pub struct Page {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub url: String,
+}
+
+#[derive(Serialize)]
+pub struct PriceWatch {
+    pub symbol: String,
+    pub exchange: String,
+    pub condition: &'static str,
+    pub level: f64,
+    pub note: String,
+    pub expires_at: Value,
 }
 
 #[derive(Serialize)]

@@ -74,7 +74,7 @@ pub fn mark_from_file(conn: &Connection, owner: &Owner, now: DateTime<Utc>) -> R
     Ok(())
 }
 
-/// Whether the bot holds notes, skills or instructions from a file.
+/// Whether the bot holds notes, skills, instructions or automations from a file.
 pub fn is_from_file(conn: &Connection, owner: &Owner) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM ag_from_file WHERE user_id = ?1 AND bot_id = ?2)",

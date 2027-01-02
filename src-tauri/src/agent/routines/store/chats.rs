@@ -68,11 +68,34 @@ pub fn special(
     place: Place,
     now: DateTime<Utc>,
 ) -> Result<i64> {
-    let (kind, of) = match place {
-        Place::Main => ("main", None),
-        Place::Results => ("results", Some(routine.id)),
-    };
-    let owner = &routine.owner;
+    match place {
+        Place::Main => main(tx, &routine.owner, now),
+        Place::Results => {
+            let title = || Ok(format!("{} \u{b7} Results", routine.fields.name));
+            found(
+                tx,
+                &routine.owner,
+                ("results", Some(routine.id)),
+                title,
+                now,
+            )
+        }
+    }
+}
+
+/// The chat a bot has for the reports of its automations, as [`special`].
+pub fn main(tx: &Connection, owner: &Owner, now: DateTime<Utc>) -> Result<i64> {
+    let title = || Ok(bot_names(tx)?.remove(&owner.bot).unwrap_or_default());
+    found(tx, owner, ("main", None), title, now)
+}
+
+fn found(
+    tx: &Connection,
+    owner: &Owner,
+    (kind, of): (&str, Option<i64>),
+    title: impl FnOnce() -> Result<String>,
+    now: DateTime<Utc>,
+) -> Result<i64> {
     let there = tx
         .query_row(
             "SELECT id FROM ag_conversation
@@ -85,11 +108,7 @@ pub fn special(
     if let Some(chat) = there {
         return Ok(chat);
     }
-    let title = match place {
-        Place::Main => bot_names(tx)?.remove(&owner.bot).unwrap_or_default(),
-        Place::Results => format!("{} \u{b7} Results", routine.fields.name),
-    };
-    open(tx, owner, &title, kind, of, now)
+    open(tx, owner, &title()?, kind, of, now)
 }
 
 /// Whether a bot's automation may report into a chat: one of the same bot's

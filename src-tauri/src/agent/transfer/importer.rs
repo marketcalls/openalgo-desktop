@@ -3,7 +3,9 @@
 //!
 //! SECURITY: what is written can do nothing on its own. A new bot never
 //! trades and has no skill on, and asks before every save; a learned skill
-//! starts off; a connector starts off, with no key and no test; an imported
+//! starts off; an automation starts off, with no order tools, no address and
+//! no channel, and a price watch starts paused; a connector starts off, with
+//! no key and no test; an imported
 //! call is a line of the journal and never a row of the audit trail, which
 //! the limits on orders count; an imported chat counts as one that has read
 //! text from outside. A bot that got text of the file is marked for good
@@ -15,6 +17,7 @@ use super::mask::Masker;
 use super::package::{Chat, Checked, Package, Stop};
 use super::plan::{planned, BotPlan, Here, Plan};
 use super::store::{self, Ledger};
+use crate::agent::also_send::SetWith;
 use crate::agent::bots::learned_skills::store::{import_in, Earlier};
 use crate::agent::bots::learned_skills::Rules;
 use crate::agent::bots::memory::store::{self as memory, Actor, Change, Outcome};
@@ -23,9 +26,10 @@ use crate::agent::bots::{self as bot, history};
 use crate::agent::conversations::store::{
     insert_conversation, insert_message, NewConversation, NewMessage,
 };
-use crate::agent::routines::store::reports::from_file;
+use crate::agent::routines::store::{self as routines, reports::from_file};
 use crate::agent::settings::store::write_all_in;
 use crate::agent::skills::store::add_in;
+use crate::agent::watches::store::{self as watches, NewWatch, Target};
 use crate::db::sqlite::write_transaction;
 use crate::error::AppError;
 use crate::state::AppState;
@@ -112,7 +116,7 @@ impl Writer<'_> {
         let mut totals = Map::new();
         let mut told = Vec::with_capacity(plan.bots.len());
         for bot in &plan.bots {
-            let id = self.bot(bot, transfer)?;
+            let (id, watch_chat) = self.bot(bot, transfer)?;
             went.insert(bot.source.key.clone(), id.unwrap_or(0));
             let mut counts = Map::new();
             for (kind, added) in bot.added() {
@@ -126,8 +130,7 @@ impl Writer<'_> {
                 "name": bot.target_name,
                 "new": bot.target == Target::New,
                 "counts": counts,
-                // This version has no price watches to show in a chat.
-                "watch_chat": null,
+                "watch_chat": watch_chat,
                 "renamed": bot.renamed,
             }));
         }
@@ -144,8 +147,8 @@ impl Writer<'_> {
     }
 
     /// One bot and all that comes with it; its id here, none for the
-    /// built-in bot.
-    fn bot(&self, plan: &BotPlan<'_>, transfer: i64) -> Checked<Option<i64>> {
+    /// built-in bot, and the chat its watches are in.
+    fn bot(&self, plan: &BotPlan<'_>, transfer: i64) -> Checked<(Option<i64>, Option<i64>)> {
         let id = self.row(plan)?;
         let owner = Owner {
             user: self.user.to_string(),
@@ -197,11 +200,43 @@ impl Writer<'_> {
                 self.now,
             )?;
         }
+        for automation in &plan.automations.added {
+            let fields = automation.fields.clone();
+            routines::insert(self.tx, &owner, automation.trigger, fields, self.now)?;
+        }
+        let watch_chat = self.watches(plan, &owner)?;
         store::add_calls(self.tx, &owner, &plan.calls, transfer)?;
         for chat in &plan.chats {
             self.chat(chat, id)?;
         }
-        Ok(id)
+        Ok((id, watch_chat))
+    }
+
+    /// Its price watches, paused, in the bot's chat for reports, which then
+    /// holds what a file says: each note is what the bot is told once the
+    /// price is met. The chat; none where there are none.
+    fn watches(&self, plan: &BotPlan<'_>, owner: &Owner) -> Checked<Option<i64>> {
+        if plan.watches.added.is_empty() {
+            return Ok(None);
+        }
+        let chat = routines::chats::main(self.tx, owner, self.now)?;
+        for watch in &plan.watches.added {
+            let new = NewWatch {
+                user: &owner.user,
+                bot: owner.bot,
+                conversation: chat,
+                symbol: &watch.symbol,
+                exchange: &watch.exchange,
+                target: &Target::Price(watch.level),
+                note: &watch.note,
+                price: None,
+                expires_at: watch.expires_at,
+                set_with: &SetWith::default(),
+                outside: true,
+            };
+            watches::add_paused(self.tx, &new, self.now)?;
+        }
+        Ok(Some(chat))
     }
 
     /// The bot itself: made, or given the job and the instructions the

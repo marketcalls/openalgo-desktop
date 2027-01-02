@@ -19,8 +19,9 @@ use crate::state::AppState;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 
-const NAME_CHARS: usize = 80;
-const TASK_CHARS: usize = 2000;
+/// The longest name and the longest task.
+pub const NAME_CHARS: usize = 80;
+pub const TASK_CHARS: usize = 2000;
 
 pub const PASSED: &str = "Its time has passed. Edit it to pick a new time.";
 pub(super) const NO_CODE: &str = "An automation here is a task for a bot: it cannot run code.";

@@ -11,7 +11,7 @@ use super::mask::Masker;
 use super::package::{Checked, Kind, Package, Stop};
 use super::{assistant, bot_file, reader, skill_packs};
 use crate::agent::skills::loader::SKILL_FILE;
-use chrono::NaiveDate;
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::Map;
 use sha2::{Digest, Sha256};
@@ -88,7 +88,7 @@ fn skills(found: Parts, sha256: String, masker: &Masker) -> Checked<Package> {
     })
 }
 
-fn file(name: &str, data: Vec<u8>, masker: &Masker, today: NaiveDate) -> Checked<Package> {
+fn file(name: &str, data: Vec<u8>, masker: &Masker, now: DateTime<Utc>) -> Checked<Package> {
     if data.len() as u64 > MAX_UPLOAD_BYTES {
         return Err(Stop::refused(format!(
             "An import is at most {} MB.",
@@ -100,7 +100,7 @@ fn file(name: &str, data: Vec<u8>, masker: &Masker, today: NaiveDate) -> Checked
         let manifest = archive::unpacked(&data, |path| path == reader::MANIFEST)?;
         return match manifest.is_empty() {
             true => skills(archive::unpacked(&data, |_| true)?, sha256, masker),
-            false => reader::openalgo_file(&data, sha256, masker),
+            false => reader::openalgo_file(&data, sha256, masker, now),
         };
     }
     let last = name.rsplit(['/', '\\']).next().unwrap_or(name);
@@ -110,14 +110,14 @@ fn file(name: &str, data: Vec<u8>, masker: &Masker, today: NaiveDate) -> Checked
     }
     match bot_file::document(&data) {
         Some(document) => bot_file::bot_file(&document, sha256, masker),
-        None => assistant::assistant_file(&data, sha256, masker, today),
+        None => assistant::assistant_file(&data, sha256, masker, now),
     }
 }
 
 /// The upload, read and checked.
-pub fn package_of(upload: Upload, masker: &Masker, today: NaiveDate) -> Checked<Package> {
+pub fn package_of(upload: Upload, masker: &Masker, now: DateTime<Utc>) -> Checked<Package> {
     let body = match upload {
-        Upload::File(name, data) => return file(&name, data, masker, today),
+        Upload::File(name, data) => return file(&name, data, masker, now),
         Upload::Folder(body) => body,
     };
     let files = files_of(&body)?;

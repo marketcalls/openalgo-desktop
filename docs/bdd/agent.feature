@@ -837,7 +837,8 @@ Feature: The Agent and the chart Assistant
     Given a file OpenAlgo web wrote of an agent
     When the desktop reads it
     Then its bots, notes, skills, calls and chats are in the review
-    And the routine and the price watch in it are left out, which the review says
+    And the automation in it is named with its task and its time
+    And the price watch in it is over, so it is left out, which the review says
     And the same agent saved on the desktop gives the same parts
 
   # Source: src-tauri/src/agent/transfer/mask.rs
@@ -4773,3 +4774,60 @@ Feature: The Agent and the chart Assistant
     Given the automation Open for 09:20 is on
     When the trader quits OpenAlgo
     Then the question before it names Open, and says that it does not run until they sign in again
+
+  # Source: src-tauri/src/agent/transfer/automations.rs
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "what_comes_in_is_off_whatever_the_file_says"
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "a_watch_waits_for_the_trader_to_turn_it_on"
+  @FR-AI-263
+  Scenario: A file that asks for everything
+    Given a file with an automation that is on, may trade, sends to Telegram and runs 1440 times a day
+    And a price watch on NIFTY
+    When the trader imports it
+    Then the automation is off, offers no orders, sends nowhere and has 24 AI runs a day
+    And the price watch is paused
+    And neither does anything until the trader turns it on
+
+  # Source: src-tauri/src/agent/transfer/plan/automations.rs
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "the_review_names_each_with_its_task_and_its_time"
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "an_import_is_what_the_review_named"
+  # Test: src/components/agent/transfer/TransferReview.test.tsx "names each automation and price watch with its task and its time before the import"
+  @FR-AI-263
+  Scenario: Reading what a file's bot would do by itself
+    Given a file with an automation that watches a page on weekdays at 09:20
+    When the trader chooses it
+    Then the review names it with its task, "Weekdays at 09:20 IST" and the address of the page as text
+    And nothing is stored yet
+
+  # Source: src-tauri/src/agent/transfer/automations.rs
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "what_does_not_fit_is_left_out_and_the_rest_comes"
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "a_file_fills_a_bot_up_to_its_limit_and_no_further"
+  @FR-AI-263
+  Scenario Outline: An automation of a file that cannot come
+    Given a file with an automation <that>
+    When the trader chooses it
+    Then the review names it as left out, and says why
+    And the other automations of the file come in
+
+    Examples:
+      | that                                             |
+      | whose one time has passed                        |
+      | that runs code                                   |
+      | that watches an address on this computer         |
+      | for a bot here that has 20 automations already   |
+
+  # Source: src-tauri/src/agent/transfer/exporter/automations.rs
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "an_exported_automation_keeps_its_secrets_here"
+  @FR-AI-264
+  Scenario: What of an automation stays here
+    Given an automation with a webhook address, and one that watches a page with a key in its address
+    When the trader saves the Agent
+    Then the file has neither the webhook address nor its digest
+    And of the page's address it has the host alone
+
+  # Source: src-tauri/src/agent/routines/by_bot/mod.rs
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "another_bots_from_a_file_waits_for_the_trader"
+  @FR-AI-265
+  Scenario: A bot turns on what came from a file
+    Given another bot holds an automation from a file
+    When this bot asks to resume it
+    Then the request waits for the trader

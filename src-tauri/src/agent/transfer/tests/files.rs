@@ -14,8 +14,8 @@ fn one_bot(parts: &[(&str, Value)]) -> Vec<u8> {
     agent_file(&all)
 }
 
-/// The web's own file is read whole, and the routine and the watch in it are
-/// left out in words.
+/// The web's own file is read whole; the watch in it is over by now, and left
+/// out in words.
 #[tokio::test]
 async fn a_file_the_web_wrote_is_read() {
     let h = desk().await;
@@ -35,7 +35,7 @@ async fn a_file_the_web_wrote_is_read() {
         ("skills", 1),
         ("calls", 2),
         ("chats", 1),
-        ("routines", 0),
+        ("routines", 1),
         ("watches", 0),
     ] {
         assert_eq!(
@@ -47,9 +47,12 @@ async fn a_file_the_web_wrote_is_read() {
     }
     assert_eq!(bots[1]["archive_lines"], 1);
     let said = bots[1]["notes"].to_string();
-    assert!(said.contains("1 routine was left out"), "{}", said);
-    assert!(said.contains("1 price watch was left out"), "{}", said);
-    assert!(said.contains("cannot take automations yet"), "{}", said);
+    assert!(said.contains("1 price watch was over"), "{}", said);
+    let automation = &bots[1]["automations"][0];
+    assert_eq!(
+        (&automation["name"], &automation["when"]),
+        (&json!("Open check"), &json!("Weekdays at 09:20 IST"))
+    );
     assert_eq!(review["packs"]["added"], json!(["swing-scan"]));
     assert_eq!(
         review["connectors"]["added"],
@@ -484,7 +487,7 @@ async fn another_assistants_reply_is_read_as_a_person_copies_it() {
         assert_eq!(review["connectors"]["added"], json!(["Notes"]));
         let said = review["notes"].to_string();
         assert!(said.contains("Gmail has no server address"), "{}", said);
-        assert!(said.contains("cannot take automations yet"), "{}", said);
+        assert_eq!(bot["counts"]["routines"]["added"], 1);
     }
     imported(&h, text.as_bytes(), &json!({})).await;
     let made = bots_of(h.ctx()).remove(0);
@@ -494,11 +497,6 @@ async fn another_assistants_reply_is_read_as_a_person_copies_it() {
         kept.notes.contains("imported from \"ChatGPT\""),
         "{}",
         kept.notes
-    );
-    assert!(
-        kept.archive.contains("Routine to set up again"),
-        "{}",
-        kept.archive
     );
 
     let damaged = refused(&h, &text.as_bytes()[..text.len() / 2]).await;

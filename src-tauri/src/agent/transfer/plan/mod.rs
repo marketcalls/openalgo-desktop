@@ -12,6 +12,7 @@
 //! trades, unless the trader chose a bot here for it: not by a name, not by
 //! an earlier import of the same file.
 
+mod automations;
 mod bot;
 mod connectors;
 mod names;
@@ -178,9 +179,14 @@ pub fn planned<'p>(
         let shared = (package.label.as_str(), &connectors.keys, &ticked);
         bot::planned(conn, here, bot, target, shared)
     });
+    let mut bots: Vec<BotPlan<'p>> = bots.collect::<Checked<_>>()?;
+    let mut room = automations::room_for_watches(conn, here.user)?;
+    for bot in &mut bots {
+        bot.watch(conn, here.user, &mut room)?;
+    }
     Ok(Plan {
         package,
-        bots: bots.collect::<Checked<_>>()?,
+        bots,
         packs,
         connectors,
         settings: settings_policy::choices(&package.settings, &snapshot),
@@ -273,6 +279,13 @@ impl Plan<'_> {
             add(&json!(lent).to_string());
             bot.archive.iter().for_each(|line| add(line));
             bot.skills.iter().for_each(|skill| add(&skill.name));
+            // Whole, its time too: the review has that in words.
+            for automation in &bot.automations.added {
+                add(&json!(automation.fields).to_string());
+            }
+            for watch in &bot.watches.added {
+                add(&format!("{:?}", watch));
+            }
             for call in &bot.calls {
                 add(&format!("{} {}", call.at, call.tool));
             }

@@ -102,6 +102,11 @@ names stay free for them.
 - The switches, the limit, the page and the sign-in are read again after the
   page was read, for that takes seconds.
 
+## In a file
+
+Automations and price watches are part of the file the Agent is moved with. What
+comes in is off: see [move-2027-01-01.md](move-2027-01-01.md).
+
 ## Quitting and updating
 
 The question at quit names every automation that is on, and an update's restart
