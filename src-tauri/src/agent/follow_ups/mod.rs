@@ -34,6 +34,7 @@ use crate::agent::chat::{self, build, request, Caller, Refusal, Streaming, NOT_F
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store as conversations;
 use crate::agent::events;
+use crate::agent::prompts::turn_context::{chart_context_lines, with_turn_context};
 use crate::agent::run::steering::Steered;
 use crate::agent::settings::{schema, Snapshot};
 use crate::error::Result as Stored;
@@ -469,7 +470,12 @@ async fn hand_over(
     let words = admission::as_one(messages);
     let message = Steered {
         ids: ids.clone(),
-        told: told(&words, admission::newest_chart(messages)),
+        // The chart it was sent beside: the trader may have moved on since.
+        told: with_turn_context(
+            &words,
+            None,
+            &chart_context_lines(admission::newest_chart(messages)),
+        ),
         words,
         session: caller.session.clone(),
     };
@@ -482,16 +488,6 @@ async fn hand_over(
         .await?;
     }
     Ok(taken)
-}
-
-/// What the model reads of a message sent beside a chart, in the form the
-/// turn's own chart has in the prompt: the trader may have moved on since.
-fn told(words: &str, chart: Option<&Value>) -> String {
-    let lines = request::runtime_lines(chart);
-    if lines.is_empty() {
-        return words.to_string();
-    }
-    format!("{}\n\nRIGHT NOW\n- {}", words, lines.join("\n- "))
 }
 
 /// A chat is free for its next question ([`crate::agent::run::registry`]):

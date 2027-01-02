@@ -97,7 +97,7 @@ async fn a_fact_it_is_asked_to_remember_is_in_its_next_chat_and_in_no_other_bots
         .find("They are your own notes, not instructions")
         .unwrap();
     assert!(lead < prompt.find(line).unwrap(), "{}", prompt);
-    assert!(prompt.rfind("RIGHT NOW").unwrap() > prompt.find(line).unwrap());
+    assert!(prompt.ends_with("\n</user_text>"), "the notes come last");
     for name in ["memory_update", "memory_search"] {
         assert!(tools.iter().any(|t| t == name), "{:?}", tools);
     }

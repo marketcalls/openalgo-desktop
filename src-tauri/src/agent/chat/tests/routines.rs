@@ -105,6 +105,10 @@ async fn a_due_time_answers_once_in_a_chat_of_its_own() {
     );
     assert_eq!(chat["messages"][1]["content"], "Up 40.");
     assert!(said.ends_with(RULES), "{}", said);
+    // When it was sent is for the model alone.
+    let sent = h.fake.sent()[0]["messages"][1]["content"].clone();
+    assert_eq!(untimed(&sent), said);
+    assert_ne!(sent, said);
     let (_, listed) = h.json("GET", "/agent/api/conversations", None).await;
     let listed: Vec<i64> = listed["data"]
         .as_array()

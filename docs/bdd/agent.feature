@@ -464,6 +464,38 @@ Feature: The Agent and the chart Assistant
     Then saving says that the memory changed meanwhile, and keeps what they typed
     And they can save over it or read the new notes first
 
+  # Source: src-tauri/src/agent/prompts/turn_context.rs
+  # Test: src-tauri/src/agent/chat/tests/turn_context.rs "when_a_message_was_sent_is_kept_with_its_run_and_read_by_nothing_else"
+  # Test: src-tauri/src/agent/chat/tests/turn_context.rs "an_edited_message_is_sent_with_its_new_time_alone"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_message_beside_a_chart_brings_that_chart_into_the_answer"
+  # Test: src-tauri/src/agent/chat/tests/web.rs "the_traders_earlier_messages_reach_the_web_tools"
+  @FR-AI-297
+  Scenario: The model is told when a message was sent
+    Given the trader asks "And this one?" beside the chart of INFY at 10:02
+    When the message goes to the model
+    Then the model reads the message, the time 10:02 and the chart's symbol and interval
+    And the chat, its title, the search, an export and a summary hold only "And this one?"
+    And a message the trader edits is sent with the time it is sent again
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/prompt_cache_tests.rs "two_minutes_later_only_the_end_of_the_request_is_new"
+  # Test: src-tauri/src/agent/prompts/turn_context.rs "no_surfaces_prompt_says_what_time_it_is"
+  @FR-AI-297
+  Scenario: The next question of a chat two minutes later
+    Given a chat with an answered question
+    When the trader asks the next one two minutes later
+    Then the tools, the prompt and the chat before the last question are sent as the same text
+    And a provider that kept a copy reads them from it
+
+  # Source: src-tauri/src/agent/prompts/turn_context.rs
+  # Test: src-tauri/src/agent/chat/tests/turn_context.rs "an_approved_run_is_told_when_it_was_approved"
+  @FR-AI-297
+  Scenario: An approval is given five minutes after it was asked for
+    Given an answer that waits for the trader to approve an order
+    When the trader approves it five minutes later
+    Then the model is told when it was approved
+    And the question keeps the time it was sent at
+
   # Source: src-tauri/src/agent/bots/kept.rs
   # Test: src-tauri/src/agent/bots/kept/tests.rs "what_the_bot_saves_reaches_its_open_chat_after_a_quiet_hour"
   # Test: src-tauri/src/agent/bots/memory/tests/routes.rs "a_chat_goes_on_with_what_it_was_told_until_the_trader_changes_it"

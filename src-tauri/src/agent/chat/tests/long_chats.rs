@@ -56,10 +56,10 @@ fn told(h: &Harness, n: usize) -> (String, Vec<String>) {
     let sent = h.fake.sent();
     let messages = sent[n]["messages"].as_array().unwrap();
     let text = |m: &Value| {
-        let words = m["content"].as_str().unwrap_or_default();
+        let words = untimed(&m["content"]);
         let replayed = words.strip_prefix("<user_text>\n");
         let replayed = replayed.and_then(|w| w.strip_suffix("\n</user_text>"));
-        replayed.unwrap_or(words).to_string()
+        replayed.unwrap_or(&words).to_string()
     };
     let questions = messages.iter().filter(|m| m["role"] == "user").map(text);
     (text(&messages[0]), questions.collect())
