@@ -94,6 +94,8 @@ async fn a_quit_waits_for_what_a_pass_is_storing_and_nothing_is_kept() {
     let h = noticing(vec![lists(json!([uses_zerodha()]))]).await;
     let (app, chat) = (h.ctx().clone(), chat_with(&h, None, &SAID));
     within("the app's own work", async {
+        // What the start tidies would wait for the write below too.
+        app.agent.unattended().tidied.notified().await;
         while app.blocking_count() > 0 {
             sleep(Duration::from_millis(5)).await;
         }
