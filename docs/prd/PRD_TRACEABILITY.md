@@ -341,6 +341,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-343 | `src-tauri/src/agent/routines/alone.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-344 | `src-tauri/src/agent/routines/store/orders.rs`, `src-tauri/src/agent/routines/reports/reading.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-345 | `src-tauri/src/agent/routines/checks.rs`, `src-tauri/src/agent/reordering.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
+| FR-AI-346 | `src-tauri/src/db/sqlite/monitor/ai_client_lines.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

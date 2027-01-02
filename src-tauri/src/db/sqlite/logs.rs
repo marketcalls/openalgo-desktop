@@ -68,6 +68,7 @@ impl LogsDb {
         crate::mcp::store::migrate_audit(&*pool.get()?)?;
         crate::device_auth::store::migrate_audit(&*pool.get()?)?;
         crate::agent::safety::audit::store::migrate(&*pool.get()?)?;
+        super::monitor::remove_ai_client_lines(&*pool.get()?);
         Ok(Self {
             pool,
             failed_log_writes: AtomicU64::new(0),

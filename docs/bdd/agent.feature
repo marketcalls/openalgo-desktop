@@ -5270,6 +5270,25 @@ Feature: The Agent and the chart Assistant
       | a bot's setup card    | there is no card, and the bot is told which character it has to leave out |
       | an imported file      | the character is taken out, and the review shows the task as it is stored |
 
+  # Source: src-tauri/src/db/sqlite/monitor/ai_client_lines.rs
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "the_update_takes_its_lines_out_and_no_other"
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "it_is_done_once"
+  @FR-AI-346
+  Scenario: The update removes old log lines that may hold a model key
+    Given a data folder of version 1.0.16 whose error log has lines of the component that speaks to the model providers, and lines of others
+    When version 2.0.0 opens it for the first time
+    Then the lines of that component are gone, and their text is no longer in the file
+    And every other line is there as it was
+
+  # Source: src-tauri/src/db/sqlite/monitor/ai_client_lines.rs
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "a_failure_is_harmless_and_is_tried_again"
+  @FR-AI-346
+  Scenario: The old log lines cannot be removed
+    Given a data folder of version 1.0.16 whose error log cannot be changed
+    When version 2.0.0 opens it
+    Then OpenAlgo starts as usual
+    And the log says that the next start tries again, and nothing of what the lines hold
+
   # Source: src-tauri/src/agent/routines/running.rs
   # Test: src-tauri/src/agent/routines/running/tests.rs "after_a_stop_the_newest_time_runs_once_and_one_too_late_is_missed"
   # Test: src-tauri/src/agent/chat/tests/routines.rs "nothing_runs_while_nobody_is_signed_in"

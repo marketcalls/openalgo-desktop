@@ -27,11 +27,13 @@
 //! | `latency_groups` | (no table) which endpoint is in which latency group |
 //! | `order_logs` | `order_logs` (the Logs page reads) |
 //! | `health` | `health_metrics`, `health_alerts` |
+//! | `ai_client_lines` | `error_logs`, old lines removed once |
 
 use crate::error::Result;
 use chrono::{DateTime, Duration, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
+mod ai_client_lines;
 mod bans;
 mod errors;
 mod health;
@@ -43,6 +45,7 @@ mod order_logs;
 mod trackers;
 mod traffic;
 
+pub use ai_client_lines::remove_ai_client_lines;
 pub use bans::*;
 pub use errors::*;
 pub use health::*;

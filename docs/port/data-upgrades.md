@@ -126,6 +126,32 @@ Each was traced against the code; the decisions:
    plain folders inside `backups/`. At most three leftovers are kept.
    - Test: `backup_cleanup_never_follows_a_link_out_of_the_folder` (Unix).
 
+## Old lines of the AI client component (2.0.0)
+
+Versions 1.0.4 to 1.0.16 kept the warnings and errors of the component that
+speaks to the model providers in `logs.db`, table `error_logs`, as they keep
+everyone's. Some of them repeat a provider's whole answer, which may quote the
+model key it was sent. 2.0.0 writes none of them (`startup::log_filter`) and
+removes the old ones at its first start: migration `182_remove_ai_client_lines`
+of `logs.db` (`src-tauri/src/db/sqlite/monitor/ai_client_lines.rs`).
+
+- **Which lines.** Those whose `logger` is `genai` or begins with `genai::`, the
+  crate and its modules, in this case. All of them: which one quoted an answer
+  cannot be told from its text. No other line is touched, one that speaks of the
+  component included.
+- **The bytes too.** The connection writes zeros over what it removes
+  (`secure_delete`), and the write-ahead log is emptied after it.
+- **Once.** It is recorded in the same transaction. A failure does not stop the
+  start; the next start tries again.
+- **Said.** How many went, never what they held.
+- **Not reached.** Lines that were older than 30 days had been removed before, by
+  their age and without writing over them, so parts of them can stand in unused
+  places of the file until those are used again. What an older version wrote to
+  standard output is in the system's own log on a server (`journalctl`,
+  `docker logs`), which OpenAlgo cannot clean.
+- Tests: on a `logs.db` in the shape each of 1.0.4 to 1.0.16 left
+  (`ai_client_lines/tests.rs`; the two shapes are read from the tags' sources).
+
 ## Not covered by a backup
 
 Anything an upgrade changes outside the data folder (the OS keychain). Such
