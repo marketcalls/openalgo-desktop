@@ -106,35 +106,32 @@ pub(crate) fn right(
     (prompt.to_string(), offered)
 }
 
-/// Each toolkit alone, on every surface. The chart's Assistant is the built-in
-/// bot, so it is that bot's tools that are chosen here.
+/// Each toolkit alone, on every surface, and then every one, as the built-in bot
+/// ships. The chart's Assistant is that bot, so it is its tools that are chosen
+/// here. A surface has its own app: questions are limited to 30 a minute.
 #[tokio::test]
 async fn a_bot_with_one_toolkit_is_told_of_no_tool_it_does_not_have() {
-    let live = live(vec![]).await;
-    let h = &live.h;
-    let mut asked = 0;
-    for toolkit in bots::choices(TOOLKITS).map(|group| group.key) {
-        change(h, "builtin", json!({"toolkits": [toolkit]})).await;
-        for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+    let toolkits: Vec<&str> = bots::choices(TOOLKITS).map(|group| group.key).collect();
+    assert!(toolkits.len() > 15, "{toolkits:?}");
+    for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+        let live = live(vec![]).await;
+        let h = &live.h;
+        let asks = json!({"surface": surface.as_str(), "web_search": true});
+        for (n, toolkit) in toolkits.iter().enumerate() {
+            change(h, "builtin", json!({"toolkits": [toolkit]})).await;
             h.fake.push(said("Hi."));
-            ask(h, json!({"surface": surface.as_str(), "web_search": true})).await;
-            let (_, offered) = right(&h.fake.sent()[asked], surface, &of_a_bot(&[toolkit]));
+            ask(h, asks.clone()).await;
+            let (_, offered) = right(&h.fake.sent()[n], surface, &of_a_bot(&[toolkit]));
             // Orders follow the trading switch: the list takes none away.
             assert!(offered.contains("place_order"), "{toolkit}");
-            asked += 1;
         }
-    }
-    assert!(asked > 45, "{asked}");
-    // And with every toolkit, the built-in bot as it ships.
-    change(h, "builtin", json!({"toolkits": null})).await;
-    for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+        change(h, "builtin", json!({"toolkits": null})).await;
         h.fake.push(said("Hi."));
-        ask(h, json!({"surface": surface.as_str(), "web_search": true})).await;
+        ask(h, asks).await;
         let sent = h.fake.sent();
-        let (prompt, offered) = right(&sent[asked], surface, &BotScope::default());
+        let (prompt, offered) = right(sent.last().unwrap(), surface, &BotScope::default());
         assert!(prompt.contains("DRAWING A VIEW\n"), "{surface:?}");
         assert!(offered.contains("read_ui_guide"), "{surface:?}");
-        asked += 1;
     }
 }
 
