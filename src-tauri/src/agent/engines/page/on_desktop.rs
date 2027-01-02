@@ -1,4 +1,10 @@
 //! The page's requests where engines run.
+//!
+//! SECURITY: which program an engine is, its tests and its switch to on are
+//! for the computer OpenAlgo runs on alone ([`only_here`]). A session opened
+//! from another device over the network or a tunnel, or a stolen one, would
+//! name any program of this computer and have it started as the trader.
+//! Anyone signed in may look and switch an engine off.
 
 use super::snapshot::{self, Now};
 use crate::agent::chat::Caller;
@@ -22,6 +28,8 @@ use tokio::sync::oneshot;
 type Body = Map<String, Value>;
 
 const UNREADABLE: &str = "OpenAlgo could not read the engines. Try again.";
+/// To a page opened on another device, in the place of its controls.
+const ELSEWHERE: &str = "Open OpenAlgo on the computer it runs on to change this.";
 /// The longest path that is looked at.
 const PATH_CHARS: usize = 1024;
 
@@ -39,6 +47,13 @@ fn refused(not: NotReady) -> Refusal {
     Refusal::new(status, not.why, None)
 }
 
+fn only_here(from_here: bool) -> Result<(), Refusal> {
+    match from_here {
+        true => Ok(()),
+        false => Err(Refusal::new(403, ELSEWHERE, None)),
+    }
+}
+
 fn success(data: Value, message: Option<String>) -> Value {
     let mut answer = json!({"status": "success", "data": data});
     if let Some(message) = message {
@@ -54,7 +69,7 @@ fn spec_of(app: &AppState, kind: &str) -> Result<&'static Spec, Refusal> {
 
 /// `GET /agent/api/engines`. Nothing waits for a look: the first one begins
 /// with the first request, and the page asks again while it runs.
-pub async fn list(app: &Arc<AppState>) -> Result<Value, Refusal> {
+pub async fn list(app: &Arc<AppState>, from_here: bool) -> Result<Value, Refusal> {
     let engines = app.agent.engines();
     let specs = engines.setting(app).specs;
     if specs.iter().any(|s| engines.known.of(s.kind).is_none()) && !engines.known.is_looking() {
@@ -71,6 +86,7 @@ pub async fn list(app: &Arc<AppState>) -> Result<Value, Refusal> {
         "docker": null,
         "command_shell": super::commands::SHELL,
         "not_here": null,
+        "elsewhere": (!from_here).then_some(ELSEWHERE),
     });
     Ok(success(listing, None))
 }
@@ -105,7 +121,14 @@ pub async fn check_again(app: &Arc<AppState>) -> Result<Value, Refusal> {
 
 /// `PUT /agent/api/engines/<kind>`: `{enabled}` alone, or `{cli_path}` alone,
 /// which is null for the program OpenAlgo finds.
-pub async fn change(app: &Arc<AppState>, kind: &str, body: &Body) -> Result<Value, Refusal> {
+pub async fn change(
+    app: &Arc<AppState>,
+    from_here: bool,
+    kind: &str,
+    body: &Body,
+) -> Result<Value, Refusal> {
+    let switches_off = body.len() == 1 && body.get("enabled") == Some(&json!(false));
+    only_here(from_here || switches_off)?;
     let spec = spec_of(app, kind)?;
     let message = match (body.get("enabled"), body.get("cli_path"), body.len()) {
         (Some(on), None, 1) => {
@@ -199,7 +222,7 @@ async fn found_at(app: &AppState, spec: &'static Spec, path: &str) -> Result<Str
         Found::Missing => Err(Refusal::bad_request(format!(
             "No program was found at {path}."
         ))),
-        Found::Unusable(_, why) => Err(Refusal::bad_request(why)),
+        Found::Unusable(_, why) | Found::NotOffered(why) => Err(Refusal::bad_request(why)),
     }
 }
 
@@ -246,10 +269,12 @@ fn asked(caller: &Caller, model: Option<String>) -> Asked {
 /// which can take three minutes.
 pub async fn test(
     app: &Arc<AppState>,
+    from_here: bool,
     caller: &Caller,
     kind: &str,
     body: &Body,
 ) -> Result<Value, Refusal> {
+    only_here(from_here)?;
     let spec = spec_of(app, kind)?;
     let model = model_of(spec, body)?;
     let answer = begin_test(app, spec, asked(caller, model.clone()))?;
@@ -272,10 +297,12 @@ pub async fn test(
 /// is, its safety test. Answers at once; the page follows it.
 pub async fn set_up(
     app: &Arc<AppState>,
+    from_here: bool,
     caller: &Caller,
     kind: &str,
     body: &Body,
 ) -> Result<Value, Refusal> {
+    only_here(from_here)?;
     let spec = spec_of(app, kind)?;
     if body.get("step") != Some(&json!("test")) {
         let why = "Load this page again, then press Set up.";

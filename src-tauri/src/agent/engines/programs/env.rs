@@ -16,6 +16,7 @@
 //! These variables are read by the desktop app beside the ones CLAUDE.md
 //! names, and only to be handed on: none of them is a setting of OpenAlgo's.
 
+use super::disks::Disks;
 use super::mark::{self, Mark};
 use crate::agent::engines::spec::Spec;
 use std::ffi::{OsStr, OsString};
@@ -51,29 +52,53 @@ const HANDED_ON: &[&str] = &[
 ];
 const TEMPORARY: [&str; 3] = ["TMPDIR", "TEMP", "TMP"];
 
-/// The variables of this process, as far as they are looked at. Tests make
-/// their own.
-#[derive(Clone, Default)]
-pub struct Surroundings(Vec<(String, OsString)>);
+/// What is around this process, as far as it is looked at: its variables and
+/// the computer's disks. Tests make their own.
+#[derive(Clone)]
+pub struct Surroundings {
+    variables: Vec<(String, OsString)>,
+    /// The disk the system is on, where an administrator's settings are.
+    pub system: PathBuf,
+    /// Folders that are another computer's, for a test.
+    #[cfg(test)]
+    pub shares: Vec<PathBuf>,
+}
 
 impl Surroundings {
     /// What this process was started with.
     pub fn of_this_app() -> Self {
-        Self(
+        Self::with(
             std::env::vars_os()
                 .filter_map(|(name, value)| Some((name.into_string().ok()?, value)))
                 .collect(),
         )
     }
 
+    fn with(variables: Vec<(String, OsString)>) -> Self {
+        Self {
+            variables,
+            system: PathBuf::from(if cfg!(windows) { "C:\\" } else { "/" }),
+            #[cfg(test)]
+            shares: Vec::new(),
+        }
+    }
+
     #[cfg(test)]
     pub fn of(given: &[(&str, &OsStr)]) -> Self {
-        Self(
+        Self::with(
             given
                 .iter()
                 .map(|(n, v)| (n.to_string(), v.to_os_string()))
                 .collect(),
         )
+    }
+
+    /// The disks there are now. Blocks for a moment.
+    pub fn disks(&self) -> Disks {
+        let disks = Disks::now();
+        #[cfg(test)]
+        let disks = disks.and_shares(&self.shares);
+        disks
     }
 
     /// Windows takes no notice of a name's case.
@@ -82,7 +107,7 @@ impl Surroundings {
             true => n.eq_ignore_ascii_case(name),
             false => n == name,
         };
-        self.0
+        self.variables
             .iter()
             .find(|(n, v)| same(n) && !v.is_empty())
             .map(|(_, v)| v.as_os_str())

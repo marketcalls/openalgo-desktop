@@ -29,10 +29,10 @@ mod on_server {
         Err(Refusal::bad_request(DESKTOP_ONLY))
     }
 
-    pub async fn list(_: &Arc<AppState>) -> Result<Value, Refusal> {
+    pub async fn list(_: &Arc<AppState>, _: bool) -> Result<Value, Refusal> {
         let listing = json!({
             "engines": [], "refreshing": false, "run_as": null, "docker": null,
-            "command_shell": "sh", "not_here": DESKTOP_ONLY,
+            "command_shell": "sh", "not_here": DESKTOP_ONLY, "elsewhere": null,
         });
         Ok(json!({"status": "success", "data": listing}))
     }
@@ -41,16 +41,23 @@ mod on_server {
         not_here()
     }
 
-    pub async fn change(_: &Arc<AppState>, _: &str, _: &Body) -> Result<Value, Refusal> {
+    pub async fn change(_: &Arc<AppState>, _: bool, _: &str, _: &Body) -> Result<Value, Refusal> {
         not_here()
     }
 
-    pub async fn test(_: &Arc<AppState>, _: &Caller, _: &str, _: &Body) -> Result<Value, Refusal> {
+    pub async fn test(
+        _: &Arc<AppState>,
+        _: bool,
+        _: &Caller,
+        _: &str,
+        _: &Body,
+    ) -> Result<Value, Refusal> {
         not_here()
     }
 
     pub async fn set_up(
         _: &Arc<AppState>,
+        _: bool,
         _: &Caller,
         _: &str,
         _: &Body,

@@ -12,11 +12,17 @@
 //! between others is on no search path, so an engine finds none there either;
 //! the folders the manager keeps the programs themselves in are.
 //!
+//! Everything here is on a disk of this computer (`super::disks`): a folder of
+//! `PATH` on another one's is not looked into, and a path there is refused
+//! before it is touched.
+//!
 //! No path inside an engine's own settings folder is opened, started or
 //! looked at, also when the trader gives it: its sign-in is there.
 
+use super::disks::{elsewhere, Disks};
 use super::env::{self, Surroundings};
 use super::{guard, real, short, Command, Errand, Why};
+use crate::agent::engines::managed;
 use crate::agent::engines::spec::{Spec, Version};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -70,11 +76,11 @@ const SECRET_NAMES: &[&str] = &[
 pub struct SearchPath(pub Vec<PathBuf>);
 
 impl SearchPath {
-    fn of(folders: impl IntoIterator<Item = PathBuf>) -> Self {
+    fn of(folders: impl IntoIterator<Item = PathBuf>, disks: &Disks) -> Self {
         let mut kept: Vec<PathBuf> = Vec::new();
         for folder in folders {
             // A name `PATH` cannot carry would spoil the rest of it.
-            let fits = std::env::join_paths([&folder]).is_ok();
+            let fits = std::env::join_paths([&folder]).is_ok() && disks.hold(&folder);
             if fits && !kept.contains(&folder) && !real::chooses(&folder) {
                 kept.push(folder);
             }
@@ -152,7 +158,7 @@ fn bins(folder: &Path, depth: u32) -> Vec<PathBuf> {
 }
 
 /// Where version managers keep an engine's program, or a Node.js.
-fn managed_folders(specs: &[&Spec], here: &Surroundings) -> Vec<PathBuf> {
+fn managed_folders(specs: &[&Spec], here: &Surroundings, disks: &Disks) -> Vec<PathBuf> {
     let names: Vec<&str> = specs.iter().flat_map(|s| s.names).copied().collect();
     let wanted = |folder: &PathBuf| {
         let mut wanted = names.iter().chain(&["node"]);
@@ -161,6 +167,7 @@ fn managed_folders(specs: &[&Spec], here: &Surroundings) -> Vec<PathBuf> {
     MANAGED
         .iter()
         .filter_map(|t| folder_of(t, here))
+        .filter(|folder| disks.hold(folder))
         .flat_map(|folder| bins(&folder, MANAGED_DEPTH))
         .filter(wanted)
         .collect()
@@ -185,7 +192,7 @@ fn path_between_marks(text: &str) -> Vec<PathBuf> {
 
 /// The `PATH` the trader's login shell sets up. It is the one shell OpenAlgo
 /// starts, with fixed text, to read the trader's own start-up files.
-async fn login_shell_path(errand: &Errand, here: &Surroundings) -> Vec<PathBuf> {
+async fn login_shell_path(errand: &Errand, here: &Surroundings, own: &SearchPath) -> Vec<PathBuf> {
     let shell = here.get("SHELL").map(Path::new);
     let usable = |shell: &&Path| {
         let name = shell.file_name().unwrap_or_default();
@@ -201,7 +208,7 @@ async fn login_shell_path(errand: &Errand, here: &Surroundings) -> Vec<PathBuf> 
             .map(OsString::from)
             .to_vec(),
     };
-    let path = SearchPath::of(here.path()).joined();
+    let path = own.joined();
     let environment = |room: &super::Room| {
         let folder = room.folders().map(|f| f.temporary()).unwrap_or_default();
         env::for_program(None, here, &path, &folder, room.mark())
@@ -220,22 +227,24 @@ pub async fn search_path(
     specs: &[&'static Spec],
     here: &Surroundings,
 ) -> SearchPath {
-    let own = here.path();
-    let shell = login_shell_path(errand, here).await;
+    let around = here.clone();
+    let own = tokio::task::spawn_blocking(move || SearchPath::of(around.path(), &around.disks()));
+    let own = own.await.unwrap_or_default();
+    let shell = login_shell_path(errand, here, &own).await;
     let (specs, here) = (specs.to_vec(), here.clone());
-    let known = tokio::task::spawn_blocking(move || {
+    let all = tokio::task::spawn_blocking(move || {
+        let disks = here.disks();
         let engines = specs.iter().flat_map(|s| folders_of(s, &here));
         let shared = SHARED_FOLDERS.iter().filter_map(|t| folder_of(t, &here));
         let system = SYSTEM_FOLDERS.iter().map(PathBuf::from);
-        engines
+        let known = engines
             .chain(shared)
-            .chain(managed_folders(&specs, &here))
+            .chain(managed_folders(&specs, &here, &disks))
             .chain(system)
-            .filter(|folder| folder.is_dir())
-            .collect::<Vec<_>>()
+            .filter(|folder| disks.hold(folder) && folder.is_dir());
+        SearchPath::of(own.0.into_iter().chain(shell).chain(known), &disks)
     });
-    let known = known.await.unwrap_or_default();
-    SearchPath::of(own.into_iter().chain(shell).chain(known))
+    all.await.unwrap_or_default()
 }
 
 #[cfg(unix)]
@@ -298,6 +307,9 @@ pub enum Found {
     /// There is one that cannot be used, or that did not say what it is:
     /// where, and why as the trader reads it.
     Unusable(PathBuf, String),
+    /// An administrator's rules keep it away: why. It was not looked for, as
+    /// they can hold what runs at every start.
+    NotOffered(String),
 }
 
 /// What one copy answered.
@@ -321,11 +333,14 @@ impl Around<'_> {
     /// Ask an engine's program something short, in its own environment.
     pub async fn ask(
         &self,
-        spec: &Spec,
+        spec: &'static Spec,
         starts: &[OsString],
         args: &[&str],
         seconds: u64,
     ) -> Result<super::Answered, super::NotStarted> {
+        if let Some(why) = managed::refusal(spec, self.here).await {
+            return Err(super::NotStarted(why));
+        }
         let command = Command {
             program: starts.to_vec(),
             args: args.iter().map(OsString::from).collect(),
@@ -340,7 +355,7 @@ impl Around<'_> {
             .await
     }
 
-    async fn version(&self, spec: &Spec, program: &Path, starts: &[OsString]) -> Said {
+    async fn version(&self, spec: &'static Spec, program: &Path, starts: &[OsString]) -> Said {
         let title = spec.title;
         let at = program.display();
         let answered = match self
@@ -390,7 +405,7 @@ impl Around<'_> {
             let leads_to = real::real(&file).unwrap_or_else(|_| file.clone());
             match not_looked_at(spec, &file, &leads_to, &here) {
                 Some(why) => Err(why),
-                None => real::starts(&file, &search),
+                None => real::starts(&file, &search, &here.disks()),
             }
         });
         let starts = starts.await.unwrap_or_else(|_| Err(UNREAD.into()));
@@ -414,6 +429,9 @@ impl Around<'_> {
 
     /// Find the engine: at the path the trader gave, else on the search path.
     pub async fn find(&self, spec: &'static Spec, by_hand: Option<&Path>) -> Found {
+        if let Some(why) = managed::refusal(spec, self.here).await {
+            return Found::NotOffered(why);
+        }
         let all = match by_hand {
             Some(path) => {
                 let (file, here) = (path.to_path_buf(), self.here.clone());
@@ -442,6 +460,18 @@ impl Around<'_> {
     }
 }
 
+/// Whether the file is called what the engine's program is. Any other name is
+/// not even asked for its version, which starts it.
+fn has_its_name(spec: &Spec, path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let same = |full: String| match cfg!(any(windows, target_os = "macos")) {
+        true => full.eq_ignore_ascii_case(&name),
+        false => full == name,
+    };
+    let with = |name: &'static str| ENDINGS.iter().map(move |ending| format!("{name}{ending}"));
+    spec.names.iter().copied().flat_map(with).any(same)
+}
+
 /// Why a path the trader gave is not used, decided from the path alone before
 /// anything touches the file, then from where it leads and what is there.
 /// Blocks.
@@ -458,12 +488,25 @@ pub fn refused_path(spec: &Spec, path: &Path, here: &Surroundings) -> Option<Str
             "Enter the full path to {title}'s program on this computer."
         ));
     }
+    let disks = here.disks();
+    if !disks.hold(path) {
+        return Some(elsewhere(path));
+    }
     if let Some(why) = not_looked_at(spec, path, path, here) {
         return Some(why);
+    }
+    if !has_its_name(spec, path) {
+        let named = spec.names.first().unwrap_or(&spec.kind);
+        return Some(format!(
+            "This is not a program of {title}'s name. Enter the path to the file named {named}."
+        ));
     }
     let Ok(file) = real::real(path) else {
         return Some(format!("No program was found at {at}."));
     };
+    if !disks.hold(&file) {
+        return Some(elsewhere(path));
+    }
     if let Some(why) = not_looked_at(spec, path, &file, here) {
         return Some(why);
     }

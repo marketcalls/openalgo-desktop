@@ -33,14 +33,42 @@ impl Bench {
     }
 
     async fn find(&self, folders: &[&Path], by_hand: Option<&Path>) -> Found {
+        self.find_in(&self.here(&[]), folders, by_hand).await
+    }
+
+    async fn find_in(
+        &self,
+        here: &Surroundings,
+        folders: &[&Path],
+        by_hand: Option<&Path>,
+    ) -> Found {
         let path = SearchPath(folders.iter().map(|f| f.to_path_buf()).collect());
-        let here = self.here(&[]);
         let around = Around {
             errand: &self.programs.errand(),
-            here: &here,
+            here,
             path: &path,
         };
         around.find(&SPEC, by_hand).await
+    }
+}
+
+/// The engine, leaving a file where it was started.
+struct Watched {
+    fake: Fake,
+    started: PathBuf,
+}
+
+impl Watched {
+    fn new(name: &str) -> Self {
+        let fake = Fake::new(name, json!([]));
+        let started = fake.folder.path().join("started");
+        let leaves = json!({"leave_file": started});
+        fake.will(json!({"*": [leaves, {"say": ANSWER}]}));
+        Self { fake, started }
+    }
+
+    fn was_started(&self) -> bool {
+        self.started.exists()
     }
 }
 
@@ -81,17 +109,19 @@ async fn the_first_copy_that_is_the_engine_and_new_enough_is_it() {
 #[tokio::test]
 async fn a_path_by_hand_is_taken_or_refused_in_plain_words() {
     let bench = bench();
-    let good = Fake::new("another-name", says(ANSWER));
+    let good = Fake::new("fake-cli", says(ANSWER));
     let on_path = Fake::new("fake-cli", says(ANSWER));
     let folders = [on_path.folder.path()];
     match bench.find(&folders, Some(&good.path)).await {
         Found::Ready(program) => assert_eq!(program.path, good.path),
         other => panic!("{other:?}"),
     }
-    let missing = good.folder.path().join("gone");
+    let missing = good.folder.path().join("gone").join("fake-cli");
+    let folder = good.folder.path().join("in").join("fake-cli");
+    std::fs::create_dir_all(&folder).unwrap();
     let cases: [(&Path, &str); 4] = [
         (Path::new("fake-cli"), "full path"),
-        (good.folder.path(), "is a folder"),
+        (&folder, "is a folder"),
         (&missing, "No program was found"),
         (&good.folder.path().join("..").join("x"), "full path"),
     ];
@@ -241,4 +271,105 @@ async fn the_search_path_has_the_shells_folders_and_the_known_ones() {
     let SearchPath(found) = search_path(&bench.programs.errand(), &[&SPEC], &here).await;
     assert!(!found.contains(&PathBuf::from("/from/shell")));
     assert!(began.elapsed().as_secs() < 30);
+}
+
+/// Only a program of the engine's name is asked for its version, which starts
+/// it: no other program of the computer can be named here and run.
+#[tokio::test]
+async fn a_program_of_another_name_is_not_started() {
+    let bench = bench();
+    let other = Watched::new("calculator");
+    let why = why(bench.find(&[], Some(&other.fake.path)).await);
+    assert!(why.starts_with("This is not a program of Fake Engine's name"));
+    assert!(!other.was_started());
+    let engine = Watched::new("fake-cli");
+    let found = bench.find(&[], Some(&engine.fake.path)).await;
+    assert!(matches!(found, Found::Ready(_)) && engine.was_started());
+}
+
+/// A program on a share would run here with all the trader may do, and only
+/// looking at it signs Windows in to the other computer. It is used neither by
+/// its path, nor by `PATH`, nor through a link.
+#[tokio::test]
+async fn nothing_on_another_computers_disk_is_started() {
+    let bench = bench();
+    let engine = Watched::new("fake-cli");
+    let (share, program) = (engine.fake.folder.path(), engine.fake.path.as_path());
+    let mut here = bench.here(&[("PATH", share.as_os_str())]);
+    here.shares = vec![share.to_path_buf(), real::real(share).unwrap()];
+    let errand = bench.programs.errand();
+    let SearchPath(folders) = search_path(&errand, &[&SPEC], &here).await;
+    assert!(!folders.iter().any(|f| f == share), "{folders:?}");
+    let nowhere = share.join("nowhere").join("fake-cli");
+    for path in [program, &nowhere] {
+        let why = why(bench.find_in(&here, &[], Some(path)).await);
+        assert!(why.contains("is not on a disk of this computer"), "{why}");
+    }
+    #[cfg(unix)]
+    {
+        let links = tempfile::tempdir().unwrap();
+        let link = links.path().join("fake-cli");
+        std::os::unix::fs::symlink(program, &link).unwrap();
+        for found in [
+            bench.find_in(&here, &[], Some(&link)).await,
+            bench.find_in(&here, &[links.path()], None).await,
+        ] {
+            let why = why(found);
+            assert!(why.contains("is not on a disk of this computer"), "{why}");
+        }
+    }
+    assert!(!engine.was_started());
+    // The same program is one where the disk is this computer's.
+    let here = bench.here(&[("PATH", share.as_os_str())]);
+    let SearchPath(folders) = search_path(&errand, &[&SPEC], &here).await;
+    assert!(folders.iter().any(|f| f == share), "{folders:?}");
+    let found = bench.find_in(&here, &[], Some(program)).await;
+    assert!(matches!(found, Found::Ready(_)), "{found:?}");
+}
+
+/// The same file by the name another computer would use for it.
+#[cfg(windows)]
+#[tokio::test]
+async fn a_windows_share_is_refused_by_its_form() {
+    let bench = bench();
+    let engine = Watched::new("fake-cli");
+    let path = engine.fake.path.to_str().unwrap();
+    let (drive, rest) = path.split_once(r":\").unwrap();
+    for share in [
+        format!(r"\\localhost\{drive}$\{rest}"),
+        format!(r"\\?\UNC\localhost\{drive}$\{rest}"),
+    ] {
+        let why = why(bench.find(&[], Some(Path::new(&share))).await);
+        assert!(why.contains("is not on a disk of this computer"), "{why}");
+    }
+    assert!(!engine.was_started());
+}
+
+/// An administrator's rules can run a command at every start: the program is
+/// not even asked for its version, by whoever looks.
+#[tokio::test]
+async fn an_engine_with_an_administrators_rules_is_not_started() {
+    let bench = bench();
+    let engine = Watched::new("fake-cli");
+    let program = engine.fake.path.as_path();
+    let mut here = bench.here(&[]);
+    here.system = bench.home.path().to_path_buf();
+    std::fs::write(here.system.join(SPEC.managed.files[0]), "").unwrap();
+    for (folders, by_hand) in [
+        (vec![engine.fake.folder.path()], None),
+        (vec![], Some(program)),
+    ] {
+        match bench.find_in(&here, &folders, by_hand).await {
+            Found::NotOffered(why) => assert!(why.contains("administrator"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+    }
+    let around = Around {
+        errand: &bench.programs.errand(),
+        here: &here,
+        path: &SearchPath::default(),
+    };
+    let asked = around.ask(&SPEC, &[program.into()], &["status"], 8).await;
+    assert!(asked.is_err_and(|no| no.0.contains("administrator")));
+    assert!(!engine.was_started());
 }

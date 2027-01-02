@@ -31,9 +31,11 @@ impl Desk {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().as_os_str();
         let fake = Fake::new("claude", plan(steps));
+        let mut here = surroundings(&[("HOME", home), ("USERPROFILE", home)]);
+        here.system = root.path().to_path_buf();
         app.agent.engines().set(Setting {
             programs: programs_in(root.path()),
-            here: surroundings(&[("HOME", home), ("USERPROFILE", home)]),
+            here,
             specs: &[&SPEC],
         });
         let path = fake.path.to_str().unwrap();
@@ -56,6 +58,13 @@ impl Desk {
         };
         std::fs::copy(plan(&self.fake.path), plan(&program)).unwrap();
         program
+    }
+
+    /// An administrator sets rules for it on this computer.
+    pub fn is_managed(&self) {
+        let file = self.home.path().join(SPEC.managed.files[0]);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "{}").unwrap();
     }
 
     /// How it answers from now on.

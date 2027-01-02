@@ -14,8 +14,11 @@
 //!   argument as text again, and one of OpenAlgo's could become a command;
 //! - any other script, and what a version manager chooses, is refused. The
 //!   programs themselves are found where the managers keep them
-//!   (`super::find`), whose own folders are on no search path.
+//!   (`super::find`), whose own folders are on no search path;
+//! - what a link or a command file leads to on another computer's disk is
+//!   refused.
 
+use super::disks::{elsewhere, Disks};
 use super::find::SearchPath;
 use std::ffi::OsString;
 use std::io::{self, Read};
@@ -67,9 +70,13 @@ fn refused(program: &Path) -> String {
 
 /// What starts the program behind `program`, each part by its real path, or
 /// why nothing does.
-pub fn starts(program: &Path, path: &SearchPath) -> Result<Vec<OsString>, String> {
+pub fn starts(program: &Path, path: &SearchPath, disks: &Disks) -> Result<Vec<OsString>, String> {
     let beside = program.parent().unwrap_or(Path::new(""));
     let file = real(program).map_err(|_| refused(program))?;
+    if !disks.hold(&file) {
+        return Err(elsewhere(program));
+    }
+    let node = || node(beside, path, disks);
     if chooses(beside) || file.parent().is_some_and(chooses) {
         return Err(format!(
             "{} only chooses which {} to run, and can choose another one later. Enter the path to \
@@ -83,11 +90,11 @@ pub fn starts(program: &Path, path: &SearchPath) -> Result<Vec<OsString>, String
         .iter()
         .any(|e| ending.eq_ignore_ascii_case(e))
     {
-        behind(program, beside, path)?
+        behind(program, beside, disks, node)?
     } else if is_native(&file) {
         Some(vec![file.into()])
     } else {
-        script(&file, beside, path)?
+        script(&file, node)?
     };
     found.ok_or_else(|| refused(program))
 }
@@ -118,11 +125,12 @@ fn is_native(file: &Path) -> bool {
 }
 
 /// The real Node.js: the one beside the engine, else the first on the path.
-fn node(beside: &Path, path: &SearchPath) -> Result<OsString, String> {
+fn node(beside: &Path, path: &SearchPath, disks: &Disks) -> Result<OsString, String> {
     std::iter::once(beside)
         .chain(path.0.iter().map(PathBuf::as_path))
         .filter(|folder| !chooses(folder))
         .filter_map(|folder| real(&folder.join(NODE)).ok())
+        .filter(|node| disks.hold(node))
         .find(|node| stem(node).starts_with("node") && is_native(node))
         .map(OsString::from)
         .ok_or_else(|| {
@@ -156,15 +164,19 @@ fn asks_for_node(first: &str) -> bool {
 }
 
 /// A script for Node.js, started under it.
-fn script(file: &Path, beside: &Path, path: &SearchPath) -> Result<Option<Vec<OsString>>, String> {
+fn script(
+    file: &Path,
+    node: impl Fn() -> Result<OsString, String>,
+) -> Result<Option<Vec<OsString>>, String> {
     if !asks_for_node(text(file, 128).lines().next().unwrap_or_default()) {
         return Ok(None);
     }
-    Ok(Some(vec![node(beside, path)?, file.into()]))
+    Ok(Some(vec![node()?, file.into()]))
 }
 
 /// The files a command file names beside itself, as npm and pnpm write them:
-/// `"%dp0%\node_modules\..."`, `"%~dp0\..."`.
+/// `"%dp0%\node_modules\..."`, `"%~dp0\..."`. One that goes on with a drive
+/// of its own is beside nothing.
 fn named_in(text: &str, folder: &Path) -> Vec<PathBuf> {
     static NAMED: LazyLock<Option<regex::Regex>> =
         LazyLock::new(|| regex::Regex::new(r#"(?i)"%~?dp0%?[\\/]*([^"]+)""#).ok());
@@ -174,6 +186,7 @@ fn named_in(text: &str, folder: &Path) -> Vec<PathBuf> {
     named
         .captures_iter(text)
         .filter_map(|found| found.get(1))
+        .filter(|found| !found.as_str().contains(':'))
         .map(|found| {
             let parts = found.as_str().split(['\\', '/']);
             let parts = parts.filter(|part| !part.is_empty() && *part != ".");
@@ -195,23 +208,31 @@ fn named_in(text: &str, folder: &Path) -> Vec<PathBuf> {
 }
 
 /// What a command file starts.
-fn behind(file: &Path, beside: &Path, path: &SearchPath) -> Result<Option<Vec<OsString>>, String> {
+fn behind(
+    file: &Path,
+    beside: &Path,
+    disks: &Disks,
+    node: impl Fn() -> Result<OsString, String>,
+) -> Result<Option<Vec<OsString>>, String> {
     let named: Vec<PathBuf> = named_in(&text(file, LONGEST), beside)
         .iter()
         .filter_map(|file| real(file).ok())
         .collect();
+    if let Some(away) = named.iter().find(|file| !disks.hold(file)) {
+        return Err(elsewhere(away));
+    }
     let ends = |file: &&PathBuf, endings: &[&str]| {
         let ending = file.extension().unwrap_or_default();
         endings.iter().any(|e| ending.eq_ignore_ascii_case(e))
     };
     if let Some(js) = named.iter().find(|f| ends(f, &["js", "mjs", "cjs"])) {
-        return Ok(Some(vec![node(beside, path)?, js.into()]));
+        return Ok(Some(vec![node()?, js.into()]));
     }
     if let Some(exe) = named.iter().find(|f| ends(f, &["exe"])) {
         return Ok(Some(vec![exe.into()]));
     }
     for other in &named {
-        if let Some(found) = script(other, beside, path)? {
+        if let Some(found) = script(other, &node)? {
             return Ok(Some(found));
         }
     }

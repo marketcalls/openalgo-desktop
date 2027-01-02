@@ -107,6 +107,10 @@ pub(crate) fn bench_of(spec: &'static Spec, steps: Value) -> Bench {
 
 impl Bench {
     pub async fn begin(&self) -> Result<Answer, NotStarted> {
+        self.begin_in(&surroundings(&[])).await
+    }
+
+    async fn begin_in(&self, here: &Surroundings) -> Result<Answer, NotStarted> {
         let program = Program {
             path: self.fake.path.clone(),
             starts: vec![self.fake.path.clone().into()],
@@ -122,7 +126,7 @@ impl Bench {
             spec: self.spec,
             program: &program,
             path: OsStr::new("/bin"),
-            here: &surroundings(&[]),
+            here,
             chat: "chat 1",
             tools: tools.iter().collect(),
             question: Question {
@@ -154,6 +158,20 @@ pub(crate) async fn over(answer: &mut Answer) -> Over {
 }
 
 const NAMED: &str = "$TOOLS";
+
+/// The last place before it starts, whoever found the program and when.
+#[tokio::test]
+async fn no_answer_begins_under_an_administrators_rules() {
+    let folder = tempfile::tempdir().unwrap();
+    let started = folder.path().join("started");
+    let bench = bench(json!([{ "leave_file": started }, "never_end"]));
+    let mut here = surroundings(&[]);
+    here.system = folder.path().to_path_buf();
+    std::fs::write(folder.path().join(SPEC.managed.files[0]), "").unwrap();
+    let no = bench.begin_in(&here).await.err().expect("it began");
+    assert!(no.0.contains("administrator"), "{}", no.0);
+    assert!(!started.exists());
+}
 
 #[tokio::test]
 async fn an_engine_answers_with_a_tool_and_is_asked_on() {

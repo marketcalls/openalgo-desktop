@@ -4,7 +4,6 @@
 //! trader gives another path, or a question finds the program changed.
 
 use super::approved;
-use super::managed;
 use super::programs::env::Surroundings;
 use super::programs::find::{search_path, Around, Found, SearchPath};
 use super::programs::Programs;
@@ -25,8 +24,6 @@ pub struct Look {
     pub sign_in: SignIn,
     /// What a passed test would hold for, of a program that is signed in.
     pub fingerprint: Option<String>,
-    /// Why an administrator's rules keep it from being offered.
-    pub managed: Option<String>,
     /// The folders it was looked for in, and is started with.
     pub path: SearchPath,
     pub at: DateTime<Utc>,
@@ -94,20 +91,8 @@ impl Known {
         let mut found_now = HashMap::new();
         for spec in specs {
             let spec: &'static Spec = spec;
-            let managed = tokio::task::spawn_blocking(move || managed::refusal(spec));
-            let managed = managed
-                .await
-                .unwrap_or_else(|_| Some(managed::sentence(spec.title)));
-            let found = match &managed {
-                // Not even asked for its version: its rules can hold what
-                // runs at every start.
-                Some(_) => Found::Missing,
-                None => {
-                    around
-                        .find(spec, by_hand.get(spec.kind).map(|p| p.as_path()))
-                        .await
-                }
-            };
+            let by_hand = by_hand.get(spec.kind).map(PathBuf::as_path);
+            let found = around.find(spec, by_hand).await;
             let sign_in = match &found {
                 Found::Ready(program) => sign_in(&around, spec, &program.starts).await,
                 _ => SignIn::Unknown,
@@ -122,7 +107,6 @@ impl Known {
                 found,
                 sign_in,
                 fingerprint,
-                managed,
                 path: path.clone(),
                 at: now,
             };
@@ -158,7 +142,11 @@ impl Known {
 }
 
 /// Ask the program whether it is signed in.
-pub async fn sign_in(around: &Around<'_>, spec: &Spec, starts: &[std::ffi::OsString]) -> SignIn {
+pub async fn sign_in(
+    around: &Around<'_>,
+    spec: &'static Spec,
+    starts: &[std::ffi::OsString],
+) -> SignIn {
     match around
         .ask(spec, starts, spec.asks.args, SIGN_IN_SECONDS)
         .await

@@ -8,6 +8,8 @@
 //!   shell reads, and nothing secret is on the command line.
 //! - Nothing above its folder holds instructions an engine would obey
 //!   ([`folder::Root::nothing_to_obey`], asked right before every start).
+//! - An engine's program is on a disk of this computer (`disks`), found on one
+//!   and followed to one.
 //! - Its environment is built name by name (`env`), and it works in an empty
 //!   folder only this account can open (`folder`).
 //! - It is under a guard (`guard`), so it ends with everything it started:
@@ -26,6 +28,7 @@
 //! Only the desktop app has this module: the server build has no code that
 //! starts a program (`super`).
 
+pub mod disks;
 pub mod env;
 pub mod find;
 pub mod folder;

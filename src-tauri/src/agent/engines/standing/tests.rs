@@ -47,6 +47,20 @@ async fn a_passed_test_holds_for_what_was_tested_alone() {
     assert!(why.contains("changed since its safety test"), "{why}");
 }
 
+/// Set after it was found and tested: it is not asked for its sign-in.
+#[tokio::test]
+async fn an_engine_an_administrator_has_rules_for_does_not_answer() {
+    let t = app();
+    let desk = Desk::new(&t.ctx, &json!([]));
+    desk.passes(&t.ctx).await;
+    desk.is_managed();
+    let started = desk.fake.folder.path().join("started");
+    desk.says("auth", json!([{ "leave_file": started }]));
+    let why = why_not(&t).await;
+    assert!(why.starts_with("An administrator"), "{why}");
+    assert!(!started.exists());
+}
+
 #[tokio::test]
 async fn an_engine_that_is_off_or_untested_does_not_answer() {
     let t = app();

@@ -138,11 +138,10 @@ pub async fn found(app: &Arc<AppState>, spec: &'static Spec) -> Result<(Ready, S
     let look = look.map_err(|e| NotReady::unread(spec.title, &e))?;
     let look = look.ok_or_else(|| NotReady::unread(spec.title, &"no look"))?;
     let program = usable(&look, spec).map_err(NotReady::config)?;
-    let set = tokio::task::spawn_blocking(|| managed::refusal(spec)).await;
-    if let Some(why) = set.unwrap_or_else(|_| Some(managed::sentence(spec.title))) {
+    let setting = engines.setting(app);
+    if let Some(why) = managed::refusal(spec, &setting.here).await {
         return Err(NotReady::config(why));
     }
-    let setting = engines.setting(app);
     let around = Around {
         errand: &setting.programs.errand(),
         here: &setting.here,
@@ -180,9 +179,6 @@ pub fn command(spec: &Spec, words: &str) -> String {
 
 /// The program a look found, or why there is none to use.
 pub fn usable(look: &Look, spec: &Spec) -> Result<Program, String> {
-    if let Some(why) = &look.managed {
-        return Err(why.clone());
-    }
     let title = spec.title;
     match &look.found {
         Found::Ready(program) => Ok(program.clone()),
@@ -195,7 +191,7 @@ pub fn usable(look: &Look, spec: &Spec) -> Result<Program, String> {
             "{title} was not found on this computer. Install it, or give its path in Agent \
              settings, then choose Check again."
         )),
-        Found::Unusable(_, why) => Err(why.clone()),
+        Found::Unusable(_, why) | Found::NotOffered(why) => Err(why.clone()),
     }
 }
 

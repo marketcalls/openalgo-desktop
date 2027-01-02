@@ -530,3 +530,76 @@ async fn the_engines_answer_the_page() {
     let (s, _) = h.json(again).await;
     assert_eq!(s.is_success(), cfg!(feature = "desktop"));
 }
+
+/// Which program an engine is, its tests and its switch to on are for the
+/// computer OpenAlgo runs on: a signed-in page on a device of the network,
+/// behind a tunnel, or with a header that claims this computer starts nothing
+/// and is told where to go. It can still switch an engine off.
+#[cfg(feature = "desktop")]
+#[tokio::test]
+async fn only_this_computer_names_or_starts_an_engine() {
+    use super::security::{from_page, from_peer, LAN};
+    use crate::agent::engines::testkit::Desk;
+    let (h, c, t) = harness();
+    let desk = Desk::new(h.ctx(), &json!([]));
+    desk.passes(h.ctx()).await;
+    let started = desk.fake.folder.path().join("started");
+    desk.says("--version", json!([{ "leave_file": started }]));
+    let claims = |mut r: Request<Body>| {
+        let this = "127.0.0.1".parse().unwrap();
+        r.headers_mut().insert("x-forwarded-for", this);
+        r
+    };
+    type Way<'a> = &'a dyn Fn(Request<Body>) -> Request<Body>;
+    let here: Way = &|r| from_peer(r, "127.0.0.1");
+    let away: [Way; 4] = [
+        &|r| from_peer(r, LAN),
+        &|r| claims(from_peer(r, LAN)),
+        &|r| claims(from_peer(r, "127.0.0.1")),
+        &|mut r| {
+            let ours = crate::server::source::ThroughBuiltInTunnel;
+            r.extensions_mut().insert(ours);
+            from_peer(r, "127.0.0.1")
+        },
+    ];
+    let engine = "/agent/api/engines/claude_code";
+    let ask = async |from: Way<'_>, method: Method, path: &str, body: Value| {
+        let body = (method != Method::GET).then_some(body);
+        let r = from(from_page(call(method, path, body, &c, &t)));
+        h.json(r).await
+    };
+    let told = "Open OpenAlgo on the computer it runs on to change this.";
+    for from in away {
+        let list = ask(from, Method::GET, "/agent/api/engines", Value::Null).await;
+        assert_eq!(list.1["data"]["elsewhere"], told);
+        for (method, path, body) in [
+            (Method::PUT, engine, json!({"cli_path": desk.fake.path})),
+            (Method::PUT, engine, json!({"cli_path": null})),
+            (Method::PUT, engine, json!({"enabled": true})),
+            (Method::POST, &format!("{engine}/test"), json!({})),
+            (
+                Method::POST,
+                &format!("{engine}/set-up"),
+                json!({"step": "test", "test": false}),
+            ),
+        ] {
+            let (s, v) = ask(from, method, path, body).await;
+            assert_eq!((s, &v["message"]), (StatusCode::FORBIDDEN, &json!(told)));
+        }
+        let (s, v) = ask(from, Method::PUT, engine, json!({"enabled": false})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+        assert!(!desk.is_on(h.ctx()));
+        let (s, v) = ask(here, Method::PUT, engine, json!({"enabled": true})).await;
+        assert_eq!(s, StatusCode::OK, "{v}");
+    }
+    assert!(!started.exists());
+    let list = ask(here, Method::GET, "/agent/api/engines", Value::Null).await;
+    assert_eq!(list.1["data"]["elsewhere"], Value::Null);
+    let path = json!({"cli_path": desk.fake.path});
+    let (s, _) = ask(here, Method::PUT, engine, path).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(
+        started.exists(),
+        "asked from here, it is asked for its version"
+    );
+}

@@ -81,10 +81,9 @@ fn program(spec: &Spec, look: Option<&Look>) -> Map<String, Value> {
             (Some(program), Some(program.path.as_path()))
         }
         Some(Found::Unusable(path, _)) => (None, Some(path.as_path())),
-        Some(Found::Missing) | None => (None, None),
+        Some(Found::Missing | Found::NotOffered(_)) | None => (None, None),
     };
-    let managed = look.is_some_and(|look| look.managed.is_some());
-    let missing = matches!(found, Some(Found::Missing)) && !managed;
+    let missing = matches!(found, Some(Found::Missing));
     let too_old = matches!(found, Some(Found::TooOld(_)));
     let reason = look.and_then(|look| standing::usable(look, spec).err());
     let said = look.map(|look| &look.sign_in);

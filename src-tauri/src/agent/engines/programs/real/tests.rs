@@ -18,6 +18,11 @@ fn folder(files: &[(&str, &str)]) -> (Folder, SearchPath) {
 
 struct Folder(tempfile::TempDir);
 
+/// What starts `program` where all disks are this computer's.
+fn starts(program: &Path, path: &SearchPath) -> Result<Vec<OsString>, String> {
+    super::starts(program, path, &Disks::now())
+}
+
 impl Folder {
     /// A file in it, as the path is written.
     fn at(&self, name: &str) -> PathBuf {
@@ -173,4 +178,47 @@ fn a_link_is_followed_to_its_end() {
     // A Node.js that is such a link is none.
     symlink(folder.at("volta/volta-shim"), folder.at("node")).unwrap();
     assert!(starts(&folder.at("lib/engine"), &path).is_err());
+}
+
+/// What a program here leads to on another computer's disk is refused, and a
+/// Node.js there is none.
+#[test]
+fn nothing_leads_to_another_computers_disk() {
+    let text = "@\"%~dp0\\share\\engine.exe\" %*\r\n";
+    let (folder, _) = folder(&[
+        ("engine.cmd", text),
+        ("share/engine.exe", PROGRAM),
+        ("engine", FOR_NODE),
+        (&format!("share/{NODE}"), PROGRAM),
+        (&format!("own/{NODE}"), PROGRAM),
+    ]);
+    let share = PathBuf::from(folder.real("share"));
+    let disks = Disks::now().and_shares(&[share]);
+    let path = |names: &[&str]| SearchPath(names.iter().map(|name| folder.at(name)).collect());
+    for name in ["engine.cmd", "share/engine.exe"] {
+        let why = super::starts(&folder.at(name), &path(&[]), &disks).unwrap_err();
+        assert!(why.contains("is not on a disk of this computer"), "{why}");
+    }
+    let script = |path| super::starts(&folder.at("engine"), &path, &disks);
+    let why = script(path(&["share"])).unwrap_err();
+    assert!(why.contains("Install Node.js"), "{why}");
+    let own = folder.real(&format!("own/{NODE}"));
+    let engine = folder.real("engine");
+    assert_eq!(script(path(&["share", "own"])), Ok(vec![own, engine]));
+}
+
+/// What a command file names is beside it, or it is nothing.
+#[test]
+fn a_command_file_names_no_other_drive() {
+    let (folder, _) = folder(&[("inside/cli.js", "")]);
+    let beside = folder.0.path();
+    let named = |text: &str| named_in(text, beside);
+    assert_eq!(named("\"%~dp0\\inside\\cli.js\"").len(), 1);
+    assert!(named("\"%~dp0\\Z:\\inside\\cli.js\"").is_empty());
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(beside.join("Z:")).unwrap();
+        std::fs::write(beside.join("Z:").join("cli.js"), "").unwrap();
+        assert!(named("\"%~dp0\\Z:\\cli.js\"").is_empty());
+    }
 }

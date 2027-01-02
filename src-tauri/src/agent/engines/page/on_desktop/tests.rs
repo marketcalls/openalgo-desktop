@@ -49,7 +49,7 @@ fn body(body: Value) -> Body {
 async fn shown(t: &TestCtx) -> Value {
     let settled = async {
         loop {
-            let listing = list(&t.ctx).await.unwrap()["data"].clone();
+            let listing = list(&t.ctx, true).await.unwrap()["data"].clone();
             if listing["refreshing"] == false {
                 return listing["engines"][0].clone();
             }
@@ -61,7 +61,7 @@ async fn shown(t: &TestCtx) -> Value {
 }
 
 async fn changed(t: &TestCtx, to: Value) -> Result<String, String> {
-    match change(&t.ctx, SPEC.kind, &body(to)).await {
+    match change(&t.ctx, true, SPEC.kind, &body(to)).await {
         Ok(answer) => Ok(answer["message"].as_str().unwrap().to_string()),
         Err(no) => Err(no.message().to_string()),
     }
@@ -71,7 +71,7 @@ async fn changed(t: &TestCtx, to: Value) -> Result<String, String> {
 async fn the_page_does_not_wait_for_the_first_look() {
     let t = app();
     let desk = Desk::new(&t.ctx, &honest());
-    let listing = list(&t.ctx).await.unwrap()["data"].clone();
+    let listing = list(&t.ctx, true).await.unwrap()["data"].clone();
     assert_eq!(listing["refreshing"], true);
     let unknown = &listing["engines"][0];
     assert_eq!(unknown["checked_at"], Value::Null);
@@ -120,13 +120,15 @@ async fn an_engine_is_set_up_tested_and_switched() {
     // Set up is the test, once: a second press of another page starts none.
     let press = body(json!({"step": "test", "test": false}));
     let old = body(json!({"step": "sign_in", "test": false}));
-    assert!(set_up(&t.ctx, &caller, SPEC.kind, &old).await.is_err());
+    assert!(set_up(&t.ctx, true, &caller, SPEC.kind, &old)
+        .await
+        .is_err());
     let (one, two) = tokio::join!(
-        set_up(&t.ctx, &caller, SPEC.kind, &press),
-        set_up(&t.ctx, &caller, SPEC.kind, &press),
+        set_up(&t.ctx, true, &caller, SPEC.kind, &press),
+        set_up(&t.ctx, true, &caller, SPEC.kind, &press),
     );
     assert!(one.is_ok() && two.is_ok());
-    let again = test(&t.ctx, &caller, SPEC.kind, &Body::new()).await;
+    let again = test(&t.ctx, true, &caller, SPEC.kind, &Body::new()).await;
     assert_eq!(again.unwrap_err().status, 409);
     let passes = async {
         loop {
@@ -183,10 +185,10 @@ async fn the_test_answers_with_its_result() {
     let desk = Desk::new(&t.ctx, &honest());
     let caller = trader(&t);
     let unknown = body(json!({"model": "gpt"}));
-    let no = test(&t.ctx, &caller, SPEC.kind, &unknown).await;
+    let no = test(&t.ctx, true, &caller, SPEC.kind, &unknown).await;
     assert_eq!(no.unwrap_err().status, 400);
     let on = body(json!({"model": "claude-haiku-5-5"}));
-    let answer = test(&t.ctx, &caller, SPEC.kind, &on).await.unwrap();
+    let answer = test(&t.ctx, true, &caller, SPEC.kind, &on).await.unwrap();
     let data = &answer["data"];
     assert_eq!(data["result"], "pass", "{answer}");
     assert_eq!(data["model"], "claude-haiku-5-5");
@@ -195,7 +197,7 @@ async fn the_test_answers_with_its_result() {
     assert!(args.iter().any(|arg| arg == "claude-haiku-5-5"), "{args:?}");
 
     desk.says("auth", json!([{"say_json": {"loggedIn": false}}]));
-    let no = test(&t.ctx, &caller, SPEC.kind, &Body::new()).await;
+    let no = test(&t.ctx, true, &caller, SPEC.kind, &Body::new()).await;
     let no = no.unwrap_err();
     assert_eq!(no.status, 400);
     assert!(no.message().contains("auth login"), "{}", no.message());
@@ -215,8 +217,10 @@ async fn a_test_ends_when_nobody_is_signed_in_any_more() {
     let caller = trader(&t);
     let press = body(json!({"step": "test", "test": false}));
     shown(&t).await;
-    set_up(&t.ctx, &caller, SPEC.kind, &press).await.unwrap();
-    let asked = test(&t.ctx, &caller, SPEC.kind, &Body::new()).await;
+    set_up(&t.ctx, true, &caller, SPEC.kind, &press)
+        .await
+        .unwrap();
+    let asked = test(&t.ctx, true, &caller, SPEC.kind, &Body::new()).await;
     assert_eq!(asked.unwrap_err().status, 409);
     let engines = t.ctx.agent.engines();
     engines.stop_all();
@@ -234,7 +238,7 @@ async fn a_test_ends_when_nobody_is_signed_in_any_more() {
     assert_eq!(engine["confinement"], "untested");
 
     t.ctx.sessions.remove(&caller.session);
-    let no = test(&t.ctx, &caller, SPEC.kind, &Body::new()).await;
+    let no = test(&t.ctx, true, &caller, SPEC.kind, &Body::new()).await;
     assert!(no.unwrap_err().message().contains("Sign in to OpenAlgo"));
 }
 
@@ -243,14 +247,16 @@ async fn a_path_is_kept_once_the_program_there_says_what_it_is() {
     let t = app();
     let desk = Desk::new(&t.ctx, &honest());
     let given = desk.fake.path.to_string_lossy().to_string();
+    let nowhere = desk.fake.folder.path().join("nowhere");
     for (path, why) in [
         (json!("claude"), "full path"),
         (json!(7), "full path"),
         (json!("x".repeat(PATH_CHARS + 1)), "full path"),
         (
-            json!(desk.fake.folder.path().join("nowhere").to_string_lossy()),
+            json!(nowhere.join("claude").to_string_lossy()),
             "No program was found",
         ),
+        (json!(nowhere.to_string_lossy()), "Claude Code's name"),
     ] {
         let no = changed(&t, json!({ "cli_path": path })).await.unwrap_err();
         assert!(no.contains(why), "{no}");
@@ -282,6 +288,25 @@ async fn a_path_is_kept_once_the_program_there_says_what_it_is() {
     ] {
         assert!(changed(&t, wrong).await.is_err());
     }
-    let no = change(&t.ctx, "codex", &Body::new()).await;
+    let no = change(&t.ctx, true, "codex", &Body::new()).await;
     assert_eq!(no.unwrap_err().status, 404);
+}
+
+/// The path a trader gives is not tried where an administrator has set rules,
+/// and the page shows the reason in the place of the engine.
+#[tokio::test]
+async fn an_administrators_rules_hold_for_a_path_by_hand_too() {
+    let t = app();
+    let desk = Desk::new(&t.ctx, &honest());
+    let started = desk.fake.folder.path().join("started");
+    desk.says("--version", json!([{ "leave_file": started }]));
+    desk.is_managed();
+    let given = desk.fake.path.to_string_lossy();
+    let no = changed(&t, json!({ "cli_path": given })).await.unwrap_err();
+    assert!(no.starts_with("An administrator"), "{no}");
+    let engine = shown(&t).await;
+    assert_eq!(engine["reason"], json!(no));
+    assert_eq!(engine["installed"], true);
+    assert_eq!(engine["set_up_step"], Value::Null);
+    assert!(!started.exists());
 }

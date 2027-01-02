@@ -8,9 +8,10 @@
 //! sends to the program itself is not seen here; the safety test and every
 //! answer end at the first sign of it.
 
+use super::programs::env::Surroundings;
 use super::spec::Spec;
 use std::io::{self, ErrorKind};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Where an engine's administrators put its settings.
 #[derive(Debug)]
@@ -22,29 +23,29 @@ pub struct Managed {
     pub policies: &'static [(&'static str, &'static str)],
 }
 
-/// Why `spec` is not offered on this computer, as the trader reads it.
-/// Blocks.
-pub fn refusal(spec: &Spec) -> Option<String> {
-    let root = match cfg!(windows) {
-        true => PathBuf::from("C:\\"),
-        false => PathBuf::from("/"),
-    };
-    let set = spec.managed.policies.iter().any(|p| policy_is_set(p));
-    (set || any_file(spec, &root)).then(|| sentence(spec.title))
-}
-
-pub fn sentence(title: &str) -> String {
-    format!(
-        "An administrator of this computer has set rules for {title} that OpenAlgo cannot switch \
-         off. They can run commands of their own, so {title} is not offered here."
-    )
+/// Why `spec` is not offered on this computer, as the trader reads it. Asked
+/// right before every start of its program, where that is done: by
+/// `programs::find::Around` and by `answer`. A look that broke off is as if it
+/// had found some.
+pub async fn refusal(spec: &'static Spec, here: &Surroundings) -> Option<String> {
+    let system = here.system.clone();
+    let set = tokio::task::spawn_blocking(move || {
+        spec.managed.policies.iter().any(policy_is_set) || any_file(spec, &system)
+    });
+    let title = spec.title;
+    set.await.unwrap_or(true).then(|| {
+        format!(
+            "An administrator of this computer has set rules for {title} that OpenAlgo cannot \
+             switch off. They can run commands of their own, so {title} is not offered here."
+        )
+    })
 }
 
 /// One that cannot be looked at counts as being there.
 fn any_file(spec: &Spec, root: &Path) -> bool {
     let missing =
         |e: &io::Error| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory);
-    let there = |path: PathBuf| {
+    let there = |path: std::path::PathBuf| {
         path.symlink_metadata()
             .map_or_else(|e| !missing(&e), |_| true)
     };

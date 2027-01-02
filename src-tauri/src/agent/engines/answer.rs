@@ -14,6 +14,7 @@
 //!   it writes.
 
 use super::bridge::{Asked, Bridge, Mount};
+use super::managed;
 use super::programs::env::{self, Surroundings};
 use super::programs::find::Program;
 use super::programs::lines::Bounds;
@@ -103,6 +104,9 @@ pub struct Answer {
 impl Answer {
     pub async fn begin(setup: Setup<'_>) -> Result<Self, NotStarted> {
         let (programs, spec) = (setup.programs, setup.spec);
+        if let Some(why) = managed::refusal(spec, setup.here).await {
+            return Err(NotStarted(why));
+        }
         let opened = Bridge::open(setup.chat, setup.tools).await;
         let (bridge, asked) = opened.map_err(|e| no_bridge("opened", &e))?;
         let room = programs.room(setup.place, Some(setup.chat.into())).await?;
