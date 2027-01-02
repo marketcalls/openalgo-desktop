@@ -156,6 +156,8 @@ describe('automations', () => {
 
     expect(ruleLine(daily)).toBe('Weekdays at 09:20 IST')
     expect(ruleLine({ ...daily, kind: 'check' })).toBe('Check then AI, weekdays at 09:20 IST')
+    const alone = { web_search: true, trading_enabled: true, may_trade: true }
+    expect(ruleLine({ ...daily, options: alone })).toBe('Weekdays at 09:20 IST. Trades on its own')
   })
 
   it('names the change that undo puts back', () => {

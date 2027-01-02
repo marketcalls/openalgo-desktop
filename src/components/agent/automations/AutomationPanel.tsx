@@ -1,6 +1,6 @@
 import { Loader2, Pause, Pencil, Play, RotateCcw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import type { Routine } from '@/api/agentRoutines'
+import type { Routine, RoutineRun } from '@/api/agentRoutines'
 import { FlowWebhookReachability } from '@/components/desktop/FlowWebhookReachability'
 import {
   AlertDialog,
@@ -24,6 +24,7 @@ import {
   istWhen,
   KIND_WORD,
   nextTimesLabel,
+  orderLines,
   problemOf,
   reportChatOf,
   reportLines,
@@ -32,6 +33,7 @@ import {
   runLine,
   STATE_WORD,
   stateOf,
+  tradesOnItsOwn,
   undoneFields,
   WAITING_LINE,
   waitsFor,
@@ -207,11 +209,17 @@ function NextTimes({ times }: { times: readonly string[] }) {
   )
 }
 
+function orderWords(routine: Routine): string {
+  if (tradesOnItsOwn(routine)) return 'Trades on its own'
+  return routine.options.trading_enabled
+    ? 'Offers orders, each for you to approve'
+    : 'Offers no orders'
+}
+
 function settingWords(routine: Routine, chatTitle: string | null): string[] {
-  const { options } = routine
   return [
-    options.web_search ? 'Searches the web' : 'No web search',
-    options.trading_enabled ? 'Offers orders, each for you to approve' : 'Offers no orders',
+    routine.options.web_search ? 'Searches the web' : 'No web search',
+    orderWords(routine),
     ...reportWords(routine, chatTitle),
   ]
 }
@@ -306,6 +314,28 @@ function AddressSection({
   )
 }
 
+function RunLine({ text, failed }: { text: string; failed: boolean }) {
+  return (
+    <span className={cn('block text-xs', failed ? 'text-loss' : 'text-muted-foreground')}>
+      {text}
+    </span>
+  )
+}
+
+/** What a run placed on its own, above how it reported. */
+function RunOrders({ run }: { run: RoutineRun }) {
+  const lines = orderLines(run)
+  if (lines.length === 0) return null
+  return (
+    <>
+      <span className="block text-xs text-foreground">Placed on its own, nobody was asked:</span>
+      {lines.map(({ key, text, failed }) => (
+        <RunLine key={key} text={text} failed={failed} />
+      ))}
+    </>
+  )
+}
+
 function RecentRuns({
   routine,
   onOpenChat,
@@ -334,16 +364,9 @@ function RecentRuns({
                   {run.outcome && run.status !== 'started' ? (
                     <span className="block text-xs text-muted-foreground">{run.outcome}</span>
                   ) : null}
+                  <RunOrders run={run} />
                   {reportLines(run).map((line) => (
-                    <span
-                      key={line.text}
-                      className={cn(
-                        'block text-xs',
-                        line.failed ? 'text-loss' : 'text-muted-foreground'
-                      )}
-                    >
-                      {line.text}
-                    </span>
+                    <RunLine key={line.text} {...line} />
                   ))}
                 </div>
                 {chat !== null ? (

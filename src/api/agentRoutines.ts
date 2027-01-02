@@ -34,6 +34,8 @@ export const routineKeys = {
 export interface AutomationSwitches {
   paused_all: boolean
   on: Record<string, boolean>
+  /** The bots that hold something from an imported file: none of their automations trades on its own. */
+  from_file: string[]
 }
 
 export async function getAutomationSwitches(scope: RoutineScope): Promise<AutomationSwitches> {
@@ -110,6 +112,8 @@ export interface SchedulePreview {
 export interface RoutineOptions {
   web_search: boolean
   trading_enabled: boolean
+  /** Its scheduled runs place orders with nobody asked; left out unless it is on. */
+  may_trade?: boolean
   /**
    * The chat its results report into: the bot's `main` chat, its own `results`
    * chat, or a chat's id. A webhook or event routine, and one that runs more
@@ -153,6 +157,22 @@ export interface RoutineCheck {
 /** What brought a run: its schedule, Run now, a webhook call or an event. */
 export type RoutineRunSource = 'schedule' | 'manual' | 'webhook' | 'event'
 
+/** An order call a run made on its own, with nobody asked. */
+export interface RoutineOrderCall {
+  call: string
+  action?: string
+  quantity?: string
+  symbol?: string
+  exchange?: string
+  /** `unknown`: no answer came, so it may be at the broker. */
+  result: 'done' | 'queued for approval' | 'refused' | 'unknown'
+  orderid?: string
+  sandbox: boolean
+  message?: string
+  /** The call and what became of it, in words. */
+  line: string
+}
+
 export interface RoutineRun {
   id: number
   routine_id: number
@@ -180,6 +200,8 @@ export interface RoutineRun {
   finished_at: string | null
   /** Each "Also send to" channel: `delivered`, or why it was not. */
   sent: Partial<Record<ReportChannel, string>>
+  /** The order calls it made on its own, in order. */
+  orders: RoutineOrderCall[]
   created_at: string
 }
 
@@ -285,6 +307,10 @@ export interface RoutineValues {
   ai_runs_per_day?: number
   kind?: RoutineRunKind
   check?: RoutineCheck
+  /** The trader read what trading on its own does, and said yes: turning it on needs this. */
+  confirms_trading_alone?: true
+  /** The `updated_at` of the routine whose task they read then; a stored one needs it. */
+  as_of?: string
 }
 
 /** A bot named in a routine route: its id, or `builtin`. */

@@ -43,6 +43,7 @@ function renderEditor(stored: Routine | null = null) {
     <AutomationEditor
       routine={stored}
       botName="Options desk"
+      holdsAFile={false}
       saving={false}
       onSave={onSave}
       onClose={onClose}

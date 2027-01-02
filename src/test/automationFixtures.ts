@@ -18,6 +18,7 @@ export function routineRun(values: Partial<RoutineRun> = {}): RoutineRun {
     report_to: 12,
     finished_at: '2026-12-07T03:51:10+00:00',
     sent: {},
+    orders: [],
     created_at: '2026-12-07T03:50:02+00:00',
     ...values,
   }

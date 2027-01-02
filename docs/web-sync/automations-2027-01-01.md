@@ -17,16 +17,16 @@ routine in its tables and its code, and so does the desktop; the trader reads
 | `d73365655` (#2756) Pause all and a switch for each bot | the automations' switch | `routines/switches.rs` |
 | `d52991419` (#2749) background runs wait in a bounded queue | its lane for answers was here | `agent/unattended/` |
 | `303d84780` (#2750), `a3dc5eef3` (#2792), `6601794f6` (#2795) the trading panel, findings, one row of icons | what concerns automations | the same places |
-| `0f7e35cc4` (#2692) a scheduled routine trades on its own | no: every order waits for the trader | |
+| `0f7e35cc4` (#2692) a scheduled routine trades on its own | later | [automations-trading-2027-01-02.md](automations-trading-2027-01-02.md) |
 
-Left out, with no row in their place: an automation that trades without asking,
-code runs, the code check, and the cards to read such code. The web's column
+Left out, with no row in their place: code runs, the code check, and the cards to read such code. The web's column
 names stay free for them.
 
 ## An automation approves nothing
 
 - Every order of a run waits for the trader, whatever started it, at every
-  approval level. Without "May offer orders" a run has no order tools.
+  approval level, but for the one case in
+  [automations-trading-2027-01-02.md](automations-trading-2027-01-02.md). Without "May offer orders" a run has no order tools.
 - A bot makes, changes, pauses, resumes and deletes automations when the trader
   asks. Whatever leads to more than the bot could have made by itself in that
   chat waits on a card: more runs, a page where the chat may not go on the web,

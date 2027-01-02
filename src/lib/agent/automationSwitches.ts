@@ -28,6 +28,8 @@ export interface UseAutomationSwitchesResult {
   /** A bot's "Automations on", as asked while the change is saved; on until read. */
   botOn: (bot: RoutineBotRef) => boolean
   switchingBot: (bot: RoutineBotRef) => boolean
+  /** Whether a bot holds something from an imported file; the server asks again when one is saved. */
+  holdsAFile: (bot: RoutineBotRef) => boolean
   setBotOn: (bot: RoutineBotRef, on: boolean) => void
   pausing: boolean
   setPausedAll: (paused: boolean) => void
@@ -64,6 +66,7 @@ export function useAutomationSwitches(scope: RoutineScope): UseAutomationSwitche
     switches: read.data ?? null,
     botOn: (ref) => asked[String(ref)] ?? read.data?.on[String(ref)] ?? true,
     switchingBot: (ref) => String(ref) in asked,
+    holdsAFile: (ref) => read.data?.from_file.includes(String(ref)) === true,
     setBotOn: (ref, on) => {
       if (!(String(ref) in asked)) bot.mutate({ ref, on })
     },

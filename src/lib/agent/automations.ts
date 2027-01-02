@@ -222,6 +222,25 @@ export function reportLines(run: RoutineRun): { text: string; failed: boolean }[
   return lines
 }
 
+/** The orders a run placed on its own, as lines; one without an answer, or refused, stands out. */
+export function orderLines(run: RoutineRun): { key: string; text: string; failed: boolean }[] {
+  const seen = new Map<string, number>()
+  return run.orders.map(({ line, result }) => {
+    const before = seen.get(line) ?? 0
+    seen.set(line, before + 1)
+    return {
+      key: `${line} ${before}`,
+      text: line,
+      failed: result === 'unknown' || result === 'refused',
+    }
+  })
+}
+
+/** Whether its scheduled runs place orders with nobody asked. */
+export function tradesOnItsOwn(routine: Routine): boolean {
+  return routine.options.trading_enabled && routine.options.may_trade === true
+}
+
 /** The chat a routine's results report into when it names one, rather than its bot's or its own. */
 export function reportChatOf(routine: Routine): number | null {
   const chat = routine.options.report_to
@@ -428,9 +447,8 @@ export function checkLine(routine: Routine): string | null {
   return routine.check ? `Watches ${routine.check.url}` : null
 }
 
-/** A routine's rule in the list: what runs, and when. */
+/** A routine's rule in the list: what runs, when, and whether it trades on its own. */
 export function ruleLine(routine: Routine): string {
-  return routine.kind === 'check'
-    ? `Check then AI, ${lowerFirst(routine.described)}`
-    : routine.described
+  if (routine.kind === 'check') return `Check then AI, ${lowerFirst(routine.described)}`
+  return tradesOnItsOwn(routine) ? `${routine.described}. Trades on its own` : routine.described
 }

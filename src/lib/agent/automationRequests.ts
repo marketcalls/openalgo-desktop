@@ -2,6 +2,8 @@
 // server draws the card from the change itself (the automation as it is stored
 // once the trader approves), never from the model's words for it.
 
+import { ORDER_CALLS } from './tradesAlone'
+
 /** One line of the card; `was` where the change gives it another value. */
 export interface AutomationLine {
   label: string
@@ -74,6 +76,16 @@ function line(label: string, value: string, before: string | undefined): Automat
   return { label, value, was: before === undefined || before === value ? null : before }
 }
 
+/** What it may do with orders once the card is approved. */
+function ordersLine(args: Args): string {
+  if (args.trades_alone === true) {
+    return `It trades on its own: its scheduled runs place up to ${ORDER_CALLS} orders each without asking you.`
+  }
+  return args.offers_orders
+    ? 'It may offer you orders. Each one waits for you to approve it.'
+    : 'It offers no orders.'
+}
+
 const limit = (automation: Stored) => `At most ${automation.aiRuns} a day`
 
 /** Where the answers to its task go, as far as that is not the bot's own chat. */
@@ -116,13 +128,7 @@ export function automationRequest(args: Args): AutomationRequest | null {
         : [line('Reads first', `${page}. The bot is asked only when it changed.`, undefined)]),
       line('AI runs', limit(after), before ? limit(before) : undefined),
       ...reportLines(after, before, text(args.also_sends_to)),
-      line(
-        'Orders',
-        args.offers_orders
-          ? 'It may offer you orders. Each one waits for you to approve it.'
-          : 'It offers no orders.',
-        undefined
-      ),
+      line('Orders', ordersLine(args), undefined),
       line('Web search', args.web_search === true ? 'On' : 'Off', undefined),
     ],
     task: after.task,

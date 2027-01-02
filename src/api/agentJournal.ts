@@ -6,7 +6,8 @@ const AGENT_API_BASE = '/agent/api'
 /**
  * How a call in a bot's journal ended. It ran and succeeded or failed, the risk
  * guard refused it, or its answer was lost (`unknown`); or the trader answered
- * its approval, or never did (`unanswered`). Noticing keeps nothing from a chat
+ * its approval, or never did (`unanswered`), or an automation that trades on
+ * its own let it through (`approved_by_automation`). Noticing keeps nothing from a chat
  * that has read text from outside (`kept_nothing`), nor for a bot with an
  * uploaded skill on (`kept_nothing_skill`) or with something from a file
  * (`kept_nothing_file`).
@@ -18,6 +19,7 @@ export type JournalOutcome =
   | 'unknown'
   | 'approved'
   | 'approved_by_level'
+  | 'approved_by_automation'
   | 'declined'
   | 'unanswered'
   | 'kept_nothing'

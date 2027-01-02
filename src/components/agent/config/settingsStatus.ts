@@ -18,6 +18,7 @@ import type {
   VoiceConfig,
   WebSearchConfig,
 } from '@/api/agent'
+import { rupees } from '@/lib/agent/orderLimits'
 import { linkProviderLabel } from '@/lib/agent/webSearchRouting'
 import type { ChatGptPanelState } from './chatGptSignIn'
 
@@ -141,13 +142,7 @@ export function limitsStatus(settings: AgentSettings | undefined): RowStatus {
   }
   const orders =
     settings.max_orders_per_session === 1 ? '1 order' : `${settings.max_orders_per_session} orders`
-  const limit = Number(settings.max_order_value)
-  const value = limit.toLocaleString('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    minimumFractionDigits: Number.isInteger(limit) ? 0 : 2,
-    maximumFractionDigits: 2,
-  })
+  const value = rupees(settings.max_order_value)
   const where = settings.require_analyzer_mode ? ' · Only in analyzer mode' : ''
   return { tone: null, text: `Up to ${orders} a chat, ${value} each${where}` }
 }

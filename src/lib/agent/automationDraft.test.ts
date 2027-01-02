@@ -194,6 +194,35 @@ describe('automation drafts', () => {
     })
   })
 
+  it('trades on its own only on a schedule, and says yes to it only when it turns it on', () => {
+    const offering = routine(4, {
+      options: { web_search: true, trading_enabled: true },
+      updated_at: '2026-12-08T03:50:00.000123+00:00',
+    })
+    const draft = { ...draftOf(offering), tradesAlone: true }
+
+    expect(changesOf(offering, draft)).toMatchObject({
+      options: { may_trade: true },
+      confirms_trading_alone: true,
+      as_of: '2026-12-08T03:50:00.000123+00:00',
+    })
+    const on = routine(4, { options: { ...offering.options, may_trade: true } })
+    expect(draftOf(on).tradesAlone).toBe(true)
+    expect(changesOf(on, draftOf(on))).toEqual({})
+    const changed = changesOf(on, { ...draftOf(on), webSearch: false })
+    expect(changed.options).toMatchObject({ may_trade: true })
+    expect(changed).not.toHaveProperty('confirms_trading_alone')
+    for (const other of [
+      { trigger: 'webhook' as const },
+      { runKind: 'check' as const, url: 'https://example.com' },
+      { trading: false },
+    ]) {
+      const values = valuesOf({ ...draft, ...other })
+      expect(values.options).not.toHaveProperty('may_trade')
+      expect(values).not.toHaveProperty('confirms_trading_alone')
+    }
+  })
+
   it('makes an automation that offers no orders until the trader says so', () => {
     expect(valuesOf(newDraft()).options).toEqual({
       web_search: true,

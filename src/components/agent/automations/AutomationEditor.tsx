@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react'
-import { type FormEvent, useId, useState } from 'react'
+import { type FormEvent, useState } from 'react'
 import type { Routine, RoutineTrigger, RoutineValues } from '@/api/agentRoutines'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,6 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import {
   Select,
   SelectContent,
@@ -20,7 +19,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -29,6 +27,7 @@ import {
   draftOf,
   LAST_DAY,
   MONTHS,
+  mayTradeAlone,
   newDraft,
   PRESETS,
   RUN_KINDS,
@@ -37,6 +36,7 @@ import {
   scheduleOf,
   skipsShortMonths,
   toggledDay,
+  tradesAlone,
   triggerOf,
   valuesOf,
 } from '@/lib/agent/automationDraft'
@@ -60,7 +60,8 @@ import {
   useSchedulePreview,
 } from '@/lib/agent/routines'
 import { CheckFields, KindChoice } from './KindFields'
-import { Field, GroupHeading } from './parts'
+import { Field, GroupHeading, SwitchField } from './parts'
+import { TradesAloneSwitch } from './TradesAlone'
 
 const NAME_CHARS = 80
 const TASK_CHARS = 2000
@@ -85,6 +86,8 @@ interface AutomationEditorProps {
   /** The routine being changed; null to make one. */
   routine: Routine | null
   botName: string
+  /** Its bot holds something from an imported file, so it cannot trade on its own. */
+  holdsAFile: boolean
   saving: boolean
   onSave: (values: RoutineValues, onError: (message: string) => void) => void
   onClose: () => void
@@ -94,6 +97,7 @@ interface AutomationEditorProps {
 export function AutomationEditor({
   routine,
   botName,
+  holdsAFile,
   saving,
   onSave,
   onClose,
@@ -121,7 +125,13 @@ export function AutomationEditor({
         </DialogHeader>
         <form aria-label={title} onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-4">
-            <EditorFields draft={draft} set={set} creating={routine === null} />
+            <EditorFields
+              draft={draft}
+              set={set}
+              creating={routine === null}
+              botName={botName}
+              holdsAFile={holdsAFile}
+            />
             {error ? (
               <Alert variant="destructive">
                 <AlertDescription>{error}</AlertDescription>
@@ -148,10 +158,14 @@ function EditorFields({
   draft,
   set,
   creating,
+  botName,
+  holdsAFile,
 }: {
   draft: AutomationDraft
   set: SetDraft
   creating: boolean
+  botName: string
+  holdsAFile: boolean
 }) {
   const startedBy = triggerOf(draft)
   return (
@@ -170,7 +184,7 @@ function EditorFields({
         <p className="text-sm text-muted-foreground">{WEBHOOK_NOTE}</p>
       ) : null}
       <AiRunLimit draft={draft} set={set} />
-      <RunSwitches draft={draft} set={set} />
+      <RunSwitches draft={draft} set={set} botName={botName} holdsAFile={holdsAFile} />
       <ResultsSection draft={draft} set={set} />
     </>
   )
@@ -691,30 +705,17 @@ function EventSection({ draft, set }: { draft: AutomationDraft; set: SetDraft })
   )
 }
 
-function SwitchField({
-  label,
-  hint,
-  checked,
-  onChange,
+function RunSwitches({
+  draft,
+  set,
+  botName,
+  holdsAFile,
 }: {
-  label: string
-  hint?: string
-  checked: boolean
-  onChange: (checked: boolean) => void
+  draft: AutomationDraft
+  set: SetDraft
+  botName: string
+  holdsAFile: boolean
 }) {
-  const id = useId()
-  return (
-    <div className="flex items-start justify-between gap-4">
-      <div className="min-w-0 space-y-1">
-        <Label htmlFor={id}>{label}</Label>
-        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
-      </div>
-      <Switch id={id} checked={checked} onCheckedChange={onChange} />
-    </div>
-  )
-}
-
-function RunSwitches({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
   return (
     <section aria-label="What each run may do" className="space-y-4">
       <SwitchField
@@ -724,10 +725,26 @@ function RunSwitches({ draft, set }: { draft: AutomationDraft; set: SetDraft }) 
       />
       <SwitchField
         label="May offer orders"
-        hint="Every order still waits for you to approve it. Off, a run has no order tools at all."
+        hint={
+          tradesAlone(draft)
+            ? 'Off, a run has no order tools at all.'
+            : 'Every order still waits for you to approve it. Off, a run has no order tools at all.'
+        }
         checked={draft.trading}
-        onChange={(on) => set('trading', on)}
+        onChange={(on) => {
+          set('trading', on)
+          // Offering orders again is no yes to trading on its own.
+          if (!on) set('tradesAlone', false)
+        }}
       />
+      {mayTradeAlone(draft) ? (
+        <TradesAloneSwitch
+          draft={draft}
+          botName={botName}
+          holdsAFile={holdsAFile}
+          onChange={(on) => set('tradesAlone', on)}
+        />
+      ) : null}
     </section>
   )
 }

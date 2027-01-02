@@ -87,6 +87,8 @@ export interface AutomationDraft {
   symbol: string
   webSearch: boolean
   trading: boolean
+  /** Turned on by the answer of its dialog and by nothing else. */
+  tradesAlone: boolean
   /** The page a check watches. */
   url: string
   /** The chat its results report into: the bot's, its own results chat, or a chat's id. */
@@ -117,6 +119,7 @@ export function newDraft(now: Date = new Date()): AutomationDraft {
     symbol: '',
     webSearch: true,
     trading: false,
+    tradesAlone: false,
     url: '',
     reportTo: 'main',
     sendTo: [],
@@ -188,6 +191,7 @@ export function draftOf(routine: Routine, now: Date = new Date()): AutomationDra
     symbol: event?.symbol ?? '',
     webSearch: options.web_search,
     trading: options.trading_enabled,
+    tradesAlone: options.may_trade === true,
     aiRunsPerDay: routine.ai_runs_per_day,
     url: routine.check?.url ?? '',
     reportTo: options.report_to ?? 'main',
@@ -199,6 +203,16 @@ export function draftOf(routine: Routine, now: Date = new Date()): AutomationDra
 /** When the draft's runs start: a check runs on a schedule only. */
 export function triggerOf(draft: AutomationDraft): RoutineTrigger {
   return draft.runKind === 'check' ? 'schedule' : draft.trigger
+}
+
+/** Whether its runs could trade on their own: the bot's, on a schedule, that may offer orders. */
+export function mayTradeAlone(draft: AutomationDraft): boolean {
+  return draft.runKind === 'ai' && triggerOf(draft) === 'schedule' && draft.trading
+}
+
+/** Whether the draft's scheduled runs trade on their own. */
+export function tradesAlone(draft: AutomationDraft): boolean {
+  return mayTradeAlone(draft) && draft.tradesAlone
 }
 
 function cronOf(draft: AutomationDraft, month: string): string {
@@ -246,6 +260,7 @@ function optionsOf(draft: AutomationDraft): RoutineValues['options'] {
   return {
     web_search: draft.webSearch,
     trading_enabled: draft.trading,
+    ...(tradesAlone(draft) ? { may_trade: true } : {}),
     report_to: draft.reportTo,
     send_to: draft.sendTo,
   }
@@ -260,6 +275,7 @@ export function valuesOf(draft: AutomationDraft): RoutineValues {
     kind: draft.runKind,
     ...(draft.runKind === 'check' ? { check: { type: 'url', url: draft.url.trim() } } : {}),
     options: optionsOf(draft),
+    ...(tradesAlone(draft) ? { confirms_trading_alone: true } : {}),
     ai_runs_per_day: draft.aiRunsPerDay,
   }
   if (values.trigger === 'event') {
@@ -275,7 +291,8 @@ const same = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.st
  * Only what the draft changed in `routine`. A schedule left alone is not
  * sent, so renaming a routine or editing its task keeps its schedule exactly
  * as stored, and a one-time routine that is done turns on again when it gets
- * a new time.
+ * a new time. A yes to trading on its own goes with which `routine` the trader
+ * saw: a bot may have given it another task since.
  */
 export function changesOf(routine: Routine, draft: AutomationDraft): RoutineValues {
   const before = valuesOf(draftOf(routine))
@@ -286,6 +303,10 @@ export function changesOf(routine: Routine, draft: AutomationDraft): RoutineValu
   if (!same(after.schedule, before.schedule)) changes.schedule = after.schedule
   if (!same(after.event, before.event)) changes.event = after.event
   if (!same(after.options, before.options)) changes.options = after.options
+  if (after.options?.may_trade && !routine.options.may_trade) {
+    changes.confirms_trading_alone = true
+    changes.as_of = routine.updated_at
+  }
   if (!same(after.check, before.check)) changes.check = after.check
   if (after.ai_runs_per_day !== routine.ai_runs_per_day) {
     changes.ai_runs_per_day = after.ai_runs_per_day

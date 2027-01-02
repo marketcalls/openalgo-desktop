@@ -5094,6 +5094,140 @@ Feature: The Agent and the chart Assistant
       | on     | the order waits for the trader, in the Inbox too |
       | off    | the run has no tool for orders                   |
 
+  # Source: src-tauri/src/agent/routines/checks.rs
+  # Test: src/components/agent/automations/TradesAlone.test.tsx "turns on only once its dialog is answered with yes, and is sent with that answer"
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "only_the_page_turns_it_on_and_only_once_its_dialog_is_answered"
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "undo_never_turns_it_back_on"
+  # Test: src/components/agent/automations/TradesAlone.test.tsx "shows the whole task, the bot and the schedule, and in numbers what it can do at most"
+  # Test: src/components/agent/automations/TradesAlone.test.tsx "takes no yes while the order limits cannot be read"
+  @FR-AI-340
+  Scenario: The trader lets an automation trade on its own
+    Given an automation for 10:05 that may offer orders
+    When the trader switches on "May trade on its own"
+    Then a dialog says that nobody is asked, and that these are real orders
+    And it shows the whole task, the bot and the schedule
+    And it says how many order calls that is at most in a run and in a day, and which order limits are set
+    And nothing is changed until the trader says yes to it
+
+  # Source: src-tauri/src/agent/routines/checks.rs
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "a_yes_holds_for_the_automation_the_trader_saw"
+  @FR-AI-340
+  Scenario: A bot changes the task while the trader reads the dialog
+    Given the trader has an automation open that may offer orders
+    When its bot gives it another task
+    And the trader lets it trade on its own and saves
+    Then nothing is saved
+    And the page says that the automation was changed after it was opened
+
+  # Source: src-tauri/src/agent/routines/switches.rs
+  # Test: src/components/agent/automations/TradesAlone.test.tsx "stays off for a bot that holds something from a file, and says why and who can have it"
+  @FR-AI-340
+  Scenario: The bot holds something from an imported file
+    Given a bot that holds a note from a file the trader imported
+    When the trader opens one of its automations
+    Then "May trade on its own" is off and cannot be switched on
+    And it says that what came from the file may ask for orders, and that a bot made here can have the switch
+
+  # Source: src-tauri/src/agent/routines/checks.rs
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "whoever_else_changes_what_it_does_turns_it_off"
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "a_bot_that_was_changed_asks_again"
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "a_bot_that_holds_what_came_from_a_file_does_not_get_it"
+  @FR-AI-340
+  Scenario Outline: Somebody else changes an automation that trades on its own
+    Given an automation that trades on its own
+    When <change>
+    Then it <result>
+
+    Examples:
+      | change                                    | result                 |
+      | its bot changes its task from a chat      | asks about each order  |
+      | its bot changes its schedule from a chat  | asks about each order  |
+      | the trader saves a card that sets its bot | asks about each order  |
+      | its bot gives it another name             | still trades on its own |
+
+  # Source: src-tauri/src/agent/run/unasked.rs
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "a_scheduled_run_places_its_order_with_nobody_asked"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "a_late_run_and_run_now_ask"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "a_run_makes_at_most_ten_order_calls_by_itself"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "an_order_beside_another_question_waits_with_it"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "a_decision_that_has_grown_old_asks"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "after_a_card_every_order_waits"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "what_the_trader_writes_into_the_run_ends_it"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "it_has_no_skill_and_its_late_run_has"
+  @FR-AI-341
+  Scenario Outline: An order of an automation that trades on its own
+    Given an automation for 10:05 that trades on its own
+    When <run> wants to buy 1 SBIN
+    Then the order <result>
+
+    Examples:
+      | run                                                        | result               |
+      | its run of 10:05, begun at 10:10                           | is placed            |
+      | its run of 10:05, begun at 10:11                           | waits for the trader |
+      | its run of 10:05, on a computer that slept until 15:10     | waits for the trader |
+      | its run of 10:05, where the clock was set back to 10:04    | waits for the trader |
+      | a run started with Run now                                 | waits for the trader |
+      | a run that made ten order calls already                    | waits for the trader |
+      | a run the trader wrote into                                | waits for the trader |
+
+  # Source: src-tauri/src/agent/routines/alone.rs
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "what_the_trader_changes_meanwhile_holds_for_the_next_order"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "what_changes_for_the_account_holds_for_the_next_order"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "an_order_whose_checks_cannot_be_made_is_not_placed"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "an_order_is_not_sent_on_checks_made_before_the_computer_slept"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "in_semi_auto_its_order_waits_in_the_action_center"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "in_the_sandbox_its_order_goes_to_the_sandbox"
+  @FR-AI-342
+  Scenario Outline: Something changes while an automation that trades on its own runs
+    Given the bot is still thinking in a run that may trade on its own
+    When <change>
+    And the bot then wants to buy 1 SBIN
+    Then nothing reaches the broker
+
+    Examples:
+      | change                                                     |
+      | the trader deletes the automation                          |
+      | the trader pauses the automation                           |
+      | the trader switches on Pause all                           |
+      | the trader says that the bot may not trade                 |
+      | the kill switch is switched on                             |
+      | analyzer mode is switched on                               |
+      | another broker account is signed in                        |
+      | the price of SBIN can no longer be read                    |
+      | the computer sleeps after the price of the order was read  |
+
+  # Source: src-tauri/src/agent/routines/alone.rs
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "once_it_has_read_text_from_outside_its_orders_wait"
+  # Test: src/components/agent/automations/TradesAlone.test.tsx "says beside it that what a run reads from outside ends it, and what the web does to that"
+  @FR-AI-343
+  Scenario: A run that trades on its own has read a web page
+    Given a run that may trade on its own has read a web page
+    When it wants to buy 1 SBIN
+    Then the order waits for the trader
+    And the card says that the page may have asked for it
+
+  # Source: src-tauri/src/agent/routines/store/orders.rs
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "a_scheduled_run_places_its_order_with_nobody_asked"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "an_order_that_cannot_be_written_down_is_not_sent"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "an_order_of_a_run_without_a_row_is_not_sent"
+  @FR-AI-344
+  Scenario: An order that nobody approved cannot be written down
+    Given a run that may trade on its own
+    When it wants to buy 1 SBIN and the order cannot be written on the run
+    Then the order is not sent
+    And the next order of the run waits for the trader
+
+  # Source: src-tauri/src/agent/routines/store/orders.rs
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "an_order_without_an_answer_ends_the_run"
+  # Test: src-tauri/src/agent/chat/tests/trades_alone.rs "an_order_on_its_way_when_the_run_is_stopped_is_told"
+  # Test: src/components/agent/automations/TradesAlone.test.tsx "says so, and lists the orders of a run as placed with nobody asked"
+  @FR-AI-344
+  Scenario: The broker does not answer an order that nobody approved
+    Given a run that may trade on its own sent an order to buy 1 SBIN
+    When no answer comes
+    Then the order is not sent again, and the run ends
+    And the run and its report say that the order may be at the broker, and to check the order book
+
   # Source: src-tauri/src/agent/routines/running.rs
   # Test: src-tauri/src/agent/routines/running/tests.rs "after_a_stop_the_newest_time_runs_once_and_one_too_late_is_missed"
   # Test: src-tauri/src/agent/chat/tests/routines.rs "nothing_runs_while_nobody_is_signed_in"

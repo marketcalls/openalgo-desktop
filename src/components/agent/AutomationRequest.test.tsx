@@ -65,6 +65,18 @@ describe('the approval card for a change to an automation', () => {
     expect(approve()).toBeEnabled()
   })
 
+  it('says of one that trades on its own that nobody is asked', () => {
+    renderCard('routine_resume', {
+      ...OPEN,
+      action: 'resume',
+      offers_orders: true,
+      trades_alone: true,
+    })
+
+    expect(screen.getByText(/It trades on its own: .* without asking you/)).toBeInTheDocument()
+    expect(screen.queryByText(/waits for you to approve it/)).toBeNull()
+  })
+
   it('a change shows what it has now beside what it would have', () => {
     renderCard('routine_manage', {
       ...OPEN,

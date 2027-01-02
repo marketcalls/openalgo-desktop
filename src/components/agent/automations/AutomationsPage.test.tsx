@@ -40,7 +40,7 @@ const server = vi.hoisted(() => ({
   calendars: [] as Array<[RoutineBotRef, string, number]>,
   calendar: [] as RoutineCalendarDay[],
   previewed: [] as Array<Partial<RoutineSchedule> | RoutineScheduleWords>,
-  switches: { paused_all: false, on: {} } as AutomationSwitches,
+  switches: { paused_all: false, on: {}, from_file: [] } as AutomationSwitches,
   botSwitched: [] as Array<[RoutineBotRef, boolean]>,
   pausedAll: [] as boolean[],
   watches: [] as Watch[],
@@ -149,7 +149,7 @@ beforeEach(() => {
   server.calendars = []
   server.calendar = []
   server.previewed = []
-  server.switches = { paused_all: false, on: {} }
+  server.switches = { paused_all: false, on: {}, from_file: [] }
   server.botSwitched = []
   server.pausedAll = []
   server.watches = []
@@ -827,7 +827,7 @@ describe('Switching automations off', () => {
 
   it("gives each bot's group in All bots its own switch", async () => {
     server.routines = [routine(1, { bot_id: 9 }), routine(2, { bot_id: null })]
-    server.switches = { paused_all: false, on: { builtin: true, '9': false } }
+    server.switches = { paused_all: false, on: { builtin: true, '9': false }, from_file: [] }
     const user = userEvent.setup()
     renderScope('all')
 

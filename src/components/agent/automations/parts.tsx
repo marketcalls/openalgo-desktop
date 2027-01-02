@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { buttonVariants } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { type AutomationState, STATE_WORD } from '@/lib/agent/automations'
 import { cn } from '@/lib/utils'
 
@@ -68,6 +69,32 @@ export function Field({
       <Label htmlFor={id}>{label}</Label>
       {children(id)}
       {hint ? <p className="text-xs text-text-3">{hint}</p> : null}
+    </div>
+  )
+}
+
+/** A switch beside its label and what it does. */
+export function SwitchField({
+  label,
+  hint,
+  checked,
+  disabled = false,
+  onChange,
+}: {
+  label: string
+  hint?: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (checked: boolean) => void
+}) {
+  const id = useId()
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="min-w-0 space-y-1">
+        <Label htmlFor={id}>{label}</Label>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      </div>
+      <Switch id={id} checked={checked} disabled={disabled} onCheckedChange={onChange} />
     </div>
   )
 }

@@ -49,7 +49,7 @@ const UNNAMED_BOT = 'This bot'
 const UNLISTED_BOT = 'Another bot'
 const ASK_EXAMPLE = '"every weekday at 9:20, check my positions"'
 const EVERY_ORDER_WAITS =
-  'An automation places nothing on its own: every order of a run waits for you to approve it.'
+  'Every order of a run waits for you to approve it, except in an automation that you let trade on its own with its switch.'
 const WHILE_OPEN = 'None runs while OpenAlgo is closed or you are signed out.'
 
 type View = 'list' | 'calendar'
@@ -211,6 +211,7 @@ export function AutomationsPage({
         <AutomationEditor
           routine={editing.routine}
           botName={nameOf(bots, editing.bot)}
+          holdsAFile={switches.holdsAFile(editing.bot)}
           saving={routines.saving}
           onSave={(values, onError) =>
             routines.save(
