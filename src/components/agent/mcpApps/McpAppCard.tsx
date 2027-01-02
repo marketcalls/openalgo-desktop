@@ -36,6 +36,7 @@ import {
   appThemeContext,
 } from '@/lib/agent/mcpApps/hostContext'
 import { leadsToOpenAlgo, viewNetwork } from '@/lib/agent/mcpApps/network'
+import { viewMoved, watchStrayPresses } from '@/lib/agent/mcpApps/strayPress'
 import { API_BASE_URL } from '@/lib/agent/stream'
 import { useViewHost } from '@/lib/agent/viewHost'
 import { openExternal } from '@/lib/desktop'
@@ -375,6 +376,13 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
   }, [mode])
 
   const left = problem?.kind === 'left'
+
+  // Each of these changes the card's size when the view likes, under the trader's pointer.
+  useLayoutEffect(() => {
+    void [height, mode, problem]
+    viewMoved()
+  }, [height, mode, problem])
+  useEffect(() => watchStrayPresses(), [])
 
   if (conversationId === null) return null
   const expanded = mode === 'fullscreen' && !off

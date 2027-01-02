@@ -214,6 +214,10 @@ the safe side:
 - **One question at a time, and not for ever.** The web lets each view ask for a call and a
   link at once, and again after every no. Here one question is on the screen, whichever view
   asks, and after two no's in a row a view asks nothing more until the trader opens it again.
+- **A click meant for a page does not press a button of the chat.** A page says how high it
+  is, so between the clicks of a double click it can bring the "Approve" of an order under
+  the pointer. Right after a page moved the chat, such a click is lost
+  (`lib/agent/mcpApps/strayPress.ts`); the web has nothing like it.
 - **An approval is for the call, the tool and the connector as they were**, and only for the
   sign-in it was asked in.
 - **A page whose connector moved to another address is not shown**, nor is one whose

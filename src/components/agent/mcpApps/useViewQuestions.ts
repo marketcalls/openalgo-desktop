@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { RPC_HOST_REFUSED } from '@/lib/agent/mcpApps/bridge'
+import { viewAnswered } from '@/lib/agent/mcpApps/strayPress'
 import type { PendingAsk, PendingLink } from './McpAppDialogs'
 
 const SILENCED = 'The trader said no, so this view asks nothing more until they open it again.'
@@ -73,6 +74,7 @@ export function useViewQuestions(onSilenced: () => void) {
           if (onScreen?.answer !== answer) return
           onScreen = null
           setShown({})
+          viewAnswered()
           resolve(yes)
           view.declines = yes ? 0 : view.declines + 1
           if (view.closed || view.declines < MAX_DECLINES) return

@@ -2388,6 +2388,15 @@ Feature: The Agent and the chart Assistant
     When the trader says no twice in a row
     Then the page can ask nothing more, and the card says so with "Open again"
 
+  # Source: src/lib/agent/mcpApps/strayPress.ts
+  # Test: src/lib/agent/mcpApps/strayPress.test.ts
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "never brings a button of the chat under a click that was meant for it"
+  @FR-AI-305
+  Scenario: A page moves the chat under a double click
+    Given an order that waits for approval below a connector's page
+    When the trader double-clicks in the page, and the page shrinks between the two clicks
+    Then the second click approves nothing, and a click the trader aims at "Approve" does
+
   # Source: src-tauri/src/agent/apps/reach.rs
   # Test: src-tauri/src/server/tests/agent_apps.rs "without_a_sign_in_nothing_is_sent_and_nothing_reached"
   # Test: src-tauri/src/server/tests/agent_apps.rs "a_page_goes_with_its_views_its_connector_and_its_chat"

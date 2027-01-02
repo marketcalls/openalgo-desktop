@@ -432,6 +432,38 @@ describe('a connector view card', () => {
     expect(api.getViewPage).not.toHaveBeenCalled()
   })
 
+  it('never brings a button of the chat under a click that was meant for it', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const approved = vi.fn()
+    const { container } = card()
+    await drawn()
+    const approve = document.createElement('button')
+    approve.addEventListener('click', approved)
+    container.append(approve)
+    const click = () => {
+      for (const name of ['pointerdown', 'click']) {
+        approve.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true, detail: 1 }))
+      }
+    }
+    /** The trader clicks in the view; outside, the focus is seen to go there. */
+    const clickInView = async () => {
+      container.querySelector('iframe')?.focus()
+      fireEvent.blur(window)
+      await act(() => new Promise((done) => setTimeout(done)))
+    }
+
+    await clickInView()
+    act(() => mounted.adapter?.resize(90))
+    click()
+    expect(approved).not.toHaveBeenCalled()
+
+    // A view that stands still is in nobody's way.
+    await act(() => new Promise((done) => setTimeout(done, 700)))
+    await clickInView()
+    click()
+    expect(approved).toHaveBeenCalledOnce()
+  })
+
   it('shows no view in an app window that leaves its frame a way to the app, and says so', async () => {
     api.getViewPage.mockResolvedValue(viewPage)
     const { container } = card()
