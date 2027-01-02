@@ -3335,11 +3335,13 @@ Feature: The Agent and the chart Assistant
   # Test: src/components/agent/config/UsagePanel.test.tsx "opens on this week with its totals, the month kept, and plan tokens on your plan"
   # Test: src/components/agent/config/UsagePanel.test.tsx "reads an earlier week from the week picker"
   # Test: src/components/agent/config/UsagePanel.test.tsx "shows each chart as a table on request"
+  # Test: src-tauri/src/agent/usage/tests.rs "a_week_lists_its_sources_in_order_and_its_bots_by_size"
   @FR-AI-83
   Scenario: The trader looks at a week of usage
     Given the Agent answered this week and last week
     When the trader opens Usage in the Agent's settings and picks last week
     Then the week's tokens, answers and API spend are shown, by day, by who asked and by who pays
+    And what the bots' automations used stands under "Automations", the word of their page
     And each chart can be read as a table
 
   # Source: src/components/agent/config/UsagePanel.tsx

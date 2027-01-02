@@ -430,7 +430,7 @@ impl Reader<'_> {
         let (mut kept, mut lines) = (Vec::new(), Vec::new());
         for entry in listed(raw, "routines") {
             let name = match self.text(&entry["name"], AUTOMATION_NAME_CHARS) {
-                none if none.is_empty() => "Imported routine".to_string(),
+                none if none.is_empty() => "Imported automation".to_string(),
                 name => name,
             };
             match self.routine(entry, &name) {

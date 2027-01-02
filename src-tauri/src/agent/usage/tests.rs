@@ -395,7 +395,7 @@ fn a_week_lists_its_sources_in_order_and_its_bots_by_size() {
     let names: Vec<&str> = w.sources.iter().map(|s| s.label).collect();
     assert_eq!(
         names,
-        ["You", "Routines", "Chat apps", "Bots", "Not recorded"]
+        ["You", "Automations", "Chat apps", "Bots", "Not recorded"]
     );
     assert_eq!(
         v["sources"][0],
@@ -446,7 +446,7 @@ fn a_week_reads_as_plain_text() {
          \n\
          By source\n\
          You: 2,400 tokens, $0.0300\n\
-         Routines: 5,500 tokens, on your plan\n\
+         Automations: 5,500 tokens, on your plan\n\
          Chat apps: 1,200 tokens, $0.5000\n\
          Not recorded: 1,200 tokens, price unknown\n\
          \n\

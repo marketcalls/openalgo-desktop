@@ -53,7 +53,7 @@ const WEEK: UsageWeek = {
   ],
   sources: [
     { source: 'you', label: 'You', ...NOTHING, tokens: 1200, billed_tokens: 1200, cost_usd: 0.03 },
-    { source: 'routine', label: 'Routines', ...NOTHING, tokens: 5500, plan_tokens: 5500 },
+    { source: 'routine', label: 'Automations', ...NOTHING, tokens: 5500, plan_tokens: 5500 },
     {
       source: 'chat_app',
       label: 'Chat apps',
@@ -156,7 +156,7 @@ describe('UsagePanel', () => {
     const [bySource, byBilling] = await screen.findAllByTestId('chart')
     expect(bySource.textContent).toContain('TimeSeries')
     expect(bySource.textContent).toContain('"bar"')
-    for (const name of ['You', 'Routines', 'Chat apps', 'Bots', 'Not recorded']) {
+    for (const name of ['You', 'Automations', 'Chat apps', 'Bots', 'Not recorded']) {
       expect(bySource.textContent).toContain(`"${name}"`)
     }
     expect(byBilling.textContent).toContain('"area"')
@@ -172,7 +172,7 @@ describe('UsagePanel', () => {
     await userEvent.click(within(bySource).getByRole('button', { name: 'Table' }))
 
     const table = within(bySource).getByRole('table')
-    expect(within(table).getByRole('columnheader', { name: 'Routines' })).toBeInTheDocument()
+    expect(within(table).getByRole('columnheader', { name: 'Automations' })).toBeInTheDocument()
     expect(within(table).getByRole('row', { name: /Mon 14 1,200 5,500/ })).toBeInTheDocument()
     expect(within(bySource).queryByTestId('chart')).not.toBeInTheDocument()
   })
@@ -262,12 +262,12 @@ describe('usage charts', () => {
 
     expect(full.chart.series.map((series) => series.name)).toEqual([
       'You',
-      'Routines',
+      'Automations',
       'Chat apps',
       'Bots',
       'Not recorded',
     ])
-    expect(partial.chart.series[0].name).toBe('Routines')
+    expect(partial.chart.series[0].name).toBe('Automations')
     expect(partial.marks.light.series1).toBe(full.marks.light.series2)
     expect(partial.marks.dark.series1).toBe(full.marks.dark.series2)
   })

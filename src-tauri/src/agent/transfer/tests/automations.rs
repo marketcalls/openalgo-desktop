@@ -635,6 +635,7 @@ async fn another_assistants_times_are_read_in_india() {
             json!({"schedule_words": "daily at 9", "time_zone": "UTC"})
         ),
         cron("Not a line", "20 9", "IST"),
+        cron("", "15 15 * * *", "IST"),
     ]);
     let reply = json!({"format": "openalgo.assistant", "version": 1, "assistant": "ChatGPT",
                        "bots": [{"name": "Buddy", "routines": routines}]});
@@ -652,6 +653,7 @@ async fn another_assistants_times_are_read_in_india() {
             ("London", "Weekdays at 09:20 IST"),
             ("Evening", "Every day at 01:30 IST"),
             ("In words", "Weekdays at 09:20 IST"),
+            ("Imported automation", "Every day at 15:15 IST"),
         ]
     );
     let said = review["notes"].to_string();

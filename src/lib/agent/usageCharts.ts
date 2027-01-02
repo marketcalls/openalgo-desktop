@@ -24,7 +24,7 @@ export const SOURCE_ORDER: readonly UsageSource[] = ['you', 'routine', 'chat_app
 
 export const SOURCE_LABELS: Record<UsageSource, string> = {
   you: 'You',
-  routine: 'Routines',
+  routine: 'Automations',
   chat_app: 'Chat apps',
   bot: 'Bots',
   unknown: 'Not recorded',

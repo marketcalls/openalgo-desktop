@@ -82,7 +82,7 @@ impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Source::You => "You",
-            Source::Routine => "Routines",
+            Source::Routine => "Automations",
             Source::ChatApp => "Chat apps",
             Source::Bot => "Bots",
         }
