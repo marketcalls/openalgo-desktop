@@ -379,6 +379,29 @@ it with the words it is sent. OpenAlgo's own orders are not reachable that
 way; an account the trader gave that service a key for is. The page that adds
 one says to add only a service the trader trusts.
 
+## A connector's own page in the chat
+
+A page a connector sends (MCP Apps) is code of a stranger beside the trader's
+account. It runs in a frame without an origin, reaches only the hosts its
+policy names (`agent/apps/policy.rs`), nothing of the app window's bridge
+(`commands/frames.rs`, held in a real window of each system by
+`examples/window_frame`) and, through the chat, only its own connector
+(`agent/apps/requests.rs`). A link it asks for is judged by the server
+(`agent/apps/link.rs`) and read by the trader. What is left:
+
+- **It can send what it was given to a server it did not declare.** No policy
+  covers WebRTC (on macOS and Windows) or the look-up of a name. It was given
+  its own connector's answer and what the call sent there, both masked, and
+  nothing else.
+- **It can freeze the chat.** On macOS and Linux a frame shares the process of
+  the page around it, so a page that never stops computing holds the window
+  until it is closed. Orders, stops and the feed run in the app and go on.
+- **It can leave its frame for an address of the app's own.** The app takes
+  that for no page load of its own (`middleware::same_origin_navigation`), and
+  the card closes.
+- **A link's name is not looked up.** A name on the internet can lead to a
+  private number once the browser asks for it. The trader reads the name first.
+
 ## The Agent's page reads (web_fetch)
 
 `web_fetch` sends a page address to Exa, Firecrawl or TinyFish, which read the
