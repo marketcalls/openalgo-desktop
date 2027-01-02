@@ -6,12 +6,14 @@ import {
   FileText,
   FlaskConical,
   MessageSquare,
+  Repeat2,
   Server,
   ShieldCheck,
   Sparkles,
   SquarePen,
   Wrench,
 } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import {
   type AgentSurface,
   type AnyBot,
@@ -32,8 +34,10 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { automationsPath } from '@/lib/agent/automations'
 import type { PanelPage } from '@/lib/agent/panelPages'
 import { formatRelative } from '@/lib/agent/relativeTime'
+import { useRoutinesOn } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { ModelPicker } from '../ModelPicker'
 import { NavRow, PANEL_ACTION, ROW, RowIcon, SectionLabel, SwitchRow } from './rows'
@@ -107,6 +111,7 @@ export function DetailsTab({
         value={scopeValue(bot.connectors)}
         onClick={() => onOpen('connectors')}
       />
+      <AutomationsRow bot={botRef(bot)} />
       <ApprovalsRow owner={botRef(bot)} onOpen={() => onOpen('approvals')} />
       <SwitchRow
         flat
@@ -135,6 +140,21 @@ export function DetailsTab({
         onNewChat={onNewChat}
       />
     </div>
+  )
+}
+
+function AutomationsRow({ bot }: { bot: BotRef }) {
+  const on = useRoutinesOn(bot)
+  const navigate = useNavigate()
+  return (
+    <NavRow
+      flat
+      icon={Repeat2}
+      title="Automations"
+      hint="Tasks it does at a set time"
+      value={on === null ? undefined : on > 0 ? `${on} on` : 'None'}
+      onClick={() => navigate(automationsPath(bot))}
+    />
   )
 }
 

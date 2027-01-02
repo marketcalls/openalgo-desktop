@@ -36,6 +36,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
     chats: { count: state.chats, messages: 40, bytes: 52_000 },
     bot_chats: { count: state.chats, messages: 40, bytes: 52_000 },
     forgotten_in_skills: state.forgotten,
+    forgotten_in_automations: 0,
   }),
   exportAgent: async (scope: ExportScope) => {
     state.exported.push(scope)
@@ -73,7 +74,7 @@ describe('ExportBotDialog', () => {
     const onClose = renderDialog()
 
     expect(screen.getByRole('dialog', { name: 'Export Options desk' })).toHaveTextContent(
-      "Keys, its model and its connectors' sign-ins stay here."
+      "Keys, webhook addresses, its model and its connectors' sign-ins stay here."
     )
     expect(await screen.findByText(/2 lines, and its journal/)).toBeInTheDocument()
     expect(await screen.findByText('3 chats, about 52 kB.')).toBeInTheDocument()

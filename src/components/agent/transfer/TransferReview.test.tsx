@@ -70,6 +70,50 @@ describe('TransferReviewView', () => {
     })
   })
 
+  it('names each automation and price watch with its task and its time before the import', () => {
+    const review = transferReview({
+      bots: [
+        botReview({
+          name: 'Night desk',
+          automations: [
+            {
+              name: 'Rules',
+              task: 'Say what changed in the rules.',
+              trigger: 'schedule',
+              when: 'Weekdays at 09:20 IST',
+              page: 'https://rules.example.com',
+              ai_runs_per_day: 24,
+              web_search: true,
+              notes: ['Give it the whole address first.'],
+            },
+          ],
+          price_watches: [
+            {
+              symbol: 'NIFTY',
+              exchange: 'NSE_INDEX',
+              when: 'at or above 24,500.00',
+              note: 'Say it broke out',
+              expires_at: '2026-12-14T04:00:00+00:00',
+            },
+          ],
+        }),
+      ],
+    })
+    render(<TransferReviewView review={review} choices={{}} onChoices={vi.fn()} />)
+
+    const listed = screen.getByRole('region', { name: 'What Night desk would do by itself' })
+    expect(listed).toHaveTextContent('Rules: Weekdays at 09:20 IST')
+    expect(listed).toHaveTextContent('Say what changed in the rules.')
+    expect(listed).toHaveTextContent('https://rules.example.com')
+    // The address is read, never followed from here.
+    expect(within(listed).queryByRole('link')).not.toBeInTheDocument()
+    expect(listed).toHaveTextContent('Up to 24 AI runs a day, may search the web')
+    expect(listed).toHaveTextContent('Give it the whole address first.')
+    expect(listed).toHaveTextContent('NIFTY (NSE_INDEX) at or above 24,500.00, until Mon 14 Dec')
+    expect(listed).toHaveTextContent('Say it broke out')
+    expect(listed).toHaveTextContent('Comes in switched off, and stays off until you turn it on.')
+  })
+
   it('names the bot an earlier import of the file went into', () => {
     renderReview(vi.fn())
 

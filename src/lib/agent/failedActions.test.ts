@@ -105,6 +105,16 @@ describe('an action nothing is known of', () => {
   })
 })
 
+it.each([
+  ['routine_manage', 'Update automations'],
+  ['routine_resume', 'Resume an automation'],
+  ['routine_delete', 'Delete an automation'],
+])('sends the trader to the Automations page for what %s may have done', (name, step) => {
+  expect(failedActions([{ id: 'a', name, writes: true, unclear: true }])[0].text).toBe(
+    `${step} may or may not have gone through. Look at the Automations page before you ask for it again.`
+  )
+})
+
 describe('the failure a frame or a stored call carries', () => {
   it.each([
     [

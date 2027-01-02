@@ -191,6 +191,8 @@ Until you sign in:
   and place no orders;
 - TradingView, GoCharting, Chartink, strategy and Flow webhooks are refused,
   and an alert refused then is not placed later;
+- no automation of the Agent runs, whether a time, an event or its webhook
+  starts it. A time of the last twelve hours runs once after you sign in;
 - the market data feed, AI clients (MCP), Telegram and WhatsApp bots and
   your broker session wait.
 
@@ -273,6 +275,7 @@ Copy each address from its page in OpenAlgo, so it is exact:
 | Chartink | **Automate**, **Platforms**, **Chartink**, the Chartink strategy | `https://algo.example.com/chartink/webhook/<secret>` |
 | A strategy | Shown once when you create the strategy, or after **Rotate token** on its **Webhook** tab (**Automate**, **Strategies**) | `https://algo.example.com/strategy/webhook/<secret>` |
 | A Flow workflow | **Automate**, **Flow Editor**, the menu at the end of the workflow's row, **Webhook** | `https://algo.example.com/flow/webhook/<token>` |
+| An automation of the Agent | Shown once when you add it, or after **Replace address** on its card (**Agent**, **Automations**) | `https://algo.example.com/agent/webhook/<token>` |
 
 Remember that the server must be signed in for an alert to be placed (see
 above).

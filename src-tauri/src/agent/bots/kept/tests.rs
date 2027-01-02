@@ -50,6 +50,8 @@ impl Desk {
             session_id: None,
             bot_id: scope.bot_id,
             model_id: None,
+            kind: None,
+            routine_id: None,
             created_at: made.into(),
             updated_at: made.into(),
         };

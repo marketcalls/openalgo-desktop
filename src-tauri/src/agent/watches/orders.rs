@@ -22,8 +22,7 @@
 use super::order_state::OrderState;
 use super::store::{self, Saw, Target, WatchedOrder};
 use super::{fired, Watching};
-use crate::agent::bots;
-use crate::agent::tools::account::account_allowed;
+use crate::agent::tools::account::bot_reads_account;
 use crate::agent::unattended::ties::account_now;
 use crate::error::{AppError, Result};
 use crate::events::bus::{Lane, Subscriber};
@@ -35,7 +34,6 @@ use crate::state::AppState;
 use async_trait::async_trait;
 use indexmap::IndexMap;
 use parking_lot::Mutex;
-use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
@@ -316,13 +314,6 @@ fn is_the_sandboxs(answer: &Value) -> bool {
     answer["mode"] == "analyze"
 }
 
-/// Whether the bot `id` has its account tools on now; one that cannot be read
-/// has not.
-fn reads_account(app: &AppState, conn: &Connection, id: Option<i64>, user: &str) -> bool {
-    bots::service::of_turn(conn, id, user)
-        .is_ok_and(|bot| account_allowed(&bot.scope(app.agent.toolkits(), false)))
-}
-
 /// What the watch on `order` tells its bot of how it ended.
 fn saw(order: &WatchedOrder, state: &OrderState, reads_account: bool) -> Saw {
     if !reads_account {
@@ -347,7 +338,7 @@ async fn settle(app: &Arc<AppState>, user: &str) -> bool {
         let conn = ctx.sqlite.conn()?;
         let rows = store::orders(&conn, &user, ctx.now())?.into_iter();
         let told = rows.map(|row| {
-            let allowed = reads_account(ctx, &conn, row.bot, &user);
+            let allowed = bot_reads_account(ctx, &conn, row.bot, &user);
             (row, allowed)
         });
         Ok(told.collect::<Vec<_>>())

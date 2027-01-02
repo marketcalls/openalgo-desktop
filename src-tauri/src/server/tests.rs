@@ -283,6 +283,8 @@ mod agent_external;
 mod agent_connector_sign_in;
 // What a card in an answer reads (blueprints/agent_views.py).
 mod agent_views;
+// The address a service calls to start an automation.
+mod agent_webhook;
 // The images, videos and sound of a chat (blueprints/agent_media.py).
 mod agent_media;
 // Flow's workflow routes (blueprints/flow.py).
@@ -632,10 +634,14 @@ async fn every_user_route_rejects_without_a_signed_in_session() {
     h.connect_broker();
     let (anon_cookie, anon_csrf) = h.session(false);
     let mut checked = 0;
+    let limiter = &h.ctx().limiter;
     for spec in routes::table() {
         if !matches!(spec.access, Access::User | Access::UserJson) {
             continue;
         }
+        // Two requests a second: all routes in one go are more than one
+        // caller may send in a second.
+        limiter.freeze(Some(limiter.now() + std::time::Duration::from_secs(1)));
         let path = concrete(spec.path);
         let build = || {
             Request::builder()
@@ -726,13 +732,19 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         .map(|r| format!("{} {}", r.method, r.path))
         .collect();
     take_sign_in_upload(&mut open);
-    // The one exception: a browser that comes back from a connector's sign-in
-    // has no session here. The sign-in's state is its credential, for one use,
+    open.sort();
+    // The two exceptions. A browser that comes back from a connector's sign-in
+    // has no session here: the sign-in's state is its credential, for one use,
     // five minutes, and the computer or the session it began in. A forged and a
     // used one are refused in
     // `agent_connector_sign_in::a_connector_is_signed_in_to_over_http`, another
     // session in `proxy::a_connector_sign_in_from_elsewhere_comes_back_with_its_session`.
-    assert_eq!(open, ["GET /agent/mcp/oauth/callback"]);
+    // And whoever has the address of an automation may call it (`agent_webhook`).
+    let public = [
+        "GET /agent/mcp/oauth/callback",
+        "POST /agent/webhook/{token}",
+    ];
+    assert_eq!(open, public);
     for (method, path) in [
         (Method::GET, "/agent/api/x"),
         (Method::GET, "/agent/api"),
@@ -803,6 +815,7 @@ fn api_namespaces_are_told_apart_from_pages() {
         "/scalping/api/nope",
         "/flow/api/workflows/abc",
         "/flow/webhook/token/a/b",
+        "/agent/webhook/token/a",
     ] {
         assert!(super::is_api_path(path), "{}", path);
     }
@@ -973,6 +986,9 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             // sign-in's state, the computer or session it began in, one use
             // (agent::mcp::oauth::flow).
             "GET /agent/mcp/oauth/callback",
+            // The address of an automation (the URL token is the credential;
+            // only its digest is kept).
+            "POST /agent/webhook/{token}",
             // Secret-verified Flow webhook (the URL token is the credential,
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",

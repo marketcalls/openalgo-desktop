@@ -38,6 +38,7 @@ use crate::agent::mcp::listing::{tool_name, Tool};
 use crate::agent::mcp::permissions::{self, Permission, Review};
 use crate::agent::mcp::registry::{hint, McpServerSpec};
 use crate::agent::reordering;
+use crate::agent::routines::happenings::origin;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::tools::answer::wrapped;
 use crate::state::AppState;
@@ -232,7 +233,10 @@ pub(super) async fn approved(
         // The connector as it is saved at this moment, once more: listing its
         // tools may have taken a while.
         let answered = match app.agent.mcp().open(&app, &to).await {
-            Ok((client, credentials)) => client.act(&credentials, &called, &sent, &stop).await,
+            Ok((client, credentials)) => {
+                let acts = client.act(&credentials, &called, &sent, &stop);
+                origin::connector_runs(&app, acts).await
+            }
             Err(e) => Err(e),
         };
         trail.ended(&app, &answered).await;

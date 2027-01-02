@@ -216,7 +216,7 @@ impl Desk {
     }
 }
 
-fn broker_order(id: &str, status: &str) -> Order {
+pub(super) fn broker_order(id: &str, status: &str) -> Order {
     Order {
         order_id: id.into(),
         exchange_order_id: None,

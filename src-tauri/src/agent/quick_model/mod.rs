@@ -25,6 +25,7 @@ pub mod route;
 
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::models::store::{self, ModelRow};
+use crate::agent::prompts::PromptSection;
 use crate::agent::settings::{schema, Snapshot};
 use crate::error::Result;
 use crate::state::AppState;
@@ -38,6 +39,15 @@ const CHARS_PER_TOKEN: usize = 3;
 /// What a question's model is told while it has no order tools for this
 /// answer alone, so it does not say that Trading is off.
 pub const TOLD: &str = "- This message is answered by a quick model that has no order tools, even where the operator has Trading on. If they want an order placed, ask them to send it as one, for example: Buy 10 SBIN at market.";
+
+/// [`TOLD`] in the quick model's prompt. It goes with no message: a message is
+/// sent again with the chat's later questions, which the chosen model answers.
+pub fn section() -> PromptSection {
+    PromptSection {
+        pinned: true,
+        ..PromptSection::new("quick_model", "THIS MESSAGE", TOLD, 16)
+    }
+}
 
 /// What the chat's last answer says about the next message (the web's
 /// `Signals`).

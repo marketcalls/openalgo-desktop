@@ -7,7 +7,7 @@ use crate::agent::outbound::fake::Answer;
 use crate::agent::websearch::keyed::{
     firecrawl_fetch, firecrawl_search, tinyfish_fetch, tinyfish_search,
 };
-use crate::agent::websearch::providers::MAX_ANSWER_BYTES;
+use crate::agent::websearch::providers::{Age, MAX_ANSWER_BYTES};
 use crate::security::Secret;
 use serde_json::json;
 
@@ -107,7 +107,7 @@ async fn firecrawl_fetch_returns_markdown_and_a_title() {
                              "url": "https://www.screener.in/company/RELIANCE/"}}}),
         )],
     );
-    let o = firecrawl_fetch(&net_on(&fake, 8), SCREENER, &fc()).await;
+    let o = firecrawl_fetch(&net_on(&fake, 8), SCREENER, &fc(), Age::Usual).await;
     assert!(o.ok && o.text.contains("Market Cap"));
     assert_eq!(o.title, "Reliance Industries");
     assert_eq!(o.final_url, "https://www.screener.in/company/RELIANCE/");
@@ -128,7 +128,7 @@ async fn firecrawl_reports_a_page_that_answered_with_an_error() {
             json!({"success": true, "data": {"markdown": "Not found", "metadata": {"statusCode": 404}}}),
         )],
     );
-    let o = firecrawl_fetch(&net_on(&fake, 8), SCREENER, &fc()).await;
+    let o = firecrawl_fetch(&net_on(&fake, 8), SCREENER, &fc(), Age::Usual).await;
     assert!(!o.ok && o.error.contains("404"));
     assert!(o.key_used, "the provider answered, so its key was used");
 }
@@ -146,7 +146,7 @@ async fn tinyfish_fetch_reads_a_result() {
                    "errors": []}),
         )],
     );
-    let o = tinyfish_fetch(&net_on(&fake, 8), SCREENER, &tf()).await;
+    let o = tinyfish_fetch(&net_on(&fake, 8), SCREENER, &tf(), Age::Usual).await;
     assert!(o.ok && o.text.ends_with("PE 24"));
     let sent = fake.seen_at(TINYFISH_FETCH)[0].json();
     assert_eq!(sent["urls"], json!([SCREENER]));
@@ -172,7 +172,7 @@ async fn tinyfish_reports_a_per_page_failure_that_arrives_inside_a_200() {
             json!({"results": [], "errors": [{"url": SCREENER, "error": "bot_blocked", "status": 403}]}),
         )],
     );
-    let o = tinyfish_fetch(&net_on(&fake, 8), SCREENER, &tf()).await;
+    let o = tinyfish_fetch(&net_on(&fake, 8), SCREENER, &tf(), Age::Usual).await;
     assert!(!o.ok && o.error.contains("bot_blocked"));
 }
 
@@ -200,7 +200,7 @@ async fn an_answer_too_large_to_read_is_refused() {
             format!("\"{}\"", huge),
         )],
     );
-    let o = firecrawl_fetch(&net_on(&fake, 8), SCREENER, &fc()).await;
+    let o = firecrawl_fetch(&net_on(&fake, 8), SCREENER, &fc(), Age::Usual).await;
     assert!(!o.ok);
     assert_eq!(o.error, "Firecrawl returned an answer too large to read.");
 }
@@ -209,7 +209,7 @@ async fn an_answer_too_large_to_read_is_refused() {
 #[tokio::test]
 async fn a_full_gate_reads_no_page() {
     let fake = FakeServer::start().await;
-    let o = tinyfish_fetch(&net_on(&fake, 0), SCREENER, &tf()).await;
+    let o = tinyfish_fetch(&net_on(&fake, 0), SCREENER, &tf(), Age::Usual).await;
     assert!(o.busy && !o.ok);
     assert!(o.error.starts_with("Web fetch could not run"));
     assert!(fake.seen().is_empty());

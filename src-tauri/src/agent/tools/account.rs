@@ -13,6 +13,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::agent::bots;
 use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{
     AgentTool, BotScope, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
@@ -27,7 +28,9 @@ use crate::agent::tools::service::{
 use crate::agent::tools::snapshot_cards::{self, Asked};
 use crate::agent::tools::specs;
 use crate::agent::tools::values::{py_str, quote, type_name};
+use crate::state::AppState;
 use async_trait::async_trait;
+use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
@@ -100,6 +103,13 @@ fn mode_of(note: Option<&str>) -> &'static str {
 /// every read of the account, whichever tool makes it.
 pub fn account_allowed(scope: &BotScope) -> bool {
     scope.may_use(GROUP.key)
+}
+
+/// [`account_allowed`] for what OpenAlgo itself tells the bot `id` of `user`,
+/// as the bot is set up now; one that cannot be read is told nothing.
+pub fn bot_reads_account(app: &AppState, conn: &Connection, id: Option<i64>, user: &str) -> bool {
+    bots::service::of_turn(conn, id, user)
+        .is_ok_and(|bot| account_allowed(&bot.scope(app.agent.toolkits(), false)))
 }
 
 /// Whether a position quantity means "no position": true only when it

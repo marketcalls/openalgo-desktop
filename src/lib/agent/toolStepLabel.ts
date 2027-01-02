@@ -27,9 +27,12 @@ const STEP_WORDS: Record<string, string> = {
   memory_update: 'Update its memory',
   memory_search: 'Search its memory',
   profile_update: 'Change its name',
-  // Desktop: the web leaves these two to their registered names.
+  // Desktop: the web leaves these to their registered names.
   skill_manage: 'Update its skills',
   show_skill_setting: 'Show a skill that is off',
+  routine_manage: 'Update automations',
+  routine_resume: 'Resume an automation',
+  routine_delete: 'Delete an automation',
 }
 
 /** The OpenAlgo tools that reach a connector; the step is the connector tool they name. */

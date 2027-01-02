@@ -21,7 +21,7 @@
 mod bars;
 mod over_time;
 mod pick;
-mod rows;
+pub(super) mod rows;
 #[cfg(test)]
 mod tests;
 mod whole;

@@ -7,8 +7,11 @@
 //! has passed the rule the same thing made here keeps.
 
 use crate::agent::bots::service::MAX_BOTS as BOTS_A_TRADER_MAKES;
+use crate::agent::routines::store::{Fields, Trigger, PER_BOT};
 use crate::agent::skills::uploads::Pack;
 use crate::agent::unattended::TurnOrigin;
+use crate::agent::watches::level::Level;
+use crate::agent::watches::store::PER_BOT as WATCHES_PER_BOT;
 use crate::error::AppError;
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
@@ -26,8 +29,8 @@ pub const MAX_CALLS: usize = 20_000;
 pub const MAX_CHATS: usize = 2_000;
 pub const MAX_MESSAGES: usize = 100_000;
 pub const MAX_MESSAGE_CHARS: usize = 200_000;
-pub const MAX_ROUTINES: usize = 20;
-pub const MAX_WATCHES: usize = 50;
+pub const MAX_ROUTINES: usize = PER_BOT as usize;
+pub const MAX_WATCHES: usize = WATCHES_PER_BOT as usize;
 pub const MAX_ARCHIVE_LINES: usize = 5_000;
 pub const MAX_CONNECTORS: usize = 100;
 pub const MAX_PACKS: usize = 100;
@@ -106,6 +109,8 @@ pub struct Message {
     pub content: String,
     /// What wrote it where the trader did not.
     pub origin: Option<TurnOrigin>,
+    /// The automation whose report it is, where no model said it there.
+    pub report: Option<String>,
     pub created_at: DateTime<Utc>,
     /// The steps of an answer, as the page draws them.
     pub tools: Option<Value>,
@@ -130,6 +135,26 @@ pub struct Call {
     pub sandbox: Option<bool>,
     pub order_ids: Vec<String>,
     pub chat: Option<String>,
+}
+
+/// An automation as it is stored: off, and with nothing in it that lets it
+/// act once it is on but what the trader turns on themselves.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Automation {
+    pub trigger: Trigger,
+    pub fields: Fields,
+    /// What it lost on the way, each in a sentence.
+    pub said: Vec<String>,
+}
+
+/// A watch for a price, which comes in paused.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PriceWatch {
+    pub symbol: String,
+    pub exchange: String,
+    pub level: Level,
+    pub note: String,
+    pub expires_at: DateTime<Utc>,
 }
 
 /// What a bot is in a file, each field as a request that makes a bot names
@@ -164,6 +189,8 @@ pub struct Bot {
     /// Lines for its archive, which only a memory search reads.
     pub archive: Vec<String>,
     pub skills: Vec<LearnedSkill>,
+    pub automations: Vec<Automation>,
+    pub watches: Vec<PriceWatch>,
     pub calls: Vec<Call>,
     pub chats: Vec<Chat>,
     /// What of it cannot come, each in a sentence.

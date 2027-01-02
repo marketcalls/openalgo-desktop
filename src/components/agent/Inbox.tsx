@@ -21,6 +21,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { routinePath } from '@/lib/agent/automations'
 import { botOf } from '@/lib/agent/builtinBot'
 import {
   INBOX_PATH,
@@ -60,6 +61,12 @@ function pageLink(item: InboxItem): { to: string; text: string } | null {
   const { link } = item
   if (link === WHATSAPP_PAGE) return { to: link, text: 'Open the WhatsApp page' }
   if (isConnectorPage(link)) return { to: link, text: "Open the connector's page" }
+  if (item.kind === 'failed' && item.origin === 'routine' && item.routine_id !== null) {
+    return {
+      to: routinePath(item.bot_id ?? 'builtin', item.routine_id),
+      text: 'Open the automation',
+    }
+  }
   return null
 }
 

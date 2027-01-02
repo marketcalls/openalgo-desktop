@@ -44,6 +44,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/admin/remote-mcp",
     "/admin/timings",
     "/agent",
+    "/agent/automations/:bot?",
     "/agent/c/:conversationId",
     "/agent/config/:section?",
     "/agent/config/connectors/:kind/:name",
@@ -149,6 +150,10 @@ pub const SPA_ROUTES: &[&str] = &[
 /// there is the app's 404 page, as on the web (`/flow/editor/abc`).
 const WHOLE_NUMBER_ROUTES: &[&str] = &["/agent/c/:conversationId", "/flow/editor/:id"];
 
+/// The automations of every bot, of the built-in one, or of the bot with this
+/// number, as `botOfAddress` reads it (`src/lib/agent/automations.ts`).
+const AGENT_AUTOMATIONS: &str = "/agent/automations/:bot?";
+
 /// The Agent's settings page, each section at its own address.
 const AGENT_CONFIG: &str = "/agent/config/:section?";
 
@@ -171,6 +176,10 @@ const AGENT_CONFIG_SECTIONS: &[&str] = &[
 /// its key (the web's `react_agent_connector`).
 const AGENT_CONNECTOR: &str = "/agent/config/connectors/:kind/:name";
 
+fn is_whole_number(segment: &str) -> bool {
+    !segment.is_empty() && segment.bytes().all(|c| c.is_ascii_digit())
+}
+
 fn is_connector_name(name: &str) -> bool {
     (2..=32).contains(&name.len())
         && name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -184,6 +193,9 @@ fn segment_fits(route: &str, pattern: &str, segment: &str) -> bool {
     if !pattern.starts_with(':') {
         return pattern == segment;
     }
+    if route == AGENT_AUTOMATIONS {
+        return matches!(segment, "all" | "builtin") || is_whole_number(segment);
+    }
     if route == AGENT_CONFIG {
         return AGENT_CONFIG_SECTIONS.contains(&segment);
     }
@@ -193,8 +205,10 @@ fn segment_fits(route: &str, pattern: &str, segment: &str) -> bool {
             _ => is_connector_name(segment),
         };
     }
-    !segment.is_empty()
-        && (!WHOLE_NUMBER_ROUTES.contains(&route) || segment.bytes().all(|c| c.is_ascii_digit()))
+    match WHOLE_NUMBER_ROUTES.contains(&route) {
+        true => is_whole_number(segment),
+        false => !segment.is_empty(),
+    }
 }
 
 pub fn is_spa_route(path: &str) -> bool {
@@ -388,6 +402,19 @@ mod tests {
         assert!(is_spa_route("/agent/config/"));
         assert!(!is_spa_route("/agent/config/nothing"));
         assert!(!is_spa_route("/agent/config/models/more"));
+    }
+
+    /// A bookmark of a bot's automations, or a reload there, opens them.
+    #[test]
+    fn the_automations_of_a_bot_are_served() {
+        for page in ["", "/", "/all", "/builtin", "/12", "/12/"] {
+            let page = format!("/agent/automations{page}");
+            assert!(is_spa_route(&page), "{page}");
+        }
+        for page in ["/none", "/-1", "/12/runs"] {
+            let page = format!("/agent/automations{page}");
+            assert!(!is_spa_route(&page), "{page}");
+        }
     }
 
     /// marketcalls/openalgo#2594, `react_agent_connector`.

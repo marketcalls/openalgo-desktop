@@ -11,7 +11,11 @@
 //! The trader's earlier messages are wrapped as `<user_text>` data (D-012):
 //! RULE 1 names that tag and the design says earlier turns are data, but the
 //! web replayed them raw. The turn's own message is the instruction and is
-//! never wrapped.
+//! never wrapped. The time and the chart a message was sent with
+//! ([`turn_context`](crate::agent::prompts::turn_context)) stay with it as on
+//! the web, inside the block: cutting them out would have to find them in text
+//! a person may have copied from anywhere, and what follows such a cut would be
+//! outside it.
 //!
 //! Two things are not sent again (the web's `services/agent/litellm_model.py`,
 //! #2615 and #2835): a PDF, which a provider reads page by page and would

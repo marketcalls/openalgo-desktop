@@ -216,7 +216,10 @@ pub fn work(conn: &Connection, conversation: i64, keep: usize) -> Result<Option<
         return Ok(None);
     };
     let mut st = conn.prepare(
-        "SELECT CASE WHEN origin IS NULL THEN role ELSE 'origin' END, content, tools
+        "SELECT CASE WHEN origin IS NULL THEN role ELSE 'origin' END, content, tools,
+             (SELECT COALESCE(json_extract(n.value, '$.routine'), '')
+              FROM json_each(COALESCE(notices, '[]')) n
+              WHERE json_extract(n.value, '$.type') = 'report')
          FROM ag_message
          WHERE conversation_id = ?1 AND id >= ?2 AND id < ?3
            AND role IN ('user', 'assistant') ORDER BY id",
@@ -225,6 +228,11 @@ pub fn work(conn: &Connection, conversation: i64, keep: usize) -> Result<Option<
     let (mut turns, mut folded) = (Transcript::default(), 0);
     while let Some(row) = rows.next()? {
         let content: String = row.get(1)?;
+        folded += 1;
+        if let Some(routine) = row.get::<_, Option<String>>(3)? {
+            turns.report(&routine, &content);
+            continue;
+        }
         match row.get::<_, String>(0)?.as_str() {
             "user" => turns.question(&content),
             "origin" => turns.started_itself(&content),
@@ -236,7 +244,6 @@ pub fn work(conn: &Connection, conversation: i64, keep: usize) -> Result<Option<
                 );
             }
         }
-        folded += 1;
     }
     Ok(Some(Work {
         previous: divider.map(|d| d.summary).unwrap_or_default(),
@@ -306,16 +313,21 @@ pub enum Fresh {
     NoChat,
 }
 
-/// Draw the line under which the model reads the chat from now on.
-pub fn start_fresh(conn: &Connection, conversation: i64, now: DateTime<Utc>) -> Result<Fresh> {
-    let tx = crate::db::sqlite::write_transaction(conn)?;
-    let last: i64 = tx.query_row(
+/// The chat's newest fresh start; 0 for none.
+pub fn fresh_start(conn: &Connection, conversation: i64) -> Result<i64> {
+    Ok(conn.query_row(
         "SELECT COALESCE(MAX(m.id), 0) FROM ag_message m, json_each(m.notices) n
          WHERE m.conversation_id = ?1 AND m.role = ?2
            AND json_extract(n.value, '$.by') = 'fresh'",
         params![conversation, ROLE],
         |r| r.get(0),
-    )?;
+    )?)
+}
+
+/// Draw the line under which the model reads the chat from now on.
+pub fn start_fresh(conn: &Connection, conversation: i64, now: DateTime<Utc>) -> Result<Fresh> {
+    let tx = crate::db::sqlite::write_transaction(conn)?;
+    let last = fresh_start(&tx, conversation)?;
     let said: bool = tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM ag_message WHERE conversation_id = ?1 AND id > ?2
                         AND role IN ('user', 'assistant'))",

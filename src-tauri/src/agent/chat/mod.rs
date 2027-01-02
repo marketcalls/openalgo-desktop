@@ -22,7 +22,9 @@ use crate::agent::attachments;
 use crate::agent::bots;
 use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
+use crate::agent::data::drawn::tables_drawn;
 use crate::agent::long_chats;
+use crate::agent::prompts::turn_context;
 use crate::agent::run::output::FrameOut;
 use crate::agent::run::registry::{Answering, Ask, NotBegun, SignedOut};
 use crate::agent::run::tape::Follower;
@@ -31,6 +33,7 @@ use crate::agent::stream::{Slot, STREAMS_BUSY_MESSAGE};
 use crate::agent::unattended::{self, line, Opening, TurnEnd};
 use crate::state::AppState;
 use build::{RunParts, Turnkey};
+use chrono::{DateTime, Utc};
 use genai::chat::{Binary, ChatMessage, ContentPart, MessageContent};
 use serde_json::{json, Map, Value};
 
@@ -199,7 +202,6 @@ async fn ask(
     let model_id = build::model_id_of(body)?;
     let (conversation, opened_here) =
         build::conversation_for(app, caller, body, &message, surface).await?;
-    let lines = request::runtime_lines(body.get("chart_context"));
     let run_id = uuid::Uuid::new_v4().to_string();
     let key = Turnkey {
         caller: caller.clone(),
@@ -216,7 +218,6 @@ async fn ask(
         trading_asked: request::trading_asked(body),
         web_search,
         chart_context: request::chart_context_of(body),
-        runtime_lines: lines.clone(),
         model_id,
         effort: effort.clone(),
         files: attachments::Carried::by(&files),
@@ -234,7 +235,6 @@ async fn ask(
     };
     let notices = request::run_options_notice(
         effort.as_deref(),
-        &lines,
         web_search,
         attachments::stored_metadata(&files),
     );
@@ -248,7 +248,8 @@ async fn ask(
         }
         Asks::Itself(opening) => Some(build::store_opening(app, opening, notices).await?),
     };
-    let input = model_input(&message, &files);
+    let chart = turn_context::chart_context_lines(body.get("chart_context"));
+    let input = model_input(&message, &files, asked_at, &chart);
     let streaming = launch(
         app,
         caller,
@@ -264,15 +265,22 @@ async fn ask(
 }
 
 /// What the model reads for the turn: the message, the text files and
-/// documents wrapped as attachments after it, and the images and PDFs
-/// beside it.
-fn model_input(message: &str, files: &[attachments::Attachment]) -> ChatMessage {
+/// documents wrapped as attachments after it, when it was sent and the `chart`
+/// it was sent beside, and the images and PDFs beside it. Only the run keeps
+/// it: the trader's message is stored as it was typed.
+fn model_input(
+    message: &str,
+    files: &[attachments::Attachment],
+    sent_at: DateTime<Utc>,
+    chart: &[String],
+) -> ChatMessage {
     let block = attachments::prompt_block(files);
     let text = if block.is_empty() {
         message.to_string()
     } else {
         format!("{}\n\n{}", message, block)
     };
+    let text = turn_context::with_turn_context(&text, Some(sent_at), chart);
     let mut parts = vec![ContentPart::Text(text)];
     for f in files.iter().filter(|f| f.kind.is_media()) {
         use base64::Engine;
@@ -352,15 +360,21 @@ fn launch(
     }
     let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
-        let (ended, answer) = run::drive(spec, client, out).await;
+        let came = run::drive(spec, client, out).await;
         if let Some((started_for, run_id)) = started {
+            let drawn = came.drawn;
+            let tables = me.blocking(move |_| Ok(tables_drawn(&drawn))).await;
             let end = TurnEnd {
                 started_for,
                 user: caller.user.clone(),
                 conversation,
                 run_id,
-                ended,
-                answer,
+                ended: came.ended,
+                answer: came.answer,
+                tables: tables.unwrap_or_else(|e| {
+                    tracing::error!("What an answer drew could not be told as text: {}", e);
+                    Vec::new()
+                }),
             };
             unattended::ended(&me, &end).await;
         }
@@ -449,10 +463,7 @@ pub async fn resume(
     let surface = request::surface_of(&body)?;
     let effort = request::effort_of(&body)?;
     let asked = approval::words_of_run(app, conversation.id, &run_id, &caller.user).await;
-    let (stored_effort, stored_lines, stored_web) = request::run_options_of(&asked.options);
-    let lines = Some(request::runtime_lines(body.get("chart_context")))
-        .filter(|l| !l.is_empty())
-        .unwrap_or(stored_lines);
+    let (stored_effort, stored_web) = request::run_options_of(&asked.options);
     let model_id = build::model_id_of(&body)?;
     conversation.session_id = Some(session_id);
     let key = Turnkey {
@@ -469,7 +480,6 @@ pub async fn resume(
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),
         chart_context: request::chart_context_of(&body),
-        runtime_lines: lines,
         model_id,
         effort: effort.or(stored_effort),
         files: attachments::Carried::default(),

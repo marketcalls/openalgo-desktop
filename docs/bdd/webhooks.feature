@@ -242,6 +242,8 @@ Feature: Webhooks and the tunnel
       | /strategy/webhook/<token> | passed to the app        |
       | /chartink/webhook/<id>   | passed to the app         |
       | /flow/webhook/<token>    | passed to the app         |
+      | /agent/webhook/<token>   | passed to the app         |
+      | /agent/automations       | answered "not found"      |
       | /mcp                     | passed to the app         |
       | /dashboard               | answered "not found"      |
       | /auth/login              | answered "not found"      |

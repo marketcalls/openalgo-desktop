@@ -33,6 +33,7 @@ import {
   targetValue,
 } from '@/lib/agent/transfer'
 import { BotAvatar } from '../BotAvatar'
+import { BroughtAutomations } from './BroughtAutomations'
 
 const SOURCE_KINDS: Record<TransferReview['kind'], string> = {
   openalgo: 'An OpenAlgo agent file',
@@ -108,9 +109,10 @@ export function TransferReviewView({ review, choices, onChoices }: TransferRevie
       ) : null}
 
       <p className="text-xs text-muted-foreground">
-        Everything arrives switched off: bots may not trade, skills are off, and connectors need
-        their keys again. Every text is kept as notes and rules, never as orders to act on, and a
-        bot that gets any asks you before it keeps anything new.
+        Everything arrives switched off: bots may not trade, skills and automations are off, price
+        watches are paused, and connectors need their keys again. Every text is kept as notes, rules
+        and tasks, never as orders to act on, and a bot that gets any asks you before it keeps
+        anything new.
       </p>
     </div>
   )
@@ -190,6 +192,7 @@ function BotReview({
       ) : (
         <p className="text-xs text-muted-foreground">Nothing new for this bot.</p>
       )}
+      <BroughtAutomations bot={bot} />
       {bot.target !== 'new' && bot.offers.length > 0 ? (
         <TakeOffer bot={bot} taken={taken} onTake={onTake} />
       ) : null}
@@ -430,7 +433,8 @@ export function TransferResultView({ result }: { result: TransferResult }) {
         <p className="text-xs">Settings applied: {result.settings.join(', ')}.</p>
       ) : null}
       <p className="text-xs text-muted-foreground">
-        Turn on what you want in each bot's settings: trading and skills.
+        Turn on what you want: trading and skills in each bot's settings, automations and price
+        watches on the Automations page.
       </p>
     </output>
   )

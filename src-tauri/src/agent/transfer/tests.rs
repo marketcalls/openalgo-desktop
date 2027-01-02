@@ -2,12 +2,14 @@
 //! web's `test_agent_transfer.py`, `test_agent_transfer_safety.py` and
 //! `test_agent_bot_file.py`).
 
+mod automations;
 mod export;
 mod files;
 mod forgotten;
 mod import;
 mod keys;
 mod merge;
+mod reports;
 mod review;
 
 use crate::agent::bots::memory::{self, State};
@@ -62,7 +64,8 @@ fn rows(app: &AppState) -> i64 {
               + (SELECT COUNT(*) FROM ag_mcp_server) + (SELECT COUNT(*) FROM ag_conversation)
               + (SELECT COUNT(*) FROM ag_message) + (SELECT COUNT(*) FROM ag_imported_call)
               + (SELECT COUNT(*) FROM ag_transfer) + (SELECT COUNT(*) FROM ag_from_file)
-              + (SELECT COUNT(*) FROM ag_setting)",
+              + (SELECT COUNT(*) FROM ag_setting) + (SELECT COUNT(*) FROM ag_routine)
+              + (SELECT COUNT(*) FROM ag_watch)",
     )
 }
 

@@ -1,7 +1,7 @@
 //! Order placement, modification, cancellation and the order book (web
 //! `sandbox/order_manager.py`, `services/sandbox_service.py`).
 
-use super::clock::{display_seconds, ts};
+use super::clock::{display_seconds, ist_to_utc, parse_ts, ts};
 use super::config::SandboxConfig;
 use super::core::{blocking, Core, EngineCmd};
 use super::db::OrderRow;
@@ -241,7 +241,8 @@ pub fn senders(
 ) -> rusqlite::Result<HashMap<String, TaggedOrder>> {
     let asked = serde_json::Value::from(orderids).to_string();
     conn.prepare(
-        "SELECT orderid, COALESCE(NULLIF(TRIM(strategy), ''), ?3), symbol, exchange, product
+        "SELECT orderid, COALESCE(NULLIF(TRIM(strategy), ''), ?3), symbol, exchange, product,
+                order_timestamp
          FROM sandbox_orders WHERE user_id = ?1
          AND orderid IN (SELECT value FROM json_each(?2))",
     )?
@@ -251,6 +252,7 @@ pub fn senders(
             symbol: r.get(2)?,
             exchange: r.get(3)?,
             product: r.get(4)?,
+            placed_at: parse_ts(&r.get::<_, String>(5)?).map(ist_to_utc),
         };
         Ok((r.get(0)?, order))
     })?

@@ -5,7 +5,11 @@ reads and cases below and writes
 `src-tauri/tests/fixtures/agent/data_views.json`: per case the shape asked
 for, the options, the time and the market's sessions, and the view the web
 chose: its shape, its figures, its table and why it is a table.
-`agent::data::shapes` must choose the same, field for field.
+`agent::data::shapes` must choose the same, field for field. Where the table is
+written out, so is what `data_text.as_text` shows of it in a chat app and what
+`as_markdown` writes of it into a report, which `agent::data::text` must write
+the same. `reports` holds stored cards and views, each with what
+`data_text.tables_drawn` writes of it, for `agent::data::drawn`.
 
 The time and the market calendar are given per case, so nothing reads a clock
 or a database. Every figure below is made up.
@@ -319,6 +323,153 @@ CASES: list[dict[str, Any]] = [
         )
     ),
 ]
+
+
+def _card(read: str, title: str, data: dict[str, Any], mode: str = "live") -> dict[str, Any]:
+    spec = {"read": read, "args": {}, "data": data, "as_of": 1765600000.0, "mode": mode}
+    return {"type": "viz", "kind": "snapshot", "title": title, "source": title, "spec": spec}
+
+
+def _typed(*lines: str, pages: tuple[str, ...] = ()) -> dict[str, Any]:
+    frame: dict[str, Any] = {"type": "ui", "content": "\n".join(lines)}
+    return {**frame, "pages": list(pages)} if pages else frame
+
+
+_POSITION = {
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "MIS",
+    "quantity": -10,
+    "average_price": "800.00",
+    "ltp": None,
+    "pnl": 1234567.5,
+}
+_BOOK = {
+    "bids": [{"price": 1520, "quantity": 5}, {"price": 1519.5, "quantity": 12}],
+    "asks": [{"price": 1521, "quantity": 7}],
+    "ltp": 1520.5,
+    "totalbuyqty": 170000,
+    "totalsellqty": 7,
+}
+#: Stored frames of an answer: a data tool's card, and views the model wrote.
+REPORTS: dict[str, dict[str, Any]] = {
+    "positions": _card("positions", "Positions", {"positions": [_POSITION]}),
+    "positions in analyzer mode": _card(
+        "positions", "Positions", {"positions": [_POSITION] * 17}, "analyze"
+    ),
+    "no positions": _card("positions", "Positions", {"positions": []}),
+    "holdings": _card(
+        "holdings",
+        "Holdings",
+        {
+            "holdings": [
+                {
+                    "symbol": "INFY",
+                    "exchange": "NSE",
+                    "product": "CNC",
+                    "quantity": 40,
+                    "pnl": -4950.75,
+                    "pnlpercent": -3.1,
+                }
+            ],
+            "statistics": {"totalholdingvalue": 52800.0},
+        },
+    ),
+    "orders": _card(
+        "orderbook",
+        "Order book",
+        {
+            "orders": [
+                {
+                    "symbol": "NIFTY30DEC26FUT",
+                    "exchange": "NFO",
+                    "action": "BUY",
+                    "quantity": 75,
+                    "price": 0,
+                    "trigger_price": 0,
+                    "pricetype": "MARKET",
+                    "product": "NRML",
+                    "order_status": "complete",
+                    "orderid": "251216000000001",
+                    "timestamp": "2026-12-16 09:20:11",
+                }
+            ],
+            "statistics": {"total_buy_orders": 1, "total_sell_orders": 0},
+        },
+    ),
+    "funds": _card(
+        "funds", "Funds", {"funds": {"availablecash": "1250000.75", "utiliseddebits": "0.00"}}
+    ),
+    "a book": _card("depth", "Depth NATURALGAS19DEC26FUT", {"depth": _BOOK}),
+    "a book without bids": _card("depth", "Depth", {"depth": {**_BOOK, "bids": []}}),
+    "an empty book": _card("depth", "Depth", {"depth": {"bids": [], "asks": []}}),
+    "a chart": {"type": "viz", "kind": "candles", "title": "SBIN", "spec": {"bars": [[1, 2]]}},
+    "a table and a chart": _typed(
+        "root = Col([Card([title, t, c])])",
+        'title = Title("Sector moves", "md")',
+        't = Table(["Sector", "Change %"], [["Bank", 1.25], ["IT", Badge("-0.5", "danger")]])',
+        'c = Chart("bar", [{s: "Bank", v: 125000}, {s: "IT", v: -50}], "s", ["v"], '
+        'null, false, 200, ["Turnover"])',
+    ),
+    "a table with its pages": _typed(
+        'root = Col([t, WebSources(["https://www.example.com/a"])])',
+        't = Table(["Company [x](y)", "P/E"], [["A | B", 24.5], ["<b>C</b>", null]])',
+        pages=("https://www.example.com/a", "https://example.com/b", "https://data.example.org/c"),
+    ),
+    "the branch a written test picks": _typed(
+        "root = Col([p, a])",
+        'p = false ? Table(["P&L"], [[100]]) : Table(["P&L"], [[-100]])',
+        'a = true && Table(["Q"], [[100]])',
+    ),
+    "a chart that names nothing": _typed(
+        "root = Col([c])", 'c = Chart("pie", [{name: "Bank", value: 20}, {name: "IT", value: 80}])'
+    ),
+    "rows under names": _typed(
+        "root = Col([t])",
+        "t = Table(headers, rows)",
+        'headers = ["P&L"]',
+        "rows = [[100], one]",
+        "one = [5]",
+    ),
+    "a chart along dates": _typed(
+        "root = Col([c])",
+        'c = Chart("line", [{date: "2026-12-14", close: 1}, {date: "2026-12-15", close: 2.5}])',
+    ),
+    "twenty rows": _typed(
+        "root = Col([t])",
+        't = Table(["N"], [' + ", ".join(f"[{at}]" for at in range(20)) + "])",
+    ),
+    "a branch the trader picks": _typed(
+        "$show = true",
+        "root = Col([p])",
+        'p = $show ? Table(["P&L"], [[1]]) : Table(["P&L"], [[2]])',
+    ),
+    "a row that is read": _typed(
+        "root = Col([t])",
+        't = Table(["P&L"], [[1], q.rows])',
+        'q = Query("positions", {}, {})',
+    ),
+    "a cell in a circle": _typed(
+        "root = Col([t])", 't = Table(["P&L"], rows)', "rows = [[a]]", "a = b", "b = a"
+    ),
+    "rows in a circle": _typed("root = Col([t])", 't = Table(["Qty"], a)', "a = b", "b = a"),
+    "a figure too large": _typed(
+        "root = Col([t])", f't = Table(["Qty"], [[1{"0" * 400} / 3]])'
+    ),
+    "a title the trader picks": _typed(
+        '$sym = "INFY"',
+        "root = Col([h, t])",
+        "h = Title($sym)",
+        't = Table(["Symbol", "Qty"], [["INFY", 5]])',
+    ),
+    "a chart of a read": _typed(
+        "root = Col([c])",
+        'q = Query("positions", {}, {})',
+        'c = Chart("bar", q.positions, "symbol", ["pnl"])',
+    ),
+}
+#: What the view is called in the recorded texts.
+TITLE = "What was read"
 OWN_MOVE = (
     "The web adds its worked out move to a read that has a column of that key already, so its "
     "table shows two. The desktop's shows the read's own."
@@ -352,7 +503,7 @@ def _named(data_table: Any, name: str, keep: list[str]) -> Any:
     )
 
 
-def record(data_table: Any, data_shapes: Any) -> list[dict[str, Any]]:
+def record(data_table: Any, data_shapes: Any, data_text: Any) -> list[dict[str, Any]]:
     """Every case with the view the web chose for it."""
     cases = [{"reads": [name], "shape": shape} for name in ALONE for shape in EVERY_SHAPE] + CASES
     out = []
@@ -381,8 +532,19 @@ def record(data_table: Any, data_shapes: Any) -> list[dict[str, Any]]:
         keys = [column["key"] for column in table["columns"]]
         if keys.count("change_pct") > 1:
             entry["web_defect"] = OWN_MOVE
+        if entry["table"] != "plain":
+            entry["text"] = data_text.as_text(drawn.spec, TITLE)
+            entry["markdown"] = data_text.as_markdown(drawn.spec, TITLE)
         out.append(entry)
     return out
+
+
+def told(data_text: Any) -> list[dict[str, Any]]:
+    """Every stored frame with the Markdown the web puts into a report."""
+    return [
+        {"about": about, "frame": frame, "texts": data_text.tables_drawn([frame])}
+        for about, frame in REPORTS.items()
+    ]
 
 
 def main() -> None:
@@ -392,9 +554,9 @@ def main() -> None:
     asked = parser.parse_args()
     sys.path.insert(0, str(asked.web.resolve()))
     os.chdir(tempfile.mkdtemp(prefix="capture-web-views-"))
-    from services.agent import data_shapes, data_table  # noqa: PLC0415 - on the path only now
+    from services.agent import data_shapes, data_table, data_text  # noqa: PLC0415 - on the path only now
 
-    cases = record(data_table, data_shapes)
+    cases = record(data_table, data_shapes, data_text)
     line = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":"))  # noqa: E731
     reads = ",\n".join(f"{line(name)}:{line(read)}" for name, read in READS.items())
     comment = (
@@ -405,6 +567,8 @@ def main() -> None:
         f'{{"_comment":{line(comment)},\n"web_commit":{line(asked.commit)},\n'
         f'"now":{line(NOW.isoformat())},\n"reads":{{\n{reads}\n}},\n"cases":[\n'
         + ",\n".join(line(case) for case in cases)
+        + '\n],\n"reports":[\n'
+        + ",\n".join(line(case) for case in told(data_text))
         + "\n]}\n",
         encoding="utf-8",
     )

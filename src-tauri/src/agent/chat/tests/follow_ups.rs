@@ -334,7 +334,7 @@ async fn a_message_sent_while_the_last_words_are_written_carries_the_answer_on()
         .unwrap()
         .iter()
         .skip(1)
-        .map(|m| m["content"].as_str().unwrap().to_string())
+        .map(|m| untimed(&m["content"]))
         .collect();
     // Earlier questions are replayed as data, the one that carried on too.
     let earlier = |question: &str| format!("<user_text>\n{}\n</user_text>", question);
@@ -992,12 +992,14 @@ async fn a_message_beside_a_chart_brings_that_chart_into_the_answer() {
     assert_eq!(words_of(&f, "steered"), ["And this one?"]);
     let (role, told) = told_last(&h, 1);
     assert_eq!(role, "user");
-    assert!(
-        told.starts_with("And this one?\n\nRIGHT NOW\n- "),
-        "{}",
-        told
+    assert_eq!(
+        told,
+        "And this one?\n\nRIGHT NOW\n\
+         - The chart on the trading panel when this message was sent:\n\
+         <tool_result tool=\"chart_context\">\n\
+         exchange: NSE\ninterval: 5m\nsymbol: INFY\n\
+         </tool_result>"
     );
-    assert!(told.contains("symbol: INFY"), "{}", told);
     answered(&h, conv, 2).await;
     assert_eq!(asked(&h, conv), ["And this?", "And this one?"]);
 }

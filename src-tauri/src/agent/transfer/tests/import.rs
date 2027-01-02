@@ -32,7 +32,7 @@ async fn a_whole_agent_comes_in_and_everything_is_off() {
     let counts = &told["bots"][1]["counts"];
     assert_eq!(
         counts,
-        &json!({"facts": 3, "archive": 1, "skills": 1, "routines": 0, "watches": 0, "calls": 2, "chats": 1})
+        &json!({"facts": 3, "archive": 1, "skills": 1, "routines": 1, "watches": 0, "calls": 2, "chats": 1})
     );
 
     let app = h.ctx();

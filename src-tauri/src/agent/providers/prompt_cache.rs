@@ -8,8 +8,9 @@
 //! breakpoints, where the web's LiteLLM puts them: on the last tool
 //! definition, on the system prompt, and on the last message, so each later
 //! call in a turn reuses what the one before it sent, tool results included.
-//! Anthropic reads the prefix in the order tools, system, messages, and the
-//! tools stay cached when the clock at the end of the prompt moves on.
+//! Anthropic reads the prefix in the order tools, system, messages; the clock
+//! goes with the message (`prompts::turn_context`), so the tools and the system
+//! prompt stay cached from one message to the next.
 //!
 //! No other model gets any. OpenAI, Gemini and DeepSeek cache a prompt that
 //! stays the same on their own, and a `cache_control` field sent to a

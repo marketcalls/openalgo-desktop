@@ -7,7 +7,7 @@
 //! stored, logged or returned. A test is not counted against the daily cap:
 //! the cap bounds the model, not the trader checking their settings.
 
-use super::providers::{self, Outcome};
+use super::providers::{self, Age, Outcome};
 use super::settings::{self, Config};
 use super::{duckduckgo, keyed, provider_spec, ProviderSpec, KEYED_LINK_PROVIDERS, PERPLEXITY};
 use crate::security::Secret;
@@ -83,7 +83,7 @@ pub async fn probe(
         outcome.results.len()
     };
     let fetched = if spec.fetch && outcome.ok && count > 0 {
-        Some(keyed::fetch_with(&net, spec.id, FETCH_PROBE_URL, &key).await)
+        Some(keyed::fetch_with(&net, spec.id, FETCH_PROBE_URL, &key, Age::Usual).await)
     } else {
         None
     };

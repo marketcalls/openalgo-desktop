@@ -40,6 +40,11 @@ pub struct Activity {
     pub sandbox_open_orders: u32,
     /// Flow workflow runs in progress in analyzer mode.
     pub sandbox_flow_runs: u32,
+    /// Runs of the Agent's automations under way. None places an order the
+    /// trader has not approved, so none is Live trading by itself.
+    pub automations_running: u32,
+    /// Automations with a run due within minutes.
+    pub automations_due: u32,
 }
 
 impl Activity {
@@ -64,9 +69,13 @@ impl Activity {
             > 0
     }
 
+    pub fn has_automations(&self) -> bool {
+        self.automations_running + self.automations_due > 0
+    }
+
     /// Nothing a restart would interrupt.
     pub fn is_quiet(&self) -> bool {
-        !self.has_live() && !self.has_sandbox()
+        !self.has_live() && !self.has_sandbox() && !self.has_automations()
     }
 
     /// Whether everything running now is within what the trader confirmed
@@ -92,12 +101,30 @@ impl Activity {
             && within(self.sandbox_open_orders, confirmed.sandbox_open_orders)
             && within(self.live_flow_runs, confirmed.live_flow_runs)
             && within(self.sandbox_flow_runs, confirmed.sandbox_flow_runs)
+            // One that was due may have begun since.
+            && within(
+                self.automations_running + self.automations_due,
+                confirmed.automations_running + confirmed.automations_due,
+            )
     }
 }
 
 fn is_open_status(status: &str) -> bool {
     let s = status.trim().to_ascii_lowercase();
     s == "open" || s == "trigger pending" || s == "trigger_pending"
+}
+
+fn count_automations(ctx: &AppState, a: &mut Activity) {
+    match crate::agent::routines::at_close::close_to_now(ctx) {
+        Ok(close) => {
+            a.automations_running = close.running;
+            a.automations_due = close.due;
+        }
+        Err(e) => {
+            tracing::warn!("Update: could not read the Agent's automations: {}", e);
+            a.checks_failed = true;
+        }
+    }
 }
 
 /// What a restart now would interrupt, read from every module that trades.
@@ -129,6 +156,7 @@ pub async fn activity(ctx: &AppState) -> Activity {
             _ => a.live_flow_runs = flow_runs,
         }
     }
+    count_automations(ctx, &mut a);
     for run in ctx.trading.runner.running() {
         match run.mode {
             RunMode::Live => a.live_openscript_runs += 1,

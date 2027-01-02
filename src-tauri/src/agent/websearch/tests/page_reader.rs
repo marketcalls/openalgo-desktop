@@ -7,7 +7,7 @@ use super::*;
 use crate::agent::outbound::fake::Answer;
 use crate::agent::outbound::place::Place;
 use crate::agent::providers::egress::{Looking, Lookup};
-use crate::agent::websearch::page_reader::{fetch, Reach, Unreadable, MAX_BYTES, MAX_REDIRECTS};
+use crate::agent::websearch::page_reader::{fetch, Reach, MAX_BYTES, MAX_REDIRECTS};
 use parking_lot::Mutex;
 use std::net::SocketAddr;
 use std::time::Instant;
@@ -95,7 +95,7 @@ async fn read(answer: Answer) -> Result<(String, String), String> {
     let (reach, _) = reach(&fake, names());
     let page = reach.read(&at(&fake, "news.example", "/page")).await;
     page.map(|page| (page.words.title, page.words.text))
-        .map_err(|Unreadable(why)| why)
+        .map_err(|why| why.said)
 }
 
 #[tokio::test]
@@ -221,10 +221,11 @@ async fn a_page_that_redirects_for_ever_is_given_up() {
     let fake = FakeServer::start().await;
     fake.script("/page", vec![moved("/page")]);
     let (reach, _) = reach(&fake, names());
-    let Unreadable(why) = reach
+    let why = reach
         .read(&at(&fake, "news.example", "/page"))
         .await
-        .unwrap_err();
+        .unwrap_err()
+        .said;
     assert_eq!(why, "The page redirected too many times to be read.");
     assert_eq!(fake.seen().len(), MAX_REDIRECTS + 1);
 }
@@ -315,10 +316,11 @@ async fn a_redirect_out_of_the_internet_reaches_nothing() {
     ] {
         fake.script("/page", vec![moved(&to)]);
         let (reach, _) = reach(&fake, names());
-        let Unreadable(why) = reach
+        let why = reach
             .read(&at(&fake, "news.example", "/page"))
             .await
-            .unwrap_err();
+            .unwrap_err()
+            .said;
         assert!(why.contains(says), "{}: {}", to, why);
     }
     assert!(fake.seen_at("/secret").is_empty());
@@ -335,7 +337,7 @@ async fn a_name_is_looked_up_once_for_each_request() {
     let url = at(&fake, "news.example", "/page");
     assert_eq!(reach.read(&url).await.unwrap().words.text, "first");
     assert_eq!(*lookup.asked.lock(), ["news.example"]);
-    let Unreadable(why) = reach.read(&url).await.unwrap_err();
+    let why = reach.read(&url).await.unwrap_err().said;
     assert!(why.ends_with(PRIVATE), "{}", why);
     assert_eq!(fake.seen().len(), 1);
 }
@@ -375,7 +377,7 @@ async fn this_computer_and_its_network_are_never_read() {
                 ..Reach::internet()
             };
             let read = real.read(&at(&fake, "news.example", "/page")).await;
-            let Unreadable(why) = read.unwrap_err();
+            let why = read.unwrap_err().said;
             assert!(why.ends_with(PRIVATE), "{}: {}", address, why);
         }
     }

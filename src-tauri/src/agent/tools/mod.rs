@@ -40,6 +40,7 @@ pub mod order_vocab;
 pub mod orders;
 pub mod phrases;
 pub mod price_reference;
+pub mod routines;
 pub mod save_card;
 pub mod sdk_guide;
 pub mod service;
@@ -97,6 +98,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     memory::GROUP,
     // Order 76, chat and chart.
     check_back::GROUP,
+    // Order 77, chat and chart.
+    routines::GROUP,
     // Order 78, chat and chart.
     watch::GROUP,
     // Order 80, every surface, requires WebSearch.

@@ -124,7 +124,11 @@ async fn a_quit_waits_for_what_a_pass_is_storing_and_nothing_is_kept() {
     writer.execute_batch("ROLLBACK").unwrap();
     within("the quit", quit).await.unwrap();
     assert!(app.agent.folds().is_idle());
-    assert_eq!(app.blocking_count(), 0, "nothing goes on after it");
+    // Read before anything else runs. The pool itself may be at work: the
+    // Agent's clock and its watches look at the database at their own times.
+    let sql = "SELECT COUNT(*) FROM ag_usage WHERE kind = 'memory'";
+    let booked: i64 = writer.query_row(sql, [], |r| r.get(0)).unwrap();
+    assert_eq!(booked, 1, "what it was storing is stored by then");
     within("the pass", pass).await.unwrap();
     assert_eq!(notes(&h), "");
     assert_eq!(journal(&h, "spend").await[0]["kind"], "memory");

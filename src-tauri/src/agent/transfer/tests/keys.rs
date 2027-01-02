@@ -8,7 +8,6 @@ use crate::agent::transfer::package::Stop;
 use crate::services::tunnel::fake::capture_logs;
 use crate::state::testing::TestCtx;
 use crate::trading::chart_sync::credentials::{held, tests::seed_every_store};
-use chrono::NaiveDate;
 
 /// The app with a key of every kind it stores.
 fn app_with_every_key() -> (TestCtx, Vec<String>) {
@@ -132,8 +131,8 @@ async fn no_key_of_the_app_leaves_in_a_file() {
             none_of(&keys, &text, &path);
         }
         // What is written can be read again.
-        let day = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
-        if let Err(why) = package_of(Upload::File("a.zip".into(), made.data), &masker, day) {
+        let now = t.ctx.now();
+        if let Err(why) = package_of(Upload::File("a.zip".into(), made.data), &masker, now) {
             panic!("{:?}: {:?}", bot, why);
         }
     }
@@ -147,7 +146,7 @@ async fn no_key_comes_in_or_is_repeated() {
     let (t, keys) = app_with_every_key();
     let logs = capture_logs();
     let masker = Masker::read(&t.ctx).unwrap();
-    let day = NaiveDate::from_ymd_opt(2026, 10, 9).unwrap();
+    let now = chrono::Utc::now();
     for key in &keys {
         let profile = bot_part(
             json!({"name": key, "description": key, "instructions": key}),
@@ -174,7 +173,7 @@ async fn no_key_comes_in_or_is_repeated() {
                 )),
             ),
         ]);
-        let package = package_of(Upload::File("a.zip".into(), good), &masker, day).unwrap();
+        let package = package_of(Upload::File("a.zip".into(), good), &masker, now).unwrap();
         none_of(
             std::slice::from_ref(key),
             &format!("{:?}", package),
@@ -193,7 +192,7 @@ async fn no_key_comes_in_or_is_repeated() {
             key.clone().into_bytes(),
         ];
         for file in bad {
-            match package_of(Upload::File("a.zip".into(), file), &masker, day) {
+            match package_of(Upload::File("a.zip".into(), file), &masker, now) {
                 Err(Stop::Refused(why)) => none_of(std::slice::from_ref(key), &why, "a refusal"),
                 other => panic!("{:?}", other.map(|package| package.label)),
             }

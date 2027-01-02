@@ -753,6 +753,7 @@ impl AuthService {
                 conn.execute("DELETE FROM pending_oauth", [])?;
                 crate::mcp::store::revoke_all(&conn, now)?;
                 Self::rotate_webhook_secrets(&conn)?;
+                crate::agent::routines::webhooks::forget_all(&conn, now)?;
                 crate::flow::store::reset_credentials(&conn)?;
                 conn.execute("DELETE FROM telegram_users", [])?;
                 conn.execute(

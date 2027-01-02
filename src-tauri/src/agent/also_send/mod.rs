@@ -25,6 +25,7 @@ use crate::agent::bots::lasting::Asker;
 use crate::agent::check_backs;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::prompts::PromptSection;
+use crate::agent::routines::store::reports::sends_to;
 use crate::agent::unattended::{StartedFor, TurnOrigin};
 use crate::error::Result;
 use crate::messaging::channels::{self, ChannelName};
@@ -33,6 +34,13 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
+
+const SENT_AS_TEXT: &str = "\
+This answer is also sent as text to the trader's alert channels, which show no card,
+chart or view. A data tool's card, a show_data view, and the rows a view's Table
+or Chart writes out, go with it as text tables. Figures a view reads with Query, or a live or
+market component or a chart tool shows, do not, and neither do a dashboard's:
+every figure the trader needs from those must be written out in your answer.";
 
 /// Where Slack and Discord reach the trader: the alert channel's webhook.
 const WEBHOOK: &str = "webhook";
@@ -268,13 +276,20 @@ fn started_with(conn: &Connection, started_for: Option<StartedFor>) -> Result<Se
             origin: TurnOrigin::CheckBack | TurnOrigin::Watch,
             row,
         }) => check_backs::store::set_with(conn, row),
-        _ => Ok(SetWith::default()),
+        Some(StartedFor {
+            origin: TurnOrigin::Routine,
+            row,
+        }) => Ok(SetWith {
+            to: sends_to(conn, row)?,
+            ..SetWith::default()
+        }),
+        None => Ok(SetWith::default()),
     }
 }
 
 /// What an answer is told that is also sent to an alert channel (the web's
-/// `SENT_AS_TEXT_SECTION`, without its tables of a card's figures, which the
-/// desktop does not send).
+/// `SENT_AS_TEXT_SECTION`): which figures go with it as text tables
+/// ([`crate::agent::data::drawn`]), and which it has to write out.
 pub fn section(
     conn: &Connection,
     started_for: Option<StartedFor>,
@@ -284,7 +299,7 @@ pub fn section(
         PromptSection::new(
             "sent_as_text",
             "THIS TURN: ALSO SENT AS TEXT",
-            "This answer is also sent as text to the trader's alert channels, which show no card,\nchart or view: every figure the trader needs must be written out in your answer.",
+            SENT_AS_TEXT,
             72,
         )
     }))

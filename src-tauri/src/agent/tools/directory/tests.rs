@@ -82,9 +82,12 @@ fn the_model_reads_the_webs_words() {
         assert_eq!(json!(ours.description), f[web]["description"]);
         assert_eq!(ours.parameters, f[web]["parameters"], "{}", web);
     }
+    // No routine of the desktop places an order on its own.
+    let desktops = json!({"routine_resume": "Resume a paused routine that may offer orders."});
     for (name, web) in f["lines"].as_object().unwrap() {
         let spec = specs::web(name).unwrap();
-        assert_eq!(json!(line(&spec.description)), *web, "{}", name);
+        let said = desktops.get(name).unwrap_or(web);
+        assert_eq!(json!(line(&spec.description)), *said, "{}", name);
     }
     assert_eq!(
         json!(refusal(

@@ -160,13 +160,16 @@ pub struct Reply {
     pub tools: Value,
 }
 
-/// A bot's answers of a day, oldest first.
+/// A bot's answers of a day, oldest first. What an automation reported of one
+/// into another chat is not a second answer.
 pub fn replies(conn: &Connection, owner: &Owner, day: &Span, most: usize) -> Result<Vec<Reply>> {
     let mut rows = conn.prepare(
         "SELECT m.id, m.created_at, m.conversation_id, c.title, substr(m.content, 1, ?5), m.tools
          FROM ag_message m JOIN ag_conversation c ON c.id = m.conversation_id
          WHERE c.user_id = ?1 AND c.bot_id IS ?2 AND m.role = 'assistant'
            AND m.created_at >= ?3 AND m.created_at < ?4
+           AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE(m.notices, '[]')) n
+                           WHERE json_extract(n.value, '$.type') = 'report')
          ORDER BY m.created_at, m.id LIMIT ?6",
     )?;
     let named = params![

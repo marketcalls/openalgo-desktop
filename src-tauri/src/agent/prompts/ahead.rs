@@ -3,11 +3,11 @@
 //!
 //! `sections_ahead.json` is generated from the web at its own commit
 //! (`capture_web_prompts.py --ahead`), as `tools/specs_ahead.json` is for
-//! tools: how to use the tools, what a file of code looks like, when to draw
-//! something, what a data tool's card means for the answer, drawing a read
-//! with `show_data`, each surface's own section, the guide to writing Python
-//! that `read_sdk_guide` answers, and the words around the guides to a view
-//! (`openui`).
+//! tools: what a block from outside OpenAlgo is, how to use the tools, what a
+//! file of code looks like, when to draw something, what a data tool's card
+//! means for the answer, drawing a read with `show_data`, each surface's own
+//! section, the guide to writing Python that `read_sdk_guide` answers, and the
+//! words around the guides to a view (`openui`).
 
 use super::{PromptSection, Recorded};
 use serde::Deserialize;
@@ -163,6 +163,19 @@ mod tests {
                 at("WHEN TO OPEN A LIVE CARD\n"),
             ];
             assert!(order.is_sorted(), "{order:?}");
+        }
+    }
+
+    /// What starts an automation from outside is data, as a tool's answer is.
+    #[test]
+    fn every_surface_is_told_what_an_outside_event_is() {
+        for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+            let prompt = build_system_prompt(&SystemPrompt {
+                surface: Some(surface),
+                ..Default::default()
+            });
+            assert!(prompt.contains("- An <outside_event> block is what started a routine"));
+            assert!(prompt.starts_with("RULE 1:"), "{surface:?}");
         }
     }
 

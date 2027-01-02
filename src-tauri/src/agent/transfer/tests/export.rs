@@ -2,6 +2,7 @@
 //! the same agent.
 
 use super::*;
+use crate::agent::also_send::SetWith;
 use crate::agent::bots::learned_skills::{store as skills, Rules};
 use crate::agent::bots::memory::store::{self as notes, Actor, Change};
 use crate::agent::chatgpt::custody::Began;
@@ -9,9 +10,13 @@ use crate::agent::conversations::store as chats;
 use crate::agent::mcp::permissions::{Permission, Permissions};
 use crate::agent::mcp::store::{self as connectors, AuthMethod, Draft, Tested};
 use crate::agent::models::secrets;
+use crate::agent::routines::checks::asked;
+use crate::agent::routines::service as routines;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::settings::store::write_all;
 use crate::agent::skills::{store as packs, uploads};
+use crate::agent::watches::level::Level;
+use crate::agent::watches::store::{self as watches, NewWatch, Target};
 use chrono::{DateTime, TimeZone, Utc};
 use std::collections::BTreeMap;
 
@@ -125,8 +130,7 @@ pub(super) fn called(h: &Harness, minute: u32, chat: i64, entry: Entry) {
     h.t.clock.set(back);
 }
 
-/// The agent the web's file was made from, in this app's store. What only
-/// the web has (a routine and a price watch) is left out.
+/// The agent the web's file was made from, in this app's store.
 fn seeded(h: &Harness) -> i64 {
     let app = h.ctx();
     let conn = app.sqlite.conn().unwrap();
@@ -258,7 +262,41 @@ fn seeded(h: &Harness) -> i64 {
             ..Entry::new(Phase::Result, "cancel_order")
         },
     );
+    automated(h, desk);
     desk.unwrap()
+}
+
+/// Its automation, and its watch for a price.
+fn automated(h: &Harness, bot: Option<i64>) {
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let values = json!({"name": "Open check", "task": "Check the open",
+                        "schedule": "weekdays at 09:20"});
+    let made = routines::make(&conn, &of(bot), &asked(values), at(17, 0));
+    made.unwrap().unwrap();
+    let new = NewWatch {
+        user: USER,
+        bot,
+        conversation: main_chat_of(&conn, bot),
+        symbol: "NIFTY",
+        exchange: "NSE",
+        target: &Target::Price(Level {
+            above: true,
+            price: 24_500.0,
+        }),
+        note: "Tell me",
+        price: None,
+        // Still to come: the clock ends one whose time is over.
+        expires_at: h.ctx().now() + chrono::Duration::hours(1),
+        set_with: &SetWith::default(),
+        outside: false,
+    };
+    watches::add(&conn, &new, at(16, 0)).unwrap().unwrap();
+}
+
+/// The chat the web's file has of a bot.
+fn main_chat_of(conn: &rusqlite::Connection, bot: Option<i64>) -> i64 {
+    let sql = "SELECT MIN(id) FROM ag_conversation WHERE bot_id IS ?";
+    conn.query_row(sql, [bot], |r| r.get(0)).unwrap()
 }
 
 /// A skill's history with the rules before and after each change read from
@@ -325,14 +363,11 @@ fn compared(path: &str, ours: &str, webs: &str) -> (Value, Value) {
     match path {
         "manifest.json" => {
             let (ours, mut webs) = values();
-            // No automations here yet, and another moment and maker.
-            webs["counts"]["routines"] = json!(0);
-            webs["counts"]["watches"] = json!(0);
+            // Another moment and maker.
             webs["openalgo_version"] = json!(env!("CARGO_PKG_VERSION"));
             webs["exported_at"] = json!("2026-10-09T04:30:00+00:00");
             (ours, webs)
         }
-        "bots/bot-1/routines.json" | "bots/bot-1/watches.json" => (json!(ours), json!("[]")),
         "settings.json" => {
             let (ours, mut webs) = values();
             // Of the engines and of the web's chat, which are not here.
@@ -350,6 +385,16 @@ fn compared(path: &str, ours: &str, webs: &str) -> (Value, Value) {
         path if path.ends_with("/skills.json") => {
             let (ours, webs) = values();
             (told(ours), told(webs))
+        }
+        // The fields of a schedule are sorted here.
+        path if path.ends_with("/routines.json") => values(),
+        path if path.ends_with("/watches.json") => {
+            let (ours, mut webs) = values();
+            // Another end: the web's is over by now.
+            for watch in webs.as_array_mut().unwrap() {
+                watch["expires_at"] = json!("2026-10-09T05:30:00+00:00");
+            }
+            (ours, webs)
         }
         // The fields of a step and the further arguments of a call are sorted
         // here, and in the order they were sent in on the web.

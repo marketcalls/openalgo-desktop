@@ -14,7 +14,7 @@ use crate::agent::check_backs::store::{self, NewCheckBack};
 use crate::agent::contract::model::NoModelConfigured;
 use crate::agent::contract::tool::Capability;
 use crate::agent::prompts::untrusted::tool_result_body;
-use crate::agent::tools::{check_back, memory};
+use crate::agent::tools::{check_back, memory, openui};
 use crate::agent::unattended::clock::look;
 use crate::messaging::channels::settings::save_webhook;
 use crate::messaging::channels::testkit::{url, with_provider, Provider, SLACK_URL};
@@ -461,6 +461,32 @@ async fn its_answer_also_goes_where_the_trader_asked() {
     let system = sent[2]["messages"][0]["content"].as_str().unwrap();
     assert!(system.contains("THIS TURN: ALSO SENT AS TEXT"));
     assert!(!sent[0].to_string().contains("ALSO SENT AS TEXT"));
+}
+
+/// What the answer draws is in its chat, and goes to the channel as a table.
+#[tokio::test]
+async fn its_answer_takes_the_figures_it_drew_along() {
+    const DRAWS: &[ToolGroup] = &[openui::GROUP];
+    let view = "root = Col([t])\nt = Table([\"Company\", \"Employees\"], [[\"TCS\", 601546]])";
+    let draws = Reply::Calls(vec![(
+        "c2",
+        "render_ui",
+        json!({"markup": view}).to_string(),
+    )]);
+    let script = vec![sets(to_slack()), says("Ok."), draws, says("Here it is.")];
+    let (h, provider) = with_slack(script).await;
+    let (h, conv) = asked(h).await;
+    let id = one(&h, conv).await["id"].as_i64().unwrap();
+    h.ctx().agent.set_toolkits(DRAWS);
+    later(&h, Duration::minutes(30)).await;
+    assert_eq!(sent_on(&h, id).await, json!({"slack": "delivered"}));
+    let text = provider.text(0);
+    for said in ["Here it is.", "Numbers typed by the assistant:", "6,01,546"] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    let chat = chat_of(&h, conv).await;
+    let last = chat["messages"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(last["content"], "Here it is.");
 }
 
 /// A page the chat has read can ask for it in the bot's name, and so can the

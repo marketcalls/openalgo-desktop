@@ -25,8 +25,9 @@ use crate::agent::follow_ups::{self, store::Asked};
 use crate::agent::inbox;
 use crate::agent::long_chats::store::{past, Past, Summary};
 use crate::agent::long_chats::summary::section as summary_section;
-use crate::agent::prompts::{self, PromptSection, SystemPrompt};
+use crate::agent::prompts::{self, turn_context, PromptSection, SystemPrompt};
 use crate::agent::quick_model;
+use crate::agent::routines;
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::history;
 use crate::agent::run::steering::Switches;
@@ -247,7 +248,6 @@ pub struct Turnkey {
     pub trading_asked: bool,
     pub web_search: bool,
     pub chart_context: Option<Map<String, Value>>,
-    pub runtime_lines: Vec<String>,
     /// The model and the effort the request names (an approval: or the
     /// question did); none leaves them to the chat and its bot.
     pub model_id: Option<i64>,
@@ -297,7 +297,8 @@ struct Reads {
     /// What the bot narrows, and whether the run goes to the sandbox.
     scope: BotScope,
     before: Before,
-    /// What the bot is told of what it keeps.
+    /// What the bot is told of what it keeps, and of its automations' reports
+    /// in the chat.
     kept: Vec<PromptSection>,
     settings: RunSettings,
     analyzer: bool,
@@ -412,6 +413,7 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         };
         let mut kept = bots::kept::sections(ctx, &conn, &key.conversation, &scope, key.surface);
         kept.extend(coming_back(&conn, &key, &scope, before.started_for)?);
+        kept.extend(routines::reports::section(&conn, key.conversation.id));
         Ok(Ok(Reads {
             bot,
             scope,
@@ -588,7 +590,8 @@ fn tools_for(app: &AppState, ctx: &ToolCtx, quick: bool) -> Vec<Arc<dyn AgentToo
 }
 
 /// The run's system prompt: the sections of its surface, what the trader
-/// set, its bot's own, the chat's summary and what this message alone adds.
+/// set, its bot's own, the chat's summary, and for an approval when it was
+/// given. What changes with every message is not in it ([`turn_context`]).
 /// `quick_keeps_out` says that only the quick model keeps the order tools
 /// out: a bot that may not trade is told of its switch instead.
 fn system_prompt(
@@ -599,22 +602,21 @@ fn system_prompt(
     switches_off: &[Switch],
     quick_keeps_out: bool,
 ) -> String {
-    let mut lines = key.runtime_lines.clone();
-    if quick_keeps_out {
-        lines.push(quick_model::TOLD.into());
-    }
     let mut extra = extra_sections(app, key.surface, caps, r);
     extra.extend(r.past.summary.as_ref().map(|s| summary_section(&s.text)));
+    extra.extend(quick_keeps_out.then(quick_model::section));
+    extra.extend(
+        key.resuming
+            .then(|| turn_context::approval_section(key.asked_at)),
+    );
     prompts::build_system_prompt(&SystemPrompt {
         surface: Some(key.surface),
         trading_enabled: caps.trading_enabled,
         analyzer_mode: r.analyzer || r.scope.sandbox_only,
         sandbox_bot: r.scope.sandbox_only,
         switches_off,
-        now: Some(app.now().with_timezone(&chrono_tz::Asia::Kolkata)),
         override_text: r.settings.system_prompt_override.as_deref(),
         extra_sections: extra,
-        extra_runtime_lines: lines,
         voice_agent_name: r.settings.voice_agent_name.as_deref(),
         max_chars: Some(prompts::max_prompt_chars()),
     })

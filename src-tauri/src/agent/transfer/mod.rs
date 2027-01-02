@@ -11,6 +11,8 @@
 //! - [`plan`]: what it adds, merges and skips with the trader's [`choices`];
 //!   [`settings_policy`]: which settings it may change. [`importer`]: the
 //!   plan written. [`service`]: what the routes call.
+//! - [`automations`]: the automations and the price watches of a file, all of
+//!   them off.
 //! - [`archive`], [`fields`]: a zip and a field of it, within their limits.
 //! - [`mask`]: keys out of every text. [`address`]: an address without its
 //!   key.
@@ -23,6 +25,7 @@
 pub mod address;
 pub mod archive;
 pub mod assistant;
+pub mod automations;
 pub mod bot_file;
 pub mod choices;
 pub mod exporter;

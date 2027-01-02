@@ -299,8 +299,12 @@ async fn text_from_outside_in_its_message_marks_the_chat_it_is_in() {
         let conn = h.ctx().sqlite.conn().unwrap();
         let other = store::create_conversation(&conn, USER, None, "chat", h.ctx().now());
         let other = other.unwrap().id;
-        carry_outside(&conn, conv, other).unwrap();
+        carry_outside(&conn, Some(conv), other).unwrap();
         assert_eq!(has_read_outside(&conn, other).unwrap(), outside);
+        // Of a chat that is gone nobody can tell, so it counts as read.
+        assert!(store::delete_conversation(&conn, conv, USER).unwrap());
+        carry_outside(&conn, Some(conv), other).unwrap();
+        assert!(has_read_outside(&conn, other).unwrap());
     }
 }
 

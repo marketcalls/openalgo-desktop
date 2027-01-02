@@ -11,12 +11,16 @@
 //! | [`times`] | a time cell read, and written as text or for an axis |
 //! | [`table`] | an answer read as rows and columns |
 //! | [`shapes`] | whether a table fits a shape, and the view that draws it |
+//! | [`text`] | such a view as lines of text or as Markdown |
+//! | [`drawn`] | every table of what an answer drew, for a report sent as text |
 //!
 //! Nothing here reads the account, the market or a file: the market
 //! calendar's sessions and the time are given ([`shapes::Market`]).
 
+pub mod drawn;
 pub mod keys;
 pub mod results;
 pub mod shapes;
 pub mod table;
+pub mod text;
 pub mod times;

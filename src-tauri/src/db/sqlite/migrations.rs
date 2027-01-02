@@ -216,6 +216,23 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
     ),
     ("153_agent_watches", crate::agent::watches::store::migrate),
     ("157_agent_transfer", crate::agent::transfer::store::migrate),
+    ("160_agent_routines", crate::agent::routines::store::migrate),
+    (
+        "161_agent_routine_reports",
+        crate::agent::routines::store::reports::migrate,
+    ),
+    (
+        "162_agent_routine_calls",
+        crate::agent::routines::store::calls::migrate,
+    ),
+    (
+        "163_agent_routine_address",
+        crate::agent::routines::store::address::migrate,
+    ),
+    (
+        "164_agent_routine_page",
+        crate::agent::routines::store::pages::migrate,
+    ),
 ];
 
 /// Run all database migrations

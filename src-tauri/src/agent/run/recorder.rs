@@ -237,6 +237,11 @@ impl TurnRecorder {
         &self.text
     }
 
+    /// The cards, charts and views it drew, as the chat keeps them.
+    pub fn drawn(&self) -> &[Value] {
+        &self.viz
+    }
+
     /// The cards on which the bot asked the trader something.
     pub fn questions(&self) -> Vec<Value> {
         let asked = self.notices.iter().filter(|n| n["type"] == "question");

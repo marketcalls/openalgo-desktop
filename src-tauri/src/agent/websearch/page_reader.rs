@@ -26,7 +26,7 @@
 
 use super::fetch_url::{redirect_refusal, MAX_URL_CHARS};
 use super::page_text::{windows_1252, words_of, Words};
-use super::providers::{Net, Outcome};
+use super::providers::{status_failure, Failed, Failure, Net, Outcome};
 use super::DIRECT;
 use crate::agent::outbound::error_kind;
 use crate::agent::outbound::place::{dialled, NotDialled, Place};
@@ -103,25 +103,20 @@ pub struct Page {
     pub cut: bool,
 }
 
-/// Why a page was not read, for the trader and the model.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Unreadable(pub String);
-
-impl From<&str> for Unreadable {
-    fn from(why: &str) -> Unreadable {
-        Unreadable(why.into())
-    }
+fn failed(kind: Failure, said: impl Into<String>) -> Failed {
+    let said = said.into();
+    Failed { kind, said }
 }
 
-impl From<reqwest_agent::Error> for Unreadable {
-    fn from(e: reqwest_agent::Error) -> Unreadable {
-        tracing::info!("A page read from this computer failed: {}", error_kind(&e));
-        Unreadable::from(if e.is_timeout() {
-            TOO_SLOW
-        } else {
-            NOT_REACHED
-        })
-    }
+/// Why a request brought no answer, or not all of it.
+fn no_answer(e: reqwest_agent::Error) -> Failed {
+    tracing::info!("A page read from this computer failed: {}", error_kind(&e));
+    let said = if e.is_timeout() {
+        TOO_SLOW
+    } else {
+        NOT_REACHED
+    };
+    failed(Failure::NoAnswer, said)
 }
 
 fn text(headers: &HeaderMap, name: HeaderName) -> &str {
@@ -131,7 +126,7 @@ fn text(headers: &HeaderMap, name: HeaderName) -> &str {
 
 impl Reach {
     /// An address a redirect leads to, before its host is looked up.
-    fn checked(&self, url: &Url) -> Result<(), Unreadable> {
+    fn checked(&self, url: &Url) -> Result<(), Failed> {
         let port = url.port_or_known_default();
         if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
             return Err("The page redirected to an address that is not a web page.".into());
@@ -146,38 +141,44 @@ impl Reach {
             return Err("The page redirected to an address that is too long.".into());
         }
         match redirect_refusal(url.as_str()) {
-            Some(why) => Err(Unreadable(why)),
+            Some(why) => Err(failed(Failure::Elsewhere, why)),
             None => Ok(()),
         }
     }
 
-    async fn ask(&self, url: &Url) -> Result<Response, Unreadable> {
+    async fn ask(&self, url: &Url) -> Result<Response, Failed> {
         let host = url.host_str().unwrap_or_default();
         let rules = dialled(&*self.lookup, url, self.place).await;
         let rules = rules.map_err(|refused| match refused {
-            NotDialled::Unknown => Unreadable(format!("{} could not be found.", host)),
-            NotDialled::Elsewhere => Unreadable(format!(
-                "{} leads to a private or local address, so it is not read.",
-                host
-            )),
-            NotDialled::NoClient => NOT_REACHED.into(),
+            NotDialled::Unknown => {
+                failed(Failure::NoAnswer, format!("{} could not be found.", host))
+            }
+            NotDialled::Elsewhere => failed(
+                Failure::Elsewhere,
+                format!(
+                    "{} leads to a private or local address, so it is not read.",
+                    host
+                ),
+            ),
+            NotDialled::NoClient => failed(Failure::NoAnswer, NOT_REACHED),
         })?;
         let client = rules
             .connect_timeout(CONNECT_TIME)
             .read_timeout(READ_TIME)
-            .build()?;
+            .build()
+            .map_err(no_answer)?;
         let request = client
             .get(url.clone())
             .header(header::USER_AGENT, USER_AGENT)
             .header(header::ACCEPT, ACCEPT)
             .header(header::ACCEPT_ENCODING, "gzip, deflate")
             .header(header::ACCEPT_LANGUAGE, "en-IN,en;q=0.9");
-        Ok(request.send().await?)
+        request.send().await.map_err(no_answer)
     }
 
     /// The page at `address`, after at most [`MAX_REDIRECTS`] redirects, each
     /// checked like the first.
-    pub async fn read(&self, address: &str) -> Result<Page, Unreadable> {
+    pub async fn read(&self, address: &str) -> Result<Page, Failed> {
         let mut at = Url::parse(address).map_err(|_| NOT_REACHED)?;
         for _ in 0..=MAX_REDIRECTS {
             self.checked(&at)?;
@@ -191,10 +192,11 @@ impl Reach {
                 continue;
             }
             if status >= 400 {
-                return Err(Unreadable(format!(
+                let said = format!(
                     "The page answered with HTTP {}, so there was nothing to read.",
                     status
-                )));
+                );
+                return Err(failed(status_failure(status), said));
             }
             return page(response, at).await;
         }
@@ -210,7 +212,7 @@ struct Declared {
     encoding: String,
 }
 
-fn declared(headers: &HeaderMap) -> Result<Declared, Unreadable> {
+fn declared(headers: &HeaderMap) -> Result<Declared, Failed> {
     let stated = text(headers, header::CONTENT_TYPE);
     let mut parts = stated.split(';').map(str::trim);
     let kind = parts.next().unwrap_or_default().to_ascii_lowercase();
@@ -229,10 +231,11 @@ fn declared(headers: &HeaderMap) -> Result<Declared, Unreadable> {
     }
     if !html && !TEXT_TYPES.contains(&kind) {
         let kind: String = kind.chars().take(60).collect();
-        return Err(Unreadable(format!(
+        return Err(format!(
             "That link is a {} file, not a page that can be read as text.",
             kind
-        )));
+        )
+        .into());
     }
     Ok(Declared {
         html,
@@ -241,11 +244,11 @@ fn declared(headers: &HeaderMap) -> Result<Declared, Unreadable> {
     })
 }
 
-async fn page(mut response: Response, at: Url) -> Result<Page, Unreadable> {
+async fn page(mut response: Response, at: Url) -> Result<Page, Failed> {
     let declared = declared(response.headers())?;
     let mut body = Vec::new();
     let mut cut = false;
-    while let Some(chunk) = response.chunk().await? {
+    while let Some(chunk) = response.chunk().await.map_err(no_answer)? {
         let room = MAX_BYTES - body.len();
         cut = chunk.len() > room;
         body.extend_from_slice(&chunk[..chunk.len().min(room)]);
@@ -265,7 +268,7 @@ async fn page(mut response: Response, at: Url) -> Result<Page, Unreadable> {
 }
 
 /// The words of what was received, and whether it was cut as it was unpacked.
-fn words(body: &[u8], declared: &Declared) -> Result<(Words, bool), Unreadable> {
+fn words(body: &[u8], declared: &Declared) -> Result<(Words, bool), Failed> {
     let (raw, cut) = match declared.encoding.as_str() {
         "" | "identity" => (None, false),
         "gzip" | "x-gzip" | "deflate" => {
@@ -351,9 +354,10 @@ pub async fn fetch(net: &Net, url: &str) -> Outcome {
     };
     let started = Instant::now();
     let read = tokio::time::timeout(net.pages.time, net.pages.read(url)).await;
-    let page = match read.unwrap_or_else(|_| Err(TOO_SLOW.into())) {
+    let too_slow = |_| Err(failed(Failure::NoAnswer, TOO_SLOW));
+    let page = match read.unwrap_or_else(too_slow) {
         Ok(page) => page,
-        Err(Unreadable(why)) => return Outcome::failed(DIRECT, why),
+        Err(why) => return Outcome::failed(DIRECT, why),
     };
     tracing::info!(
         "A page read from this computer has {} bytes of text, in {} ms",
