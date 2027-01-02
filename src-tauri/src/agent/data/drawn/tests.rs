@@ -185,6 +185,22 @@ fn a_figure_a_dashboard_reads_is_named_and_never_told() {
             "KeyValues([KeyValue(\"Open\", @Sum(q.positions.pnl))])",
             "Open in P&L",
         ),
+        (
+            "KeyValues(@Each(q.positions, \"p\", KeyValue(\"Open\", 4711)))",
+            "Open in P&L",
+        ),
+        (
+            "Bars([\"A\"], @Each(q.positions, \"p\", Series(\"Open\", [4711])))",
+            "P&L",
+        ),
+        (
+            "Table(@Each(q.positions, \"p\", Column(\"Open\", [4711])))",
+            "P&L",
+        ),
+        (
+            "Kpis([Kpi(\"Open\", 4711, null, null, null, null, $n > 1 ? Progress(1) : Progress(2))])\n$n = 1",
+            "Open",
+        ),
         ("Goal(\"Open\", q.positions[0].pnl, 5000)", "P&L"),
         ("$n > 1 ? Stat(4711) : Stat(4712)\n$n = 2", "P&L"),
         ("Stat($n)\n$n = 4711", "P&L"),
