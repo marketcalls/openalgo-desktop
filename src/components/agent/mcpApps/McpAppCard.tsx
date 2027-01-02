@@ -13,6 +13,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import type { AgentMcpApp } from '@/api/agent'
 import {
   callViewRpc,
+  checkViewLink,
   getViewCall,
   getViewPage,
   type ViewCall,
@@ -52,6 +53,8 @@ const CONNECTOR_GONE = "This view's connector is no longer set up."
 const WINDOW_OPEN =
   "The app window on this computer cannot keep a connector's view apart from OpenAlgo, so it is not shown here. Open OpenAlgo in a browser to see it."
 const DECLINED = 'The trader did not allow this call.'
+const SILENCED =
+  'You said no twice in a row, so this view asks nothing more until you open it again.'
 
 /** The height each view last reported, so a card reopened in this session keeps its size. */
 const heights = new Map<string, number>()
@@ -84,6 +87,7 @@ interface FrameProps {
   onMode(mode: AppDisplayMode): void
   onProblem(problem: string | null): void
   onLeft(): void
+  onSilenced(): void
 }
 
 /** The view's frame and what it asks. It mounts once per page; everything else reaches it through the host. */
@@ -95,7 +99,7 @@ function ViewFrame(props: FrameProps) {
     latest.current = props
   })
   const { app, page, data, conversationId } = props
-  const { ask, confirmLink, pendingAsk, pendingLink } = useViewQuestions()
+  const { ask, confirmLink, pendingAsk, pendingLink } = useViewQuestions(props.onSilenced)
 
   useLayoutEffect(() => {
     const container = box.current
@@ -160,10 +164,12 @@ function ViewFrame(props: FrameProps) {
         },
         async openLink(url) {
           if (leadsToOpenAlgo(url, page.loopback)) throw refused(LINK_TO_OPENALGO)
-          if (!(await confirmLink(url))) {
+          const link = await checkViewLink(conversationId, app.page, url)
+          if (!link.ok) throw refused(link.message)
+          if (!(await confirmLink(link.url))) {
             throw refused('The trader did not open the link.')
           }
-          await openExternal(url)
+          await openExternal(link.url)
         },
         requestDisplayMode(mode) {
           latest.current.onMode(mode)
@@ -242,7 +248,7 @@ function ConnectorMark() {
   )
 }
 
-type Problem = { kind: 'refused'; text: string } | { kind: 'left' } | null
+type Problem = { kind: 'refused'; text: string } | { kind: 'left' } | { kind: 'silenced' } | null
 
 /** Why the view is not showing, or what it was refused, with Open again where that can help. */
 function ViewStrip({ text, onReopen }: { text: string | null; onReopen: (() => void) | null }) {
@@ -277,6 +283,7 @@ function stripText(
   if (state.gone) return CONNECTOR_GONE
   if (state.off) return `Views from ${title} are switched off in Settings.`
   if (state.left) return `${title}'s view opened another page, so OpenAlgo closed it.`
+  if (state.problem?.kind === 'silenced') return SILENCED
   if (state.problem?.kind === 'refused') return state.problem.text
   return state.failure
 }
@@ -342,9 +349,14 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
     [key]
   )
   const onProblem = useCallback(
-    (text: string | null) => setProblem(text ? { kind: 'refused', text } : null),
+    (text: string | null) =>
+      // Its way out, Open again, stays on the card.
+      setProblem((now) =>
+        now?.kind === 'silenced' ? now : text ? { kind: 'refused', text } : null
+      ),
     []
   )
+  const onSilenced = useCallback(() => setProblem({ kind: 'silenced' }), [])
   const onLeft = useCallback(() => {
     setMode('inline')
     setProblem({ kind: 'left' })
@@ -427,6 +439,7 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
             onMode={setMode}
             onProblem={onProblem}
             onLeft={onLeft}
+            onSilenced={onSilenced}
           />
         ) : (page.isPending || data.isPending) && !off && !failure ? (
           <div className="w-full animate-pulse bg-muted" style={{ height }} aria-hidden />
@@ -434,7 +447,10 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
         <ViewStrip
           text={stripText(title, { unsafe, gone, off, left, problem, failure })}
           onReopen={
-            !off && (left || (failure && !(error as ViewPageError).missing)) ? reopen : null
+            !off &&
+            (left || problem?.kind === 'silenced' || (failure && !(error as ViewPageError).missing))
+              ? reopen
+              : null
           }
         />
       </section>

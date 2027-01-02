@@ -128,6 +128,29 @@ async function getKept<T>(
   }
 }
 
+export type ViewLinkOutcome = { ok: true; url: string } | { ok: false; message: string }
+
+/**
+ * Asks OpenAlgo about a link a view wants opened: the address to show and to
+ * open, or why the trader is not asked. OpenAlgo knows each address it
+ * answers at; this page knows only the one it was loaded from.
+ */
+export async function checkViewLink(
+  conversationId: number,
+  page: string,
+  url: string
+): Promise<ViewLinkOutcome> {
+  try {
+    const response = await webClient.post(`${APPS_BASE}/${conversationId}/link`, { page, url })
+    const checked = record(record(response.data).data).url
+    if (typeof checked === 'string' && checked) return { ok: true, url: checked }
+    return { ok: false, message: 'OpenAlgo could not check this link.' }
+  } catch (cause) {
+    const body = axios.isAxiosError(cause) ? cause.response?.data : null
+    return { ok: false, message: messageOf(body, 'OpenAlgo could not check this link.') }
+  }
+}
+
 export interface ViewRpcRequest {
   page: string
   method: string

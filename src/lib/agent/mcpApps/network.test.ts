@@ -66,6 +66,17 @@ describe('leadsToOpenAlgo', () => {
     const phone = 'http://192.168.1.20:5000/agent'
     expect(leads('http://192.168.1.20:5000/auth/logout', false, phone)).toBe(true)
     expect(leads('http://192.168.1.20/', false, phone)).toBe(true)
-    expect(leads('https://trade.example.com./', false, 'https://trade.example.com/')).toBe(true)
+    const named = 'https://trade.example.com/'
+    for (const link of ['https://trade.example.com./', 'http://TRADE.Example.com:8443/']) {
+      expect(leads(link, false, named)).toBe(true)
+    }
+    const v6 = 'http://[fd12::1]:5000/'
+    expect(leads('http://[FD12:0:0::1]/', false, v6)).toBe(true)
+  })
+
+  it('leaves the names it cannot know to OpenAlgo, which is asked about every link', () => {
+    for (const link of ['https://algo.example.com/', 'http://192.168.1.1/', 'http://router/']) {
+      expect(leads(link)).toBe(false)
+    }
   })
 })

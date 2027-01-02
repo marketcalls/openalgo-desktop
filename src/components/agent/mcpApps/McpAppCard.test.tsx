@@ -16,6 +16,7 @@ const api = vi.hoisted(() => ({
   getViewPage: vi.fn(),
   getViewCall: vi.fn(),
   callViewRpc: vi.fn(),
+  checkViewLink: vi.fn(),
   getMcpConnectors: vi.fn(),
 }))
 
@@ -31,6 +32,7 @@ vi.mock('@/api/agentApps', async (actual) => ({
   getViewPage: api.getViewPage,
   getViewCall: api.getViewCall,
   callViewRpc: api.callViewRpc,
+  checkViewLink: api.checkViewLink,
 }))
 
 vi.mock('@/lib/agent/mcpApps/frameHost', async (actual) => {
@@ -125,6 +127,8 @@ describe('a connector view card', () => {
   beforeEach(() => {
     api.getViewPage.mockReset()
     api.callViewRpc.mockReset()
+    api.checkViewLink.mockReset()
+    api.checkViewLink.mockImplementation(async (_chat, _page, url) => ({ ok: true, url }))
     api.getViewCall.mockReset()
     api.getViewCall.mockResolvedValue(callData)
     mounted.adapter = null
@@ -336,9 +340,61 @@ describe('a connector view card', () => {
         message: 'A view cannot open a page of OpenAlgo or of this computer.',
       })
     }
+    expect(api.checkViewLink).not.toHaveBeenCalled()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(opened).not.toHaveBeenCalled()
     opened.mockRestore()
+  })
+
+  it('asks OpenAlgo about a link first, and shows and opens the address it answers with', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const opened = vi.spyOn(window, 'open').mockReturnValue(null)
+    card()
+    await drawn()
+    const adapter = mounted.adapter as AppFrameAdapter
+    const ours = 'https://algo.example.com/auth/logout'
+    const why = 'A view cannot open a page of OpenAlgo or of this computer.'
+    api.checkViewLink.mockResolvedValueOnce({ ok: false, message: why })
+    await expect(adapter.openLink(ours)).rejects.toMatchObject({ message: why })
+    expect(api.checkViewLink).toHaveBeenCalledWith(7, app.page, ours)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(opened).not.toHaveBeenCalled()
+
+    const plain = 'https://draw.example.org/a%20board'
+    api.checkViewLink.mockResolvedValueOnce({ ok: true, url: plain })
+    const asked = adapter.openLink('https://Draw.example.org/a board')
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent(plain)
+    await agree(dialog, 'Open link')
+    await asked
+    expect(opened).toHaveBeenCalledWith(plain, '_blank', 'noopener,noreferrer')
+    opened.mockRestore()
+  })
+
+  it("asks nothing more after two no's, until the trader opens the view again", async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    api.callViewRpc.mockImplementation(askFirst)
+    card()
+    await drawn()
+    const save = () => {
+      const adapter = mounted.adapter as AppFrameAdapter
+      const asked = adapter.callRpc('tools/call', { name: 'save_checkpoint', arguments: {} })
+      return asked.catch((why: { message: string }) => why.message)
+    }
+    for (let no = 0; no < 2; no += 1) {
+      const told = save()
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Decline' }))
+      expect(await told).toBe('The trader did not allow this call.')
+    }
+    expect(await screen.findByText(/^You said no twice in a row/)).toBeInTheDocument()
+    expect(await save()).toMatch(/asks nothing more until they open it again/)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open again' }))
+    expect(screen.queryByText(/^You said no twice in a row/)).toBeNull()
+    void save()
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
   })
 
   it('takes its question away with the view, answered with no', async () => {
