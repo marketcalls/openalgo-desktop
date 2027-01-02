@@ -173,6 +173,40 @@ fn a_secret_is_known_however_its_name_is_written() {
             r#"{\"password\": \"hunter22\", \"q\": 1}"#,
             r#"{\"password\": \"[redacted]\", \"q\": 1}"#,
         ),
+        // A quote of its own, one layer of JSON down and two.
+        (
+            r#"{"password": "ab\"cdefgh", "q": 1}"#,
+            r#"{"password": "[redacted]", "q": 1}"#,
+        ),
+        (
+            r#"{\"password\": \"ab\\\"cdefgh\", \"q\": 1}"#,
+            r#"{\"password\": \"[redacted]\", \"q\": 1}"#,
+        ),
+        (
+            r#"{"password": "hunter22\\", "q": 1}"#,
+            r#"{"password": "[redacted]", "q": 1}"#,
+        ),
+        ("password: 'ab''cdefgh', q", "password: '[redacted]', q"),
+        (
+            "password: P@ss,,word1 and more",
+            "password: [redacted] and more",
+        ),
+        ("password: P@ss&(word1", "password: [redacted]"),
+        ("password: &Hunter2xyz", "password: [redacted]"),
+        (
+            r#"["https://e.com/?password=hunter22","SBIN"]"#,
+            r#"["https://e.com/?password=[redacted]","SBIN"]"#,
+        ),
+        (
+            "?password=hunter22&&user=me",
+            "?password=[redacted]&&user=me",
+        ),
+        // A line break that is written out.
+        (r"a\nmpin=482916", r"a\nmpin=[redacted]"),
+        (r"a\r\ntoken: abc123def", r"a\r\ntoken: [redacted]"),
+        (r"a\napp_key=abc123def", r"a\napp_key=[redacted]"),
+        (r"a\napp key: abc123def", r"a\napp key: [redacted]"),
+        (r"a\nMPIN is 482916", r"a\nMPIN is [redacted]"),
         ("{password: hunter22}", "{password: [redacted]}"),
         ("'password' => 'hunter22'", "'password' => '[redacted]'"),
         ("https://me:p@ss@host/x", "https://me:[redacted]@host/x"),

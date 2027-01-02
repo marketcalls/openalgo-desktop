@@ -39,19 +39,24 @@ static HINT: Pattern = LazyLock::new(|| {
     Regex::new(r"(?i)key|token|secret|pass|bearer|credential|auth|cookie|totp|mpin|pwd").ok()
 });
 
-/// A value without quotes, a known scheme before it or none.
+/// A token's value without quotes, a known scheme before it or none.
 static BARE: Pattern = LazyLock::new(|| {
     Regex::new(r#"(?i)^(?:(?:basic|bearer|digest|token)[ \t]+)?[^\s"'&,;]+"#).ok()
 });
 
-/// A separator with more of the same value after it.
-static GOES_ON: Pattern =
-    LazyLock::new(|| Regex::new(r#"^["'&,;]([^\s"'&,;{}\[\]()<>][^\s"'&,;]*)"#).ok());
+/// A scheme and where the value after it begins.
+static AFTER_SCHEME: Pattern =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:basic|bearer|digest|token)[ \t]+\S").ok());
+
+/// The next field of an address (`user=`) or of an object (`user":`).
+static NEXT_FIELD: Pattern = LazyLock::new(|| {
+    Regex::new(r#"(?i)^[a-z_][a-z0-9_.\-]{0,63}(?:[\\"']*=|[\\"']+[ \t]*:)"#).ok()
+});
 
 /// What a sentence tells: "my MPIN is 482916".
 static TOLD: Pattern = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\b((?:password|passwd|passphrase|passcode|mpin|totp)[*_~`"']*[ \t]+is\b[ \t]*[:=]?[ \t]*[*_~`"']*)(\S{4,})"#,
+        r#"(?i)((?:\b|\\[nrt])(?:password|passwd|passphrase|passcode|mpin|totp)[*_~`"']*[ \t]+is\b[ \t]*[:=]?[ \t]*[*_~`"']*)(\S{4,})"#,
     )
     .ok()
 });
@@ -140,7 +145,7 @@ fn hide_named(text: &str) -> String {
         let Some(name) = Name::read(text, name.range()) else {
             continue;
         };
-        let value = value_at(text, from, name.is_header());
+        let value = value_at(text, from, &name);
         let beside = || {
             let fields = fields.get_or_init(|| InstrumentFields::of(text));
             fields.beside(joint.start())
@@ -169,7 +174,21 @@ struct Name {
 }
 
 impl Name {
+    /// The name that stands `at`. After the `\` of a line break that is
+    /// written out (`\nmpin=...`) its first letter may be the break's: then
+    /// the surer of the two readings counts.
     fn read(text: &str, at: Range<usize>) -> Option<Name> {
+        let without_break = after_break(text, &at).and_then(|at| Name::called(text, at));
+        let whole = Name::called(text, at);
+        let sureness = |name: &Option<Name>| name.as_ref().map(|name| name.named);
+        if sureness(&without_break) > sureness(&whole) {
+            without_break
+        } else {
+            whole
+        }
+    }
+
+    fn called(text: &str, at: Range<usize>) -> Option<Name> {
         let name = &text[at.clone()];
         if !is(&HINT, name) {
             return None;
@@ -177,8 +196,13 @@ impl Name {
         let last = names::parts(name).pop()?;
         let in_two_words = || {
             // In small letters: NIFTY KEY is no environment variable.
-            let before = word_before(&text[..at.start])?.to_lowercase();
-            Some(names::kind(&format!("{before} {last}")))
+            let before = word_before(&text[..at.start])?;
+            let kind = |word: Range<usize>| {
+                let before = text[word].to_lowercase();
+                names::kind(&format!("{before} {last}"))
+            };
+            let without_break = after_break(text, &before).map_or(Named::Data, kind);
+            Some(kind(before).max(without_break))
         };
         let is_bare_token = name.eq_ignore_ascii_case("token");
         let is_after_data = is_bare_token && in_two_words() == Some(Named::Data);
@@ -209,9 +233,12 @@ impl Name {
         let is_pin = self.named != Named::Token
             && value.len() >= PIN_DIGITS
             && value.bytes().all(|b| b.is_ascii_digit());
-        // A key with its scheme is hidden by its shape: what follows is no part of it.
-        let is_hidden =
-            value == REDACTED || (self.last == "authorization" && value.starts_with(REDACTED));
+        // A key with its scheme is hidden by its shape: what follows after a
+        // space is no part of it.
+        let after_hidden = value.strip_prefix(REDACTED);
+        let is_hidden = after_hidden.is_some_and(|more| {
+            more.is_empty() || (self.last == "authorization" && more.starts_with([' ', '\t']))
+        });
         if !(is_long(value) || is_pin)
             || is_hidden
             || is_to_be_filled_in(value)
@@ -241,20 +268,24 @@ fn is_to_be_filled_in(value: &str) -> bool {
     names::is_stand_in(value) || (lower.starts_with("your") && !has_digit(value))
 }
 
-/// The word that stands one space before the end of `text`.
-fn word_before(text: &str) -> Option<&str> {
-    let text = text.strip_suffix([' ', '\t'])?;
-    let start = text
-        .rfind(|c: char| !c.is_ascii_alphanumeric())
-        .map_or(0, |at| {
-            at + text[at..].chars().next().map_or(1, char::len_utf8)
-        });
-    (start < text.len()).then(|| &text[start..])
+/// The word `at` without its first letter, where that one is a line break's
+/// that is written out: `\n`.
+fn after_break(text: &str, at: &Range<usize>) -> Option<Range<usize>> {
+    let is_break =
+        text[..at.start].ends_with('\\') && text[at.clone()].starts_with(['n', 'r', 't']);
+    is_break.then(|| at.start + 1..at.end)
 }
 
-/// Where the value that starts at `from` stands: in its quotes, or to the end
-/// of the line, or to the next space.
-fn value_at(text: &str, from: usize, whole_line: bool) -> Range<usize> {
+/// Where the word is that stands one space before the end of `text`.
+fn word_before(text: &str) -> Option<Range<usize>> {
+    let text = text.strip_suffix([' ', '\t'])?;
+    let word = text.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
+    (word.len() < text.len()).then(|| word.len()..text.len())
+}
+
+/// Where the value that starts at `from` stands: in its quotes, to the end of
+/// the line for a header, or to where a value of this kind ends.
+fn value_at(text: &str, from: usize, name: &Name) -> Range<usize> {
     let rest = &text[from..];
     let escapes = rest.len() - rest.trim_start_matches('\\').len();
     if let Some(quote) = rest[escapes..]
@@ -263,35 +294,70 @@ fn value_at(text: &str, from: usize, whole_line: bool) -> Range<usize> {
         .filter(|c| "\"'".contains(*c))
     {
         let start = from + escapes + 1;
-        let inside = text[start..]
-            .split([quote, '\r', '\n'])
-            .next()
-            .unwrap_or_default();
-        return start..start + inside.trim_end_matches('\\').len();
+        return start..start + quoted(&text[start..], quote, escapes);
     }
-    if whole_line {
+    if name.is_header() {
         let line = rest.split(['\r', '\n']).next().unwrap_or_default();
         return from..from + line.trim_end().len();
     }
-    from..from + without_closers(bare(rest)).len()
+    let value = if name.named == Named::Token {
+        let bare = BARE.as_ref().and_then(|p| p.find(rest));
+        bare.map_or("", |found| found.as_str())
+    } else {
+        &rest[..typed(rest)]
+    };
+    from..from + without_closers(value).len()
 }
 
-/// The value without quotes `text` starts with. A separator ends it only
-/// where something else begins: `P@ss,word1` is one password, `k=a&b=c` is not.
-fn bare(text: &str) -> &str {
-    let (Some(bare), Some(goes_on)) = (BARE.as_ref(), GOES_ON.as_ref()) else {
-        return text;
-    };
-    let Some(mut end) = bare.find(text).map(|found| found.end()) else {
-        return "";
-    };
-    while let Some(more) = goes_on.captures(&text[end..]) {
-        if more[1].contains(['=', ':']) {
-            break;
+/// How long the value is whose opening `quote` stood before `text`, after
+/// `escapes` backslashes: none in plain text, one in JSON inside a string,
+/// three inside another. The quote that closes it is written like that one; a
+/// quote of the value's own has more before it, or is doubled. Unclosed, as in
+/// a piece of a longer text, it ends with its line.
+fn quoted(text: &str, quote: char, escapes: usize) -> usize {
+    let mut from = 0;
+    while let Some(found) = text[from..].find([quote, '\r', '\n']) {
+        let at = from + found;
+        if !text[at..].starts_with(quote) {
+            return at;
         }
-        end += more[0].len();
+        let before = at - text[..at].trim_end_matches('\\').len();
+        let closes = before < escapes || before % (2 * (escapes + 1)) == escapes;
+        let is_doubled = escapes == 0 && text[at + 1..].starts_with(quote);
+        if closes && !is_doubled {
+            return at - before.min(escapes);
+        }
+        from = at + 1 + usize::from(closes && is_doubled);
     }
-    &text[..end]
+    text.len()
+}
+
+/// How long the value is that `text` starts with, as a person types one:
+/// `P@ss,word1` is one password, and `k=a&b=c` is not one value. A separator
+/// ends it only where nothing more stands after it, or the next field.
+fn typed(text: &str) -> usize {
+    let separates = |c: char| "&,;\"'".contains(c);
+    let parts = |c: char| separates(c) || "{}[]()<>".contains(c);
+    let scheme = AFTER_SCHEME.as_ref().and_then(|p| p.find(text));
+    let mut from = scheme.map_or(0, |found| found.end());
+    while let Some(found) = text[from..].find(|c: char| c.is_whitespace() || separates(c)) {
+        let at = from + found;
+        let after = text[at..].trim_start_matches(separates);
+        if after.len() == text.len() - at {
+            return at;
+        }
+        // A quote with a bracket or a separator after it closes what the value
+        // stands in.
+        let is_quote = text[at..].starts_with(['"', '\'']);
+        let closes = is_quote && text[at + 1..].starts_with(parts);
+        let more = after.trim_start_matches(parts);
+        let ends = more.is_empty() || more.starts_with(char::is_whitespace);
+        if closes || ends || is(&NEXT_FIELD, more) {
+            return at;
+        }
+        from = text.len() - more.len();
+    }
+    text.len()
 }
 
 /// `value` without the marks around it and the brackets of what it stands in.

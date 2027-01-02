@@ -81,7 +81,7 @@ const SAFE_KEY_NAMES: &[&str] = &[
 static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"\bsk-[A-Za-z0-9_\-]{16,}",
-        r"(?i)\bBearer\s+[A-Za-z0-9._\-]{16,}",
+        r"(?i)\bBearer\s+[A-Za-z0-9._~+/\-]{16,}=*",
         r"\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*",
         r"\b[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}",
         r"(?i)\b[0-9a-f]{32,}\b",
@@ -438,6 +438,27 @@ mod tests {
             !shown.contains("Zq81") && shown.contains("truncated"),
             "{shown}"
         );
+        // A key with base64's signs in it, and one of two parts, go whole.
+        let start = ["abcdefgh", "ijklmnop"].concat();
+        let hex = "0123456789abcdef".repeat(2);
+        for (said, shown) in [
+            (format!("Bearer {start}+q/r== INFY"), "[redacted] INFY"),
+            (
+                format!("Authorization: Bearer {start}+q/r== INFY"),
+                "Authorization: [redacted] INFY",
+            ),
+            (
+                format!("Authorization: {hex}:abc123"),
+                "Authorization: [redacted]",
+            ),
+            (
+                format!("Authorization: token {hex}:abc123"),
+                "Authorization: [redacted]",
+            ),
+        ] {
+            assert_eq!(redact_secrets(&said), shown);
+            assert_eq!(redact_secrets(shown), shown);
+        }
         let fields = redact(&json!({"mpin": 1234, "jKey": "a", "note": "MPIN: 1234"}));
         assert_eq!(
             fields,
