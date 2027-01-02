@@ -22,7 +22,8 @@ const PAIRS: usize = 1_000_000;
 /// What a page said when it was read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Kept {
-    /// Who read it. Another one words the same page in another way.
+    /// Who read it, a provider or this computer. Another one words the same
+    /// page in another way.
     pub provider: String,
     pub text: String,
     pub at: DateTime<Utc>,
@@ -49,7 +50,7 @@ impl Kept {
 pub enum Found {
     /// There is none before it to compare with.
     First,
-    /// The one before was read by another provider.
+    /// The one before was read by another.
     OtherReader,
     Same,
     /// The lines that went and came.

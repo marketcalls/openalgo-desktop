@@ -84,10 +84,11 @@ names stay free for them.
 
 ## The page watch
 
-- A page is read through the trader's own Exa, Firecrawl or TinyFish key, as
-  every page the Agent reads here, one web call for each look, within the day's
-  web calls. The web reads the page itself and needs no key. Making one without
-  such a key is refused with a sentence.
+- A page is read through the trader's own Exa, Firecrawl or TinyFish key, and
+  from this computer where there is none, as every page the Agent reads here,
+  one web call for each look, within the day's web calls. The web always reads
+  the page itself and counts no call. With no key and reading from this computer
+  switched off, making one is refused with a sentence.
 - Each look asks for the page as it is now, not for the service's kept copy.
   Another service than last time reads the same page differently, so the first
   read after such a change is only kept.

@@ -427,7 +427,8 @@ fn made_at(mark: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Why a call comes to nothing whatever it says: it is for a page to watch,
-/// and nothing here reads one. Reads the keys, so no connection may be held.
+/// and nothing here reads one. Reads the settings and the keys, so no
+/// connection may be held.
 fn no_reader(app: &AppState, request: &Request) -> Option<&'static str> {
     if !request.values.contains_key("check") {
         return None;

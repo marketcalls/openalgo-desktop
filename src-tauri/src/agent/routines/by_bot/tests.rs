@@ -223,7 +223,12 @@ fn watch(minutes: i64) -> Request {
 #[tokio::test]
 async fn a_page_is_watched_where_the_chat_may_go_on_the_web() {
     let b = bench();
-    // No provider has a key: said at once, and nobody is asked.
+    // Nothing reads pages: said at once, and nobody is asked.
+    settings::update(
+        &b.t.ctx,
+        json!({"fetch_direct": false}).as_object().unwrap(),
+    )
+    .unwrap();
     assert!(b.asks(&watch(60)).await.is_none());
     let why = b.call(&watch(60), None).await.err().unwrap();
     assert!(why.contains("Exa, Firecrawl or TinyFish key"), "{}", why);

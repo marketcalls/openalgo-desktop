@@ -191,6 +191,8 @@ pub enum Failure {
     /// Its account is out of credits, or asked too often.
     UsedUp,
     TooLarge,
+    /// The page led to an address that is not read: a private or local one.
+    Elsewhere,
     /// It answered with nothing that can be read.
     #[default]
     NotReadable,
@@ -318,7 +320,7 @@ pub fn status_message(provider: &str, status: u16) -> String {
     }
 }
 
-fn status_failure(status: u16) -> Failure {
+pub(super) fn status_failure(status: u16) -> Failure {
     match status {
         402 | 429 => Failure::UsedUp,
         status if status >= 500 => Failure::NoAnswer,

@@ -46,7 +46,7 @@ pub struct Asked {
 
 impl Asked {
     /// What the page asks for. A channel has to be set up, unless it is in
-    /// `stored`, and a page to watch needs a provider that reads one.
+    /// `stored`, and a page to watch needs something that reads one.
     pub fn on_page(
         app: &AppState,
         values: Map<String, Value>,

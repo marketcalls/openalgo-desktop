@@ -239,6 +239,19 @@ impl Lookup for Here {
     }
 }
 
+/// The providers on the fake, and every page of any site on it too, for this
+/// computer to read.
+pub(super) fn sites_on(fake: &FakeServer) -> Net {
+    let mut net = net_on(fake, 8);
+    net.pages = Reach {
+        lookup: Arc::new(Here(fake.port)),
+        ports: vec![80],
+        place: Place::ThisComputer,
+        ..Reach::internet()
+    };
+    net
+}
+
 const WRAP: &str = "http://news.example/wrap";
 
 /// A page on the fake, which a search finds at [`WRAP`] and this computer
@@ -260,14 +273,7 @@ fn read_here(fake: &FakeServer) -> OnFake {
             "<title>Wrap</title><p>Close 24,450</p>",
         )],
     );
-    let mut net = net_on(fake, 8);
-    net.pages = Reach {
-        lookup: Arc::new(Here(fake.port)),
-        ports: vec![80],
-        place: Place::ThisComputer,
-        ..Reach::internet()
-    };
-    OnFake::with(net)
+    OnFake::with(sites_on(fake))
 }
 
 async fn found_and_opened(t: &TestCtx, keys: &[&str], per_turn: i64) -> (String, Value) {

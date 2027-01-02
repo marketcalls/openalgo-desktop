@@ -4943,6 +4943,23 @@ Feature: The Agent and the chart Assistant
       | has a new notice           | the bot is asked, with the new lines            |
       | cannot be read             | the run fails and says why, and nothing changed |
 
+  # Source: src-tauri/src/agent/tools/websearch/watched.rs
+  # Test: src-tauri/src/agent/websearch/tests/watched.rs "where_there_is_no_key_this_computer_reads_it"
+  # Test: src-tauri/src/agent/websearch/tests/watched.rs "no_other_reader_steps_in"
+  # Test: src-tauri/src/agent/websearch/tests/watched.rs "what_this_computer_could_not_read_is_told_in_openalgos_words"
+  # Test: src-tauri/src/agent/routines/pages/tests.rs "it_needs_something_that_reads_pages"
+  @FR-AI-259
+  Scenario Outline: Who reads a watched page
+    Given the trader has <keys> and reading pages from this computer is <here>
+    When an automation that watches a page looks at it
+    Then <reader>
+
+    Examples:
+      | keys                                | here | reader                                              |
+      | an Exa key                          | on   | Exa reads it, and nobody else when Exa fails        |
+      | no Exa, Firecrawl or TinyFish key   | on   | this computer reads it, as one web call of the day  |
+      | no Exa, Firecrawl or TinyFish key   | off  | it could not be made, and the trader is told why    |
+
   # Source: src-tauri/src/agent/routines/pages/mod.rs
   # Test: src-tauri/src/agent/routines/pages/tests.rs "a_private_or_odd_address_is_refused"
   # Test: src-tauri/src/agent/routines/pages/tests.rs "a_bot_watches_only_an_address_the_trader_typed"

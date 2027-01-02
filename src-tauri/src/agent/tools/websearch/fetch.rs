@@ -24,11 +24,13 @@ use crate::agent::websearch::fetch_url::{
 };
 use crate::agent::websearch::payloads::{FetchFailed, NotOk, PageSlice};
 use crate::agent::websearch::prompt::next_sources;
-use crate::agent::websearch::providers::{Age, Outcome};
+use crate::agent::websearch::providers::{Age, Net, Outcome};
 use crate::agent::websearch::settings::Config;
 use crate::agent::websearch::{keyed, label, page_reader, DIRECT, FETCH_PROVIDERS};
 use crate::security::Secret;
+use crate::state::AppState;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// The ceiling on one `web_fetch` result as JSON (`FETCH_JSON_CHARS`):
 /// above every other tool's, since a slice is already bounded and JSON
@@ -44,7 +46,25 @@ const NEXT_NOT_TRIED: &str =
     "The next provider was not tried because this turn's web calls are used.";
 
 /// Who reads a page, with its key; this computer has none.
-type Reader = (&'static str, Option<Secret>);
+pub(super) type Reader = (&'static str, Option<Secret>);
+
+/// Who can read a page, in the order they are asked: the providers that hold a
+/// key, the configured one first, then this computer.
+pub(super) async fn readers(app: &Arc<AppState>, config: &Config) -> Vec<Reader> {
+    let keyed = keyed_in_order(app, FETCH_PROVIDERS, config.fetch_provider).await;
+    let keyed = keyed.into_iter().map(|(name, key)| (name, Some(key)));
+    keyed
+        .chain(config.fetch_direct.then_some((DIRECT, None)))
+        .collect()
+}
+
+/// The page as `reader` reads it. This computer keeps no copy of any.
+pub(super) async fn read_by(net: &Net, (name, key): &Reader, url: &str, age: Age) -> Outcome {
+    match key {
+        Some(key) => keyed::fetch_with(net, *name, url, key, age).await,
+        None => page_reader::fetch(net, url).await,
+    }
+}
 
 fn not_configured() -> ToolOutcome {
     ToolOutcome::json_ordered(&NotOk::new("not_configured", NO_FETCH_KEY))
@@ -133,12 +153,7 @@ impl WebTool {
         if let Some(page) = self.shared.run.page(&url) {
             return slice(&page, &url, source, (size, start), &notices, true);
         }
-        let keyed = keyed_in_order(&ctx.app, FETCH_PROVIDERS, config.fetch_provider).await;
-        let mut candidates: Vec<Reader> = keyed
-            .into_iter()
-            .map(|(name, key)| (name, Some(key)))
-            .collect();
-        candidates.extend(config.fetch_direct.then_some((DIRECT, None)));
+        let candidates = readers(&ctx.app, &config).await;
         if candidates.is_empty() {
             tracing::info!("Web fetch refused before dispatch: no fetch provider has a key");
             return not_configured();
@@ -189,15 +204,12 @@ impl WebTool {
         notices: &mut Vec<String>,
     ) -> Result<Option<Outcome>, ToolOutcome> {
         let mut last: Option<Outcome> = None;
-        for (index, &(name, ref key)) in candidates.iter().enumerate() {
+        for (index, reader) in candidates.iter().enumerate() {
             if index > 0 && self.shared.budget.refusal(&ctx.app).await.is_some() {
                 notices.push(NEXT_NOT_TRIED.into());
                 break;
             }
-            let o = match key {
-                Some(key) => keyed::fetch_with(&self.shared.net, name, url, key, Age::Usual).await,
-                None => page_reader::fetch(&self.shared.net, url).await,
-            };
+            let o = read_by(&self.shared.net, reader, url, Age::Usual).await;
             mark_used(&ctx.app, &o).await;
             if o.busy {
                 // A provider that failed before this one is in the notices.

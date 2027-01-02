@@ -3,7 +3,8 @@
 //! bot is asked only when its words changed, with what changed.
 //!
 //! - The first read is kept and asks nobody, and so is the first one by
-//!   another provider, which words the same page in another way.
+//!   another provider or by this computer, which words the same page in another
+//!   way.
 //! - A page that cannot be read fails the run, and is never taken for a
 //!   change.
 //! - What a change was told of is kept once the bot's answer began: one that
@@ -53,7 +54,7 @@ const HAS_KEY: &str = "That address holds a key, which you are not shown: the tr
 const NOT_TYPED: &str =
     "The trader did not type that address here: ask them for the link to watch.";
 const FIRST_READ: &str = "Read the page for the first time. The bot is asked when it changes.";
-const OTHER_READER: &str = "Another provider read the page than before, so there was nothing to compare it with. The bot is asked when it changes.";
+const OTHER_READER: &str = "The page was read in another way than before, so there was nothing to compare it with. The bot is asked when it changes.";
 const SAME: &str = "The page has not changed.";
 
 /// What an automation looks at before it asks its bot, as the web stores it.

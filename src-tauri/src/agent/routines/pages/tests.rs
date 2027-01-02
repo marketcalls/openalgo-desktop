@@ -12,6 +12,7 @@ use crate::agent::routines::store::runs::Run;
 use crate::agent::routines::{changes, service, switches};
 use crate::agent::unattended::TurnStart;
 use crate::agent::websearch::providers::Failure;
+use crate::agent::websearch::settings;
 use crate::brokers::BrokerRegistry;
 use crate::db::sqlite::DbConn;
 use crate::security::Unlocked;
@@ -640,12 +641,19 @@ async fn a_page_is_watched_on_a_schedule_and_by_nothing_that_runs_code() {
     assert!(change(json!({"kind": "check", "name": "Same"})).is_ok());
 }
 
-/// Nothing here reads a page without a key: that is said when it is made.
+/// This computer reads a page where no provider has a key. With that switched
+/// off nothing does, which is said when one is made.
 #[tokio::test]
-async fn it_needs_a_provider_that_reads_pages() {
+async fn it_needs_something_that_reads_pages() {
     let b = bench(json!({}));
     let values = watch(json!({})).as_object().cloned().unwrap();
     let on_page = || Asked::on_page(&b.t.ctx, values.clone(), &Default::default());
+    assert!(on_page().unwrap().is_ok());
+    settings::update(
+        &b.t.ctx,
+        json!({"fetch_direct": false}).as_object().unwrap(),
+    )
+    .unwrap();
     let why = on_page().unwrap().unwrap_err();
     assert!(why.contains("Exa, Firecrawl or TinyFish key"), "{}", why);
 }
