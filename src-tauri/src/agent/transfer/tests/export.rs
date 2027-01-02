@@ -284,7 +284,8 @@ fn automated(h: &Harness, bot: Option<i64>) {
         }),
         note: "Tell me",
         price: None,
-        expires_at: at(17, 0),
+        // Still to come: the clock ends one whose time is over.
+        expires_at: h.ctx().now() + chrono::Duration::hours(1),
         set_with: &SetWith::default(),
         outside: false,
     };
@@ -383,6 +384,16 @@ fn compared(path: &str, ours: &str, webs: &str) -> (Value, Value) {
         path if path.ends_with("/skills.json") => {
             let (ours, webs) = values();
             (told(ours), told(webs))
+        }
+        // The fields of a schedule are sorted here.
+        path if path.ends_with("/routines.json") => values(),
+        path if path.ends_with("/watches.json") => {
+            let (ours, mut webs) = values();
+            // Another end: the web's is over by now.
+            for watch in webs.as_array_mut().unwrap() {
+                watch["expires_at"] = json!("2026-10-09T05:30:00+00:00");
+            }
+            (ours, webs)
         }
         // The fields of a step and the further arguments of a call are sorted
         // here, and in the order they were sent in on the web.
