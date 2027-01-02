@@ -11,6 +11,10 @@
 /// Runs before any script of a frame that shows a page of OpenAlgo's, or one
 /// with no address, and takes the ways to the app away. A frame on a broker's
 /// sign-in page is none of OpenAlgo's and stays as it is.
+///
+/// WebKit lets no script take `webkit` itself away (the real window on Linux
+/// showed it), so its handler loses what sends, and the way to it, at the
+/// prototypes that carry them.
 pub const GUARD: &str = r#"(() => {
   if (window === window.top) return;
   const ours = /^(about|blob|data):$/.test(location.protocol)
@@ -24,5 +28,9 @@ pub const GUARD: &str = r#"(() => {
     }
   };
   if (window.chrome) take(window.chrome, "webview");
+  const kit = window.webkit;
+  const handler = kit?.messageHandlers?.ipc;
+  if (handler) take(Object.getPrototypeOf(handler), "postMessage");
+  if (kit) take(Object.getPrototypeOf(kit), "messageHandlers");
   for (const name of ["webkit", "ipc", "__TAURI_INTERNALS__"]) take(window, name);
 })();"#;

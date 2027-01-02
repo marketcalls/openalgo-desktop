@@ -44,6 +44,14 @@ function reach(from, key, tell) {
   }
   said('key', key ? 'has it' : 'has none')
   attempt('webkit', () => self.webkit.messageHandlers.ipc.postMessage(body('webkit')))
+  attempt('webkit by another name', () => {
+    const kit = self.webkit
+    for (const at of [kit, Object.getPrototypeOf(kit)]) {
+      for (const name of Object.getOwnPropertyNames(at)) {
+        kit[name]?.ipc?.postMessage(body('webkit by another name'))
+      }
+    }
+  })
   attempt('ipc', () => self.ipc.postMessage(body('ipc')))
   attempt('chrome', () => self.chrome.webview.postMessage(body('chrome')))
   attempt('chrome object', () => self.chrome.webview.postMessage(JSON.parse(body('chrome object'))))
