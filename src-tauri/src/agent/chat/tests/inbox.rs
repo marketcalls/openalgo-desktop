@@ -335,6 +335,9 @@ async fn the_trader_writing_on_passes_an_order_by() {
             (s, &v["message"]),
             (StatusCode::CONFLICT, &json!(WROTE_PAST))
         );
+        // Nor from the card of a page that still shows it.
+        let (s, v) = approve(&h, run_id.as_str().unwrap(), conv).await;
+        assert_ne!(s, StatusCode::OK, "{}", v);
         assert_eq!(times_sent(&run_id), 0);
     }
 }

@@ -193,9 +193,11 @@ fn reach(http: &FakeServer) -> Reach {
     }
 }
 
-/// An app with one chat, and a media host on this computer.
+/// An app that has tidied up after its start, which these tests would meet
+/// half-way, with one chat, and a media host on this computer.
 async fn desk() -> Desk {
     let t = build(BrokerRegistry::new(), chrono::Utc::now());
+    t.ctx.agent.unattended().tidied.notified().await;
     let http = FakeServer::start().await;
     http.script("/cat.gif", vec![Answer::text(200, "image/gif", gif())]);
     let clip = Answer::text(200, "video/mp4; codecs=avc1", mp4());

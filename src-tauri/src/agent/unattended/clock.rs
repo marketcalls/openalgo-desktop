@@ -31,6 +31,9 @@ pub struct Clock {
     sources: RwLock<&'static [&'static dyn Source]>,
     /// One look at a time.
     looking: tokio::sync::Mutex<()>,
+    /// What the last quit left is tidied up (for a test that counts on it).
+    #[cfg(test)]
+    pub tidied: Notify,
 }
 
 impl Default for Clock {
@@ -41,6 +44,8 @@ impl Default for Clock {
             bell,
             sources: RwLock::new(SOURCES),
             looking: tokio::sync::Mutex::default(),
+            #[cfg(test)]
+            tidied: Notify::new(),
         }
     }
 }
@@ -82,6 +87,10 @@ pub fn start(app: &Arc<AppState>, tidied: oneshot::Receiver<()>) {
     app.spawn(async move {
         // Also when it could not be done: each part has logged that.
         let _ = tidied.await;
+        #[cfg(test)]
+        if let Some(app) = me.upgrade() {
+            app.agent.unattended().tidied.notify_one();
+        }
         while !quit.is_cancelled() {
             let Some(app) = me.upgrade() else { return };
             look(&app).await;
