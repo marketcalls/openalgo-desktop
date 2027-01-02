@@ -45,6 +45,7 @@
 //!   a leading control character, so a search's URL holding one matched a
 //!   clean request and went out as returned.
 
+use crate::agent::outbound::place::is_local_name;
 use crate::agent::reordering::can_hide;
 use crate::agent::words::{printable, split, strip_edges};
 use crate::flow::nodes::http::guard::{is_refused, same_host};
@@ -139,8 +140,7 @@ fn blocked_host(host: &str) -> Option<&'static str> {
     if host.is_empty() || (!host.contains('.') && !host.contains(':')) {
         return Some(NO_HOST);
     }
-    let local = [".local", ".localhost", ".internal", ".lan"];
-    if host == "localhost" || local.iter().any(|s| host.ends_with(s)) {
+    if is_local_name(host) {
         return Some("it is a local address");
     }
     match host.trim_matches(['[', ']']).parse::<IpAddr>() {
