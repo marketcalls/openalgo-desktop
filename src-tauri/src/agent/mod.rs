@@ -66,6 +66,8 @@
 //!   (migration `177_agent_apps`).
 //! - `skills/`: the authoring guidance the Agent reads on demand and the
 //!   SKILLS prompt section.
+//! - `engines/`: another company's AI program on this computer, started to
+//!   answer a chat with OpenAlgo's own tools only.
 //! - `settings/`, `providers/`, `catalog/`, `models/`, `resolver`, `plan`,
 //!   `setup_gate`: the configuration (migration `098_agent_config`): the
 //!   Agent's settings and run policy, the provider kinds and their genai
@@ -102,6 +104,7 @@ pub mod contract;
 pub mod conversations;
 pub(crate) mod data;
 pub mod documents;
+pub mod engines;
 pub mod events;
 pub mod follow_ups;
 pub mod inbox;
@@ -202,6 +205,9 @@ pub struct AgentModule {
     happenings: Arc<routines::happenings::Happenings>,
     /// The chat apps the trader talks to the bots from.
     chat_apps: chat_apps::ChatApps,
+    /// The AI engines and the programs started for them.
+    #[cfg(feature = "desktop")]
+    engines: engines::Engines,
 }
 
 impl Default for AgentModule {
@@ -238,6 +244,8 @@ impl AgentModule {
             watches: Default::default(),
             happenings: Default::default(),
             chat_apps: Default::default(),
+            #[cfg(feature = "desktop")]
+            engines: Default::default(),
         }
     }
 
@@ -277,6 +285,12 @@ impl AgentModule {
     /// The chat apps the trader talks to the bots from.
     pub fn chat_apps(&self) -> &chat_apps::ChatApps {
         &self.chat_apps
+    }
+
+    /// The AI engines and the programs started for them.
+    #[cfg(feature = "desktop")]
+    pub fn engines(&self) -> &engines::Engines {
+        &self.engines
     }
 
     /// The toolkits a run is built from.
@@ -351,6 +365,8 @@ impl AgentModule {
         self.apps.signed_out();
         self.folds.stop_all();
         let n = self.runs.stop_all();
+        #[cfg(feature = "desktop")]
+        self.engines.stop_all();
         if n > 0 {
             tracing::info!("Stopped {} Agent turn(s)", n);
         }
@@ -370,6 +386,8 @@ impl AgentModule {
         let over = async {
             self.runs.wait_idle().await;
             self.folds.wait_idle().await;
+            #[cfg(feature = "desktop")]
+            self.engines.none_runs().await;
         };
         if tokio::time::timeout_at(deadline, over).await.is_err() {
             tracing::warn!("The Agent was still storing something after it was stopped");
@@ -538,6 +556,8 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             if let Err(e) = app.blocking(sweep).await {
                 tracing::warn!("The pages of connectors could not be tidied: {}", e);
             }
+            #[cfg(feature = "desktop")]
+            engines::start(&app).await;
             if let Err(e) = app.blocking(skills::service::settle_names).await {
                 tracing::warn!("The uploaded skills could not be renamed: {}", e);
             }

@@ -678,3 +678,20 @@ fn the_server_asks_for_the_code_once_two_factor_is_on() {
 
     stop_and_check(&mut g, &data);
 }
+
+/// AI engines are for the desktop app: this build does not only refuse to
+/// start one, it has no code that could. The names below are in every build
+/// that has it (`agent::engines::programs`).
+#[test]
+fn the_server_has_no_code_that_starts_an_engine() {
+    let program = std::fs::read(env!("CARGO_BIN_EXE_openalgo-server")).unwrap();
+    let has = |text: &str| {
+        let finder = regex::bytes::Regex::new(&regex::escape(text)).unwrap();
+        finder.is_match(&program)
+    };
+    for name in ["engine-guard", "OPENALGO_ENGINE_MARK"] {
+        assert!(!has(name), "{name} is in the server build");
+    }
+    // The look itself works.
+    assert!(has(SERVER_START_LINE));
+}

@@ -239,8 +239,22 @@ libc = "0.2"
 webkit2gtk = { version = "3", features = ["v2_38"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Thread count for the health monitor (proc_pidinfo).
+# Thread count for the health monitor (proc_pidinfo); an AI engine's process
+# group and private folders (agent::engines::programs), as on Linux.
 libc = "0.2"
+
+# An AI engine's Job Object and the access list of its folders
+# (agent::engines::programs). The version tokio and tauri already build.
+# Desktop only (feature `desktop`).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
 
 # The update plugin's tests (crate::updater::plugin_tests) run on Tauri's
 # mock runtime, off Windows only: an app built on it links window code that
@@ -262,7 +276,8 @@ tempfile = "3.10"
 proptest = "1"
 tokio = { version = "1", features = ["full", "test-util"] }
 # Integration tests in tests/ use the scriptable broker (brokers::mock).
-openalgo-desktop = { path = ".", default-features = false, features = ["test-support"] }
+# `fake-engine` builds the program that stands in for an AI engine.
+openalgo-desktop = { path = ".", default-features = false, features = ["test-support", "fake-engine"] }
 
 [features]
 default = ["desktop", "custom-protocol", "runner-window"]
@@ -279,6 +294,7 @@ desktop = [
     "dep:tauri-build",
     "dep:keyring",
     "dep:ngrok",
+    "dep:windows-sys",
 ]
 # The server build: the `openalgo-server` binary (src/headless), no window.
 # Built with `--no-default-features --features server`.
@@ -295,6 +311,9 @@ runner-window = ["desktop"]
 tauri-mock = ["tauri?/test"]
 # Exposes brokers::mock (MockBroker, MockFeed) to integration test crates.
 test-support = []
+# The program that stands in for an AI engine (tests/fake_engine), built only
+# by the dev-dependency above; no build of the app names this feature.
+fake-engine = []
 # CI's native E2E test build only (src/e2e.rs). Neither builds without
 # OPENALGO_E2E_BUILD=1 outside a debug build (build.rs); never in a release.
 # Windows: the main window's WebView2 opens a debugging port.
@@ -312,6 +331,14 @@ required-features = ["desktop"]
 name = "openalgo-server"
 path = "src/bin/openalgo-server.rs"
 required-features = ["server"]
+
+# Stands in for an AI engine in the tests (agent::engines); never in a release.
+[[bin]]
+name = "fake-engine"
+path = "tests/fake_engine/main.rs"
+required-features = ["fake-engine"]
+test = false
+doc = false
 
 # The real server for the Flow end-to-end journeys (examples/e2e_server.rs,
 # CI's e2e-flow job): only with the scripted broker, so never in a release.

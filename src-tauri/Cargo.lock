@@ -4328,6 +4328,7 @@ dependencies = [
  "webkit2gtk",
  "webpki-roots 1.0.12",
  "whatsapp-rust",
+ "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]
