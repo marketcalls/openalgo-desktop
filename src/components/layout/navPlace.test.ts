@@ -44,6 +44,7 @@ describe('pageHeading', () => {
     ['/agent/config/connectors/mcp/nse-india', 'Agent settings', 'Agent'],
     ['/agent/automations', 'Automations', 'Agent'],
     ['/agent/automations/desk', 'Automations', 'Agent'],
+    ['/agent/backtests/20270102-101500-000001-a1b2c3', 'Backtest', 'Agent'],
     ['/ivchart', 'Option Greeks', 'Tools'],
     ['/optionchain', 'Option Chain', 'Tools'],
   ])('takes the one parent of %s from the navigation', (pathname, title, parent) => {
@@ -221,6 +222,7 @@ describe('pageHeading', () => {
     ['/agent/config/connectors/mcp/nse-india', 'Agent settings'],
     ['/agent/automations', 'Automations'],
     ['/agent/automations/desk', 'Automations'],
+    ['/agent/backtests/20270102-101500-000001-a1b2c3', 'Backtest'],
     ['/historify', 'Historify'],
     ['/historify/charts', 'Historify Charts'],
     ['/historify/charts/RELIANCE', 'Historify Charts'],

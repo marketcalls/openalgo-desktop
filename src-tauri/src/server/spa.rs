@@ -45,6 +45,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/admin/timings",
     "/agent",
     "/agent/automations/:bot?",
+    "/agent/backtests/:run",
     "/agent/c/:conversationId",
     "/agent/config/:section?",
     "/agent/config/connectors/:kind/:name",

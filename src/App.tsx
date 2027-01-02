@@ -90,6 +90,8 @@ const StrategyPortfolio = lazy(() => import('@/pages/StrategyPortfolio'))
 const AgentIndex = lazy(() => import('@/pages/agent/AgentIndex'))
 const AgentConfig = lazy(() => import('@/pages/agent/AgentConfig'))
 const AgentAutomations = lazy(() => import('@/pages/agent/AgentAutomations'))
+// Desktop: a backtest's own page, where the web serves a made HTML page.
+const AgentBacktest = lazy(() => import('@/pages/agent/AgentBacktest'))
 
 // Strategy module: multi-leg options strategies with risk management
 const StrategyList = lazy(() => import('@/pages/strategy/List'))
@@ -331,6 +333,7 @@ function App() {
                 <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
                 <Route path="/agent/inbox" element={<AgentIndex />} />
                 <Route path="/agent/automations/:bot?" element={<AgentAutomations />} />
+                <Route path="/agent/backtests/:run" element={<AgentBacktest />} />
                 <Route path="/agent/config/:section?" element={<AgentConfig />} />
                 <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
                 <Route path="/historify" element={<Historify />} />

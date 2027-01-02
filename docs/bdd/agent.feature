@@ -6226,3 +6226,107 @@ Feature: The Agent and the chart Assistant
       | OpenAlgo is closed         |
       | its time is over           |
       | its page no longer answers |
+
+  # Source: src-tauri/src/agent/backtest/mod.rs
+  # Test: src/runner/backtestCases.test.ts "gives the same trades to the Agent"
+  # Test: src-tauri/tests/it/agent_backtest.rs "the_servers_engine_makes_the_charts_trades"
+  @FR-AI-363
+  Scenario: The Agent's backtest and the chart's
+    Given a strategy, an instrument, days and inputs
+    When the Agent runs the backtest
+    And the trader runs it in the Backtest panel of the Charts page
+    Then both have the same trades and the same result before charges
+
+  # Source: src-tauri/src/agent/backtest/job.rs
+  # Test: src-tauri/src/agent/backtest/tests.rs "a_run_gets_the_bars_from_historify_and_its_answer_is_read"
+  # Test: src-tauri/src/agent/backtest/tests.rs "what_a_trader_has_to_know_stands_beside_the_result"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "bars_missing_everywhere_say_so"
+  @FR-AI-364
+  Scenario: The bars a backtest runs over
+    Given daily bars of an instrument in Historify, with two weeks missing
+    When the Agent runs a backtest over them
+    Then it ran over Historify's bars, and read earlier ones to ready the indicators
+    And the card names the two weeks, and no trade was made in them
+    And where no bars are found at all the Agent says so and shows no result
+
+  # Source: src-tauri/src/agent/backtest/limits.rs
+  # Test: src-tauri/src/agent/backtest/tests.rs "a_period_that_cannot_end_in_time_is_refused_with_what_would_fit"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "what_cannot_be_run_is_refused_before_anything_starts"
+  @FR-AI-364
+  Scenario: More bars than a backtest gets through in its time
+    When the Agent asks for ten years of bars of one minute
+    Then nothing is run
+    And it is told how many bars fit, and which period would
+
+  # Source: src-tauri/src/agent/backtest/costs.rs
+  # Test: src-tauri/src/agent/backtest/tests.rs "shares_pay_delivery_rates_unless_opened_and_closed_in_a_day_of_an_intraday_strategy"
+  # Test: src-tauri/src/agent/backtest/tests.rs "each_trade_pays_for_its_own_fills"
+  # Test: src-tauri/src/agent/backtest/tests.rs "the_profit_before_charges_is_the_charts_and_after_them_what_is_left"
+  # Test: src/components/agent/viz/BacktestCard.test.tsx "says whose charges it paid and what to know before trusting it"
+  @FR-AI-365
+  Scenario: What a backtest's trades would have cost
+    Given a backtest that bought and sold shares
+    Then its card shows the net profit before charges and after them
+    And it names OpenAlgo's rate card, the day of its rates and what the trades were billed as
+
+  # Source: src-tauri/src/agent/backtest/notes.rs
+  # Test: src-tauri/src/agent/backtest/tests.rs "a_run_without_a_trade_has_no_ratio"
+  # Test: src-tauri/src/agent/backtest/tests.rs "what_a_trader_has_to_know_stands_beside_the_result"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "a_run_shows_its_card_and_gives_the_model_its_numbers"
+  @FR-AI-366
+  Scenario: What a trader has to know before trusting a result
+    Given a backtest that sold shares short and held them overnight
+    Then its card says that this could not have been traded
+    And the Agent is told the same, and to use no number that is not in the result
+
+  # Source: src-tauri/src/agent/tools/backtest.rs
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "a_wrong_strategy_says_its_line_and_is_tried_three_times"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "a_run_shows_its_card_and_gives_the_model_its_numbers"
+  @FR-AI-367
+  Scenario: A strategy that is wrong
+    Given the Agent wrote a strategy with an error on line 2
+    When it runs the backtest
+    Then it is told line 2 and what is wrong, as the strategy's own text
+    And after three in a row that failed nothing more is run and the trader is told
+
+  # Source: src-tauri/src/agent/backtest/card.rs
+  # Test: src/components/agent/viz/BacktestCard.test.tsx "shows the header, every figure of the strip, and the run in rupees the Indian way"
+  # Test: src/components/trading/AgentPanel.test.tsx "draws the card and puts its trades on the chart that shows its symbol"
+  # Test: src/pages/agent/AgentBacktest.test.tsx "shows the run in full, from what the app kept of it"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "only_the_owner_reads_a_run_and_downloads_its_trades"
+  @FR-AI-368
+  Scenario: A finished backtest
+    Given the Charts page shows the instrument of a backtest at its interval
+    When the Agent in the panel has run it
+    Then its card shows the figures, the curve against the index and the code that ran
+    And Show trades on chart puts its trades on the chart
+    And Tearsheet opens its own page, and Trades CSV saves every trade
+
+  # Source: src-tauri/src/agent/backtest/card.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/reading/tests.rs "a_backtest_is_two_lines_and_where_its_page_is"
+  @FR-AI-368
+  Scenario: A backtest asked for in a chat app
+    When a bot runs a backtest for a question from Telegram
+    Then the answer there ends with two lines of its figures and the address of its page
+
+  # Source: src-tauri/src/agent/backtest/store.rs
+  # Test: src-tauri/src/agent/backtest/store.rs "the_oldest_go_past_the_count_and_another_traders_stay"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "only_the_owner_reads_a_run_and_downloads_its_trades"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "a_fresh_start_and_a_reset_leave_no_run"
+  @FR-AI-369
+  Scenario: The backtests that are kept
+    Given a trader with 200 kept backtests
+    When another one finishes
+    Then the oldest is removed
+    And nobody else can open one of them
+    And a fresh start removes them all
+
+  # Source: src-tauri/src/agent/skills/registry.rs
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "both_tools_come_with_the_skill_in_the_chat_and_on_the_chart_and_only_there"
+  # Test: src-tauri/src/agent/tools/backtest/tests.rs "an_answer_that_trades_alone_gets_neither"
+  @FR-AI-369
+  Scenario: Who may run a backtest
+    Given a bot whose Backtesting skill is off
+    Then it has no way to run one, and says that the skill is off
+    And with the skill on it has one in the chat and beside the chart
+    And an answer that OpenAlgo started itself and that may place orders has none

@@ -199,6 +199,7 @@ Only the routes this part added are listed; they keep the web's shapes
 - A stored message and a hit of the chat search carry `origin`: null for what the trader or a bot wrote, else `check_back`, `watch` or `routine` for what OpenAlgo started an answer with
 - **/agent/config, Chat apps**: `/agent/api/channels` GET :5438 `{channels, telegram, whatsapp, slack, discord}`; `/<kind>` POST :5462 (turn on WhatsApp), PATCH `{enabled}` or `{trading}` :5529, DELETE :5559; `/<kind>/code` POST :5495. `/agent/api/chat-apps/<kind>` (`slack` or `discord`; agent_chat_apps.py) PUT the tokens :60, PATCH `{channel_id}` :82, DELETE :105. The tokens are never answered
 - `/agent/api/chat/confirm` answers 409 with `outcome` where the approval is over: how it ended, as the Inbox says it. Desktop only
+- **/agent/backtests/<run> (the desktop's own page; the web's is the HTML of `/agent/api/backtests/<run>/tearsheet`, blueprints/agent_backtests.py)**: `/agent/api/backtests/<run>` GET: what the page draws, without an envelope; `/agent/api/backtests/<run>/trades` GET: the trades as a CSV attachment. Both only for the trader who ran it; every other run is a 404 `{status, message}`. 120 a minute
 
 Calls with no web route behind them: `authApi.getSession`, `getBrokers`,
 `initiateBrokerAuth` (`/auth/session`, `/auth/brokers`, `/auth/broker/<b>`) and

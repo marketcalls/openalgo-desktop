@@ -157,6 +157,30 @@ A close fills at the open of the next bar, so `if session.isLastBar` with
 `close()` fills on the next day. Close in a window that ends before the session
 does.
 
+### Backtests the Agent runs
+
+With its Backtesting skill on, the Agent writes a strategy from what you
+describe, backtests it and explains the result. It runs on the same engine, so
+the same strategy, days and inputs give the trades and the net profit of the
+Backtest panel. What is different:
+
+- **Where it runs.** In a hidden window that is opened for this one run and
+  closed after it; on the server build in the server's own process. Two run at
+  once at most, and live runs keep their own places.
+- **Time and size.** 90 seconds, and at most 100,000 bars in the app or 10,000
+  on the server build, which has no compiler that turns a script into machine
+  code. A longer period is refused before it starts, with what would fit.
+- **Bars.** Historify's first, then your broker's, and earlier ones than you
+  asked for, so that the indicators are ready on the first day. The Agent's
+  strategies take the first day as an input named `Trade from` and trade only
+  from then on.
+- **Charges.** The card names the net profit before charges, which is the
+  panel's, and after them. They are worked out on the finished trades with the
+  rate card of `/sandbox/commissions` and your own brokerage there. A strategy
+  cannot read its equity, so charges change no trade.
+- **What is kept.** Your newest 200 runs, at most 500 MB, in `agent_backtests`
+  in the data folder. A fresh start and an account reset remove them.
+
 ## Running one as a strategy
 
 A strategy that compiles can run on its own, on one instrument, placing

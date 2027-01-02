@@ -128,6 +128,13 @@ Each was traced against the code; the decisions:
 
 ## Not covered by a backup
 
+The folders in the data folder that are no store and that no upgrade changes:
+among them `agent_backtests`, the results of the Agent's backtests. They hold
+files only, no table names one of them, and a version that does not know the
+folder leaves it alone. An account reset and a fresh start remove it. A change
+of what is in them needs a reader for both forms, or they have to become a store
+(`db::upgrade::STORES`).
+
 Anything an upgrade changes outside the data folder (the OS keychain). Such
 a change must happen only after the open has succeeded. KEY-01's keychain
 migration must delete keychain entries only then.

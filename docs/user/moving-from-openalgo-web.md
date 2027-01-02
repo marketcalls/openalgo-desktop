@@ -224,7 +224,8 @@ differently, it is on purpose:
   using the OpenAlgo Python SDK against the desktop's API. The Telegram bot
   has no `/stoppython`, and its `/closeall` closes positions only.
 - Python strategies written by the Agent: the desktop's Agent writes
-  OpenScript instead, and does not offer models on Amazon Bedrock,
+  OpenScript instead, also for the backtests it runs, which use the engine of
+  the chart's Backtest panel. It does not offer models on Amazon Bedrock,
   SageMaker or Google Vertex AI.
 - The pandas backtesters (Portfolio Backtester, SIP Backtester, Portfolio
   Analyzer). Flow is in the desktop from 1.0.5: see

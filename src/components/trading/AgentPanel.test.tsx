@@ -15,7 +15,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BotRef, BotValues, BuiltinBot, InboxItem } from '@/api/agent'
 import { UNDO_FRESH_START } from '@/components/agent/CompactionNote'
 import { COMPACT_CONTEXT } from '@/components/agent/ContextRing'
+import { chartMarkersFrom } from '@/lib/trading/backtestMarkers'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { BACKTEST_SPEC } from '@/test/backtestFixtures'
 import { builtinBot } from '@/test/botFixtures'
 import { modelInMenu, modelOfThisAi } from '@/test/modelMenu'
 import { act, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
@@ -1208,5 +1210,59 @@ describe('AgentPanel model choice', () => {
     await waitFor(() => expect(localStorage.getItem('oa-agent-model')).toBeNull())
     await ask()
     expect(streams[0].body).not.toHaveProperty('model_id')
+  })
+})
+
+describe('AgentPanel backtest card', () => {
+  const card = { type: 'viz', kind: 'backtest', spec: BACKTEST_SPEC, title: 'Backtest', source: '' }
+
+  it('draws the card and puts its trades on the chart that shows its symbol', async () => {
+    replies = [card]
+    const onMarkBacktest = vi.fn(() => true)
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={onMarkBacktest}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+    await userEvent.click(await screen.findByRole('button', { name: 'Show trades on chart' }))
+
+    expect(screen.getByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(onMarkBacktest).toHaveBeenCalledWith(chartMarkersFrom(BACKTEST_SPEC.markers))
+  })
+
+  it('offers no chart button when the chart shows another symbol', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'RELIANCE' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
+  })
+
+  it('offers no chart button when the chart shows the symbol at another interval', async () => {
+    replies = [card]
+    wrap(
+      <AgentPanel
+        getChartContext={() => context({ symbol: 'SBIN', interval: '5m' })}
+        onChartCommand={vi.fn()}
+        onMarkBacktest={vi.fn()}
+      />
+    )
+
+    await userEvent.type(box(), 'backtest a supertrend on SBIN{Enter}')
+
+    expect(await screen.findByText('Backtest: SupertrendLong')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Show trades on chart' })).not.toBeInTheDocument()
   })
 })

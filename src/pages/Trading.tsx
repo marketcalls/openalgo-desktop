@@ -2105,6 +2105,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
                   getChartContext={readChartContext}
                   onChartCommand={applyChartCommands}
                   onCaptureChart={captureChart}
+                  onMarkBacktest={markBacktest}
                   openConversation={panelChat}
                   onOpened={panelChatOpened}
                 />

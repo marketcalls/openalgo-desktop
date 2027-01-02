@@ -27,19 +27,19 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 2.0.0: 28 files, 1530 scenarios (316 of them outlines with several
+As of 2.0.0: 28 files, 1545 scenarios (319 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
 | --- | --- | --- | --- | --- |
 | [account.feature](account.feature) | Books, funds, margin and P&L | 55 | 13 | 1 |
 | [action_center.feature](action_center.feature) | Semi-Auto and the Action Center | 10 | 1 | 0 |
-| [agent.feature](agent.feature) | The Agent and the chart Assistant | 512 | 143 | 0 |
+| [agent.feature](agent.feature) | The Agent and the chart Assistant | 526 | 145 | 0 |
 | [analysis_tools.feature](analysis_tools.feature) | Options and analysis tools | 50 | 8 | 1 |
 | [app_lifecycle.feature](app_lifecycle.feature) | Starting, quitting, sleeping and updating | 37 | 6 | 0 |
 | [broker_inventory.feature](broker_inventory.feature) | The brokers OpenAlgo knows | 4 | 2 | 0 |
 | [broker_sessions.feature](broker_sessions.feature) | Broker keys, sign-in and sessions | 57 | 5 | 0 |
-| [charting_terminal.feature](charting_terminal.feature) | The charting terminal | 45 | 7 | 3 |
+| [charting_terminal.feature](charting_terminal.feature) | The charting terminal | 46 | 8 | 3 |
 | [core_contract.feature](core_contract.feature) | Promises that hold across the whole app | 15 | 1 | 0 |
 | [flow.feature](flow.feature) | Flow | 40 | 13 | 0 |
 | [gtt_orders.feature](gtt_orders.feature) | GTT orders | 11 | 2 | 0 |

@@ -88,6 +88,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { type BacktestOnChart, BacktestOnChartContext } from '@/lib/agent/backtestOnChart'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
@@ -297,6 +298,11 @@ export interface AgentPanelProps {
    * question is about.
    */
   onCaptureChart?: () => Promise<File | null>
+  /**
+   * Put a backtest card's trades on the chart, as the chart's own backtest
+   * does. Answers false when no chart took them.
+   */
+  onMarkBacktest?: (markers: readonly unknown[]) => boolean
   /** A stored conversation of this panel to open, as the Inbox's link asks; then `onOpened`. */
   openConversation?: number | null
   onOpened?: () => void
@@ -306,10 +312,15 @@ export function AgentPanel({
   getChartContext,
   onChartCommand,
   onCaptureChart,
+  onMarkBacktest,
   openConversation = null,
   onOpened,
 }: AgentPanelProps) {
   const { configured, loading } = useAgentConfigured()
+  const onChart = useMemo<BacktestOnChart | null>(
+    () => (onMarkBacktest ? { chart: getChartContext, mark: onMarkBacktest } : null),
+    [getChartContext, onMarkBacktest]
+  )
   const threadRef = useRef<HTMLDivElement>(null)
   const inboxCount = useInbox().view.count
 
@@ -606,28 +617,30 @@ export function AgentPanel({
               </div>
             ) : (
               <div className="space-y-5 px-3 py-3">
-                {messages.map((message) => (
-                  <Fragment key={message.id}>
-                    {message.at !== null && stamped.has(message.id) && (
-                      <TimeStampLine at={message.at} />
-                    )}
-                    <Message
-                      message={message}
-                      busy={running}
-                      showUsage={showUsage}
-                      showToolCalls={showToolCalls}
-                      colorBubble={colorBubble}
-                      conversationId={conversationId}
-                      onConfirm={handleConfirm}
-                      onAnswer={message === newest ? handleAnswer : undefined}
-                      onUndoFreshStart={
-                        message.id === undoable ? context.undoFreshStart : undefined
-                      }
-                      sandboxBot={bot.paper}
-                      look={bot}
-                    />
-                  </Fragment>
-                ))}
+                <BacktestOnChartContext.Provider value={onChart}>
+                  {messages.map((message) => (
+                    <Fragment key={message.id}>
+                      {message.at !== null && stamped.has(message.id) && (
+                        <TimeStampLine at={message.at} />
+                      )}
+                      <Message
+                        message={message}
+                        busy={running}
+                        showUsage={showUsage}
+                        showToolCalls={showToolCalls}
+                        colorBubble={colorBubble}
+                        conversationId={conversationId}
+                        onConfirm={handleConfirm}
+                        onAnswer={message === newest ? handleAnswer : undefined}
+                        onUndoFreshStart={
+                          message.id === undoable ? context.undoFreshStart : undefined
+                        }
+                        sandboxBot={bot.paper}
+                        look={bot}
+                      />
+                    </Fragment>
+                  ))}
+                </BacktestOnChartContext.Provider>
                 {/* Lets the newest question reach the top even when the answer
                     under it is a line long. */}
                 <div className="h-[40vh]" aria-hidden />

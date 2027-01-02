@@ -101,6 +101,7 @@ const DYNAMIC_BAR_TITLES: Array<{ pattern: RegExp; title: string }> = [
   // /agent/config/:section? and the connector page inside it.
   { pattern: /^\/agent\/config(?:\/[^/]+|\/connectors\/[^/]+\/[^/]+)?$/, title: 'Agent settings' },
   { pattern: /^\/agent\/automations(?:\/[^/]+)?$/, title: 'Automations' },
+  { pattern: /^\/agent\/backtests\/[^/]+$/, title: 'Backtest' },
 ]
 
 function barTitleOf(pathname: string): string {

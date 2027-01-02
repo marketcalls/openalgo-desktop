@@ -338,6 +338,13 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-360 | `src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/server/routes/openscript_runner/jobs.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-361 | `src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/trading/runner/embedded/role.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-362 | `src-tauri/src/trading/script_jobs/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-363 | `src-tauri/src/agent/backtest/mod.rs`, `src/runner/backtest.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-364 | `src-tauri/src/agent/backtest/job.rs`, `src-tauri/src/agent/backtest/limits.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-365 | `src-tauri/src/agent/backtest/costs.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-366 | `src-tauri/src/agent/backtest/figures.rs`, `src-tauri/src/agent/backtest/notes.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-367 | `src-tauri/src/agent/tools/backtest.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-368 | `src-tauri/src/agent/backtest/card.rs`, `src/components/agent/viz/BacktestCard.tsx`, `src/pages/agent/AgentBacktest.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-369 | `src-tauri/src/agent/backtest/store.rs`, `src-tauri/src/agent/skills/registry.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
