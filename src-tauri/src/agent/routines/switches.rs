@@ -14,6 +14,7 @@ use super::store;
 use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::bots::{history, Bot, BUILTIN_REF};
 use crate::agent::check_backs::store::held_no_more;
+use crate::agent::transfer::store::is_from_file;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension};
@@ -55,7 +56,8 @@ fn of(bot: Option<i64>) -> String {
 }
 
 /// Pause all, and "Automations on" of one bot or, for none, of every one of
-/// the trader's.
+/// the trader's; and which of them hold something from an imported file, so
+/// that the page can say why no automation of theirs trades on its own.
 pub fn states(conn: &Connection, user: &str, one: Option<Option<i64>>) -> Result<Value> {
     let named = bots::get(conn, one.flatten(), user)?;
     let others = match one {
@@ -67,7 +69,17 @@ pub fn states(conn: &Connection, user: &str, one: Option<Option<i64>>) -> Result
         .iter()
         .map(|bot| (of(bot.id), json!(bot.automations_on)));
     let on: Map<String, Value> = on.collect();
-    Ok(json!({"paused_all": all_paused(conn)?, "on": on}))
+    let mut from_file = Vec::new();
+    for bot in &bots {
+        let owner = Owner {
+            user: user.into(),
+            bot: bot.id,
+        };
+        if is_from_file(conn, &owner)? {
+            from_file.push(of(bot.id));
+        }
+    }
+    Ok(json!({"paused_all": all_paused(conn)?, "on": on, "from_file": from_file}))
 }
 
 /// Turn a bot's automations on or off, in the caller's transaction; false

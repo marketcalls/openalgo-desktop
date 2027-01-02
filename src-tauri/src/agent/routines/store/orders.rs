@@ -151,7 +151,8 @@ impl OrderCall {
 }
 
 /// Write a call down before it is made; its place among the run's. None when
-/// the run has no row any more, or has as many as are kept.
+/// the run has no row any more, or has as many as are kept: it is not written
+/// down then, and must not be made.
 pub fn begins(tx: &Connection, run: i64, call: &OrderCall) -> Result<Option<usize>> {
     debug_assert!(MUTATING_TOOLS.contains(&call.call.as_str()));
     let Some(mut all) = row(tx, run)? else {

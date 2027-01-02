@@ -95,8 +95,9 @@ fn on_its_own(late: Duration) -> String {
         );
     }
     format!(
-        "The trader lets this routine trade on its own: up to {} order calls in this run go through without waiting for their approval, and the risk limits still apply. Once the run has read a web page, a search result, a file or a connector's answer, its orders wait for their approval again.",
-        alone::CALLS_PER_RUN
+        "The trader lets this routine trade on its own: up to {} order calls in this run go through without waiting for their approval until {} minutes after its time, and the risk limits still apply. Once the run has read a web page, a search result, a file or a connector's answer, its orders wait for their approval again.",
+        alone::CALLS_PER_RUN,
+        alone::LASTS.num_minutes()
     )
 }
 

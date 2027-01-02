@@ -79,6 +79,7 @@ pub fn switched_off(values: Map<String, Value>, now: DateTime<Utc>) -> Said<Auto
             options: Options {
                 web_search: fields.options.web_search,
                 trading_enabled: false,
+                may_trade: false,
                 report_to: ReportTo::Named(ReportPlace::Main),
                 to: SendTo::default(),
             },

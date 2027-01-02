@@ -42,6 +42,9 @@ const ALONE_OFFERS: &str = "An automation trades on its own only when it may off
 const ALONE_UNCONFIRMED: &str =
     "Trading on its own is turned on with its switch, which says what it does first. Reload the page and try again.";
 
+const CHANGED_MEANWHILE: &str =
+    "This automation was changed after you opened it, so what you said yes to is not what it does now. Nothing was saved: open it again and read its task.";
+
 /// What a request sets on an automation, and who says so.
 #[derive(Debug, Clone)]
 pub struct Asked {
@@ -57,12 +60,15 @@ pub struct Asked {
 }
 
 /// What the page says of trading on its own.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct OnPage {
     /// The switch; none where the request names no option at all.
     alone: Option<bool>,
     /// The dialog that says what the switch does was answered with yes.
     confirmed: bool,
+    /// The `updated_at` of the automation whose task that dialog showed; none
+    /// for one that is made with the switch on.
+    saw: Option<String>,
 }
 
 impl OnPage {
@@ -76,6 +82,10 @@ impl OnPage {
         Ok(OnPage {
             alone: alone.transpose()?,
             confirmed: values.get("confirms_trading_alone") == Some(&Value::Bool(true)),
+            saw: values
+                .get("as_of")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -180,7 +190,7 @@ fn set_options(options: &mut Options, raw: &Value) -> Said<()> {
 /// Whether it trades on its own from now on.
 fn put_alone(options: &mut Options, asked: &Asked, of: Made) -> Said<()> {
     let named = asked.values.get("options").and_then(|o| o.get("may_trade"));
-    let Some(page) = asked.page else {
+    let Some(page) = &asked.page else {
         return match named {
             Some(Value::Bool(true)) => Err(NEVER_ALONE.into()),
             _ => Ok(()),
@@ -364,10 +374,21 @@ pub fn changed(stored: &Routine, asked: &Asked, now: DateTime<Utc>) -> Said<Fiel
     if turned_on && fields.schedule.as_ref().is_some_and(|s| s.has_passed(now)) {
         return Err(PASSED.into());
     }
+    if !stored.fields.options.may_trade && fields.options.may_trade && !saw_it(stored, asked) {
+        return Err(CHANGED_MEANWHILE.into());
+    }
     if asked.page.is_none() && does_another(&stored.fields, &fields) {
         fields.options.may_trade = false;
     }
     Ok(fields)
+}
+
+/// Whether the dialog the trader said yes to showed the automation as it is
+/// stored now. The page sends only what the trader changed on it, so a bot
+/// that gave it another task meanwhile would else have its own let through.
+fn saw_it(stored: &Routine, asked: &Asked) -> bool {
+    let saw = asked.page.as_ref().and_then(|page| page.saw.as_deref());
+    saw.is_some_and(|saw| stored.version() == saw)
 }
 
 /// Whether an automation does anything else than before. Its name, and

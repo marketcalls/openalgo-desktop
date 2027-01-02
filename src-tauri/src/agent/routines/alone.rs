@@ -26,6 +26,17 @@
 //! ends the allowance for the rest of the run ([`Stop`]): its orders wait on a
 //! card, which says why.
 //!
+//! **A decision grows old.** A computer that slept in the middle of a run, or a
+//! model that hung, would go on with what it saw hours ago. So each of these
+//! readings also asks the clock on the wall: [`LASTS`] after the run was due
+//! its allowance is over, and a clock that was set back to before that time is
+//! a no as well. An order is sent within [`CHECKED_FOR`] of its approval, or
+//! it is refused: the risk guard read its price in between.
+//!
+//! **Written down or not sent** ([`Allowance::begins`]): the order is on its
+//! run's row before it is sent. Nobody was asked, so that record is part of
+//! the permission, and an order that cannot be written there is not sent.
+//!
 //! **Stricter than the web: text from outside ends it.** Once the run has read
 //! a web page, a search result, a connector's answer, a file or an event's
 //! text, or where its bot holds what came from an imported file, that text may
@@ -61,6 +72,12 @@ use serde_json::{Map, Value};
 pub const CALLS_PER_RUN: usize = 10;
 /// How late a run may start and still trade on its own (the web's `ON_TIME`).
 pub const ON_TIME: Duration = Duration::minutes(5);
+/// How long after its time a run may place orders on its own (the web has no
+/// such end).
+pub const LASTS: Duration = Duration::minutes(15);
+/// How long after its approval an order may be sent. Its checks take a minute
+/// at most, so a longer time was one in which the computer slept.
+pub const CHECKED_FOR: Duration = Duration::minutes(2);
 
 /// What a run ends with when an order of it had no answer.
 pub const LOST: &str = "An order this automation placed on its own had no answer, so it is not known whether your broker has it. OpenAlgo did not try it again and ended this run. Check the order book and your positions.";
@@ -106,22 +123,40 @@ pub struct Alone {
     routine: i64,
     /// The bot it runs with.
     bot: Option<i64>,
+    /// The time it was due.
+    due: DateTime<Utc>,
     /// When the automation was changed last. A change while the run goes on
     /// ends it, whatever was changed: the run has the task it began with.
     as_of: DateTime<Utc>,
 }
 
 impl Alone {
-    /// What a run of an automation that was started by `source`, `late` after
-    /// its time, may do on its own; none for one that asks.
-    pub fn of_a_run(routine: &Routine, run: i64, source: Source, late: Duration) -> Option<Alone> {
+    /// What a run of an automation that was `due` and is started `now` by
+    /// `source` may do on its own; none for one that asks.
+    pub fn of_a_run(
+        routine: &Routine,
+        run: i64,
+        source: Source,
+        (due, now): (DateTime<Utc>, DateTime<Utc>),
+    ) -> Option<Alone> {
+        let late = now - due;
         let on_time = late >= Duration::zero() && late <= ON_TIME;
         (is_on(routine) && source == Source::Schedule && on_time).then(|| Alone {
             run,
             routine: routine.id,
             bot: routine.owner.bot,
+            due,
             as_of: routine.updated_at,
         })
+    }
+
+    /// Why what the run decides is too old to go on at `now`.
+    fn too_old(&self, now: DateTime<Utc>) -> Option<Stop> {
+        let since = now - self.due;
+        if since < Duration::zero() {
+            return Some(Stop::ClockSetBack);
+        }
+        (since > LASTS).then_some(Stop::TookLong)
     }
 }
 
@@ -130,6 +165,10 @@ impl Alone {
 pub enum Stop {
     /// It has made its calls, or this step asks for more than are left.
     Spent,
+    /// Its time is more than [`LASTS`] ago.
+    TookLong,
+    /// The clock says that its time is still to come.
+    ClockSetBack,
     /// The automation was deleted, paused, changed, or its switch turned off.
     Changed,
     /// Its bot was deleted or archived, or may not trade.
@@ -145,7 +184,8 @@ pub enum Stop {
     OutsideText,
     /// The trader wrote into the run.
     Followed,
-    /// One of these could not be read, or the approval not be written down.
+    /// One of these could not be read, or the approval or the order not be
+    /// written down.
     Unread,
 }
 
@@ -154,6 +194,8 @@ impl Stop {
     pub fn reason(self) -> &'static str {
         match self {
             Stop::Spent => "This automation trades on its own, but a run makes at most 10 order calls by itself, so you are asked about the rest.",
+            Stop::TookLong => "This run took more than 15 minutes, so you are asked.",
+            Stop::ClockSetBack => "The clock of this computer was set back while this automation ran, so you are asked.",
             Stop::Changed => "This automation was paused or changed while it ran, so you are asked.",
             Stop::Bot => "The bot of this automation may not trade now, so you are asked.",
             Stop::Paused => "Automations were paused while this one ran, so you are asked.",
@@ -161,7 +203,7 @@ impl Stop {
             Stop::Moved => "The mode, the broker account or your sign-in changed while this automation ran, or could not be told, so you are asked.",
             Stop::OutsideText => "This automation trades on its own, but this run has read text from outside OpenAlgo, which may have asked for this order, so you are asked.",
             Stop::Followed => "You wrote into this run, so you are asked about its orders from here on.",
-            Stop::Unread => "OpenAlgo could not check whether this automation may still trade on its own, so you are asked.",
+            Stop::Unread => "OpenAlgo could not check whether this automation may still trade on its own, or could not write its order down, so you are asked.",
         }
     }
 
@@ -171,6 +213,8 @@ impl Stop {
         match self {
             Stop::Changed | Stop::Paused => "This routine was paused or changed just before the order was sent, so nothing was sent.",
             Stop::Bot | Stop::TradingOff => "Trading was switched off just before the order was sent, so nothing was sent.",
+            Stop::TookLong => "More than 15 minutes have passed since this routine's time and the market has moved on, so nothing was sent.",
+            Stop::ClockSetBack => "The computer's clock was set back while this routine ran, so nothing was sent.",
             Stop::Moved => "The mode, the broker account or the sign-in changed just before the order was sent, so nothing was sent.",
             _ => "Whether this routine may still trade on its own could not be checked just before the order was sent, so nothing was sent.",
         }
@@ -184,7 +228,7 @@ struct State {
     /// When the last call was let through.
     approved_at: Option<DateTime<Utc>>,
     /// Where the call that is under way stands in the run's row, and it.
-    under_way: Option<(Option<usize>, OrderCall)>,
+    under_way: Option<(usize, OrderCall)>,
     /// An order had no answer.
     lost: bool,
 }
@@ -308,9 +352,22 @@ impl Allowance {
         state.lost || state.under_way.is_some()
     }
 
+    /// Whether the approval of the call that runs now is too old for what was
+    /// checked since to still hold.
+    pub fn checked_long_ago(&self, now: DateTime<Utc>) -> bool {
+        let fresh = |at: DateTime<Utc>| now >= at && now - at <= CHECKED_FOR;
+        !self.approved_at().is_some_and(fresh)
+    }
+
     /// A call begins. It is on the run's row before it can be sent, as one
-    /// that had no answer.
-    pub async fn begins(&self, ctx: &ToolCtx, tool: &str, args: &Map<String, Value>) {
+    /// that had no answer; where it cannot be written there, the allowance
+    /// ends and the call may not be sent.
+    pub async fn begins(
+        &self,
+        ctx: &ToolCtx,
+        tool: &str,
+        args: &Map<String, Value>,
+    ) -> std::result::Result<(), Stop> {
         let call = OrderCall::about_to(tool, args, ctx.analyzer_mode);
         let (run, row) = (self.of.run, call.clone());
         let kept = ctx.app.blocking(move |app| {
@@ -320,11 +377,21 @@ impl Allowance {
             tx.commit()?;
             Ok(place)
         });
-        let place = kept.await.unwrap_or_else(|e| {
-            tracing::error!("An order of run {} is not on its row: {}", run, e);
-            None
-        });
+        let place = match kept.await {
+            Ok(Some(place)) => place,
+            Ok(None) => {
+                tracing::error!("Run {} has no row with room for its order", run);
+                self.end(Stop::Unread);
+                return Err(Stop::Unread);
+            }
+            Err(e) => {
+                tracing::error!("An order of run {} is not on its row: {}", run, e);
+                self.end(Stop::Unread);
+                return Err(Stop::Unread);
+            }
+        };
         self.state.lock().under_way = Some((place, call));
+        Ok(())
     }
 
     /// What became of a call: of the one that began, or of one that was
@@ -342,8 +409,10 @@ impl Allowance {
             state.lost |= became == Became::Unknown;
             state.under_way.take()
         };
-        let (place, call) =
-            began.unwrap_or_else(|| (None, OrderCall::about_to(tool, args, ctx.analyzer_mode)));
+        let (place, call) = match began {
+            Some((place, call)) => (Some(place), call),
+            None => (None, OrderCall::about_to(tool, args, ctx.analyzer_mode)),
+        };
         let (run, call) = (self.of.run, call.came(became, order, message));
         let kept = ctx.app.blocking(move |app| {
             let conn = app.sqlite.conn()?;
@@ -363,6 +432,9 @@ impl Allowance {
 
 /// Why a run may not trade on its own, by what is stored now.
 fn stops(app: &AppState, of: &Alone, under: &AskedUnder, asks: &Asks) -> Result<Option<Stop>> {
+    if let Some(stop) = of.too_old(app.now()) {
+        return Ok(Some(stop));
+    }
     // These take a connection of their own.
     let limits = limits::read(app);
     if !limits.trading_enabled || limits.kill_switch_engaged {

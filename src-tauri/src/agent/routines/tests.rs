@@ -587,7 +587,7 @@ async fn the_switches_are_read_and_set_on_their_own() {
     assert_eq!(of, [&Value::Null, &json!(bot.parse::<i64>().unwrap())]);
     assert_eq!(
         v["automations"],
-        json!({"paused_all": false, "on": {"builtin": true, bot.as_str(): true}})
+        json!({"paused_all": false, "on": {"builtin": true, bot.as_str(): true}, "from_file": []})
     );
     let path = format!("/agent/api/bots/{}/automations", bot);
     let (s, v) = h.json("PATCH", &path, Some(json!({"on": false}))).await;
@@ -595,7 +595,7 @@ async fn the_switches_are_read_and_set_on_their_own() {
     let (_, v) = get(&h, &format!("/bots/{}/automations", bot)).await;
     assert_eq!(
         v["data"],
-        json!({"paused_all": false, "on": {bot.as_str(): false}})
+        json!({"paused_all": false, "on": {bot.as_str(): false}, "from_file": []})
     );
     let (_, v) = get(&h, &format!("/bots/{}/changes", bot)).await;
     assert_eq!(v["data"][0]["summary"], "Automations: on to off");

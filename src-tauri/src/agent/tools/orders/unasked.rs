@@ -5,14 +5,16 @@
 //! read, with a warning: the trader who approves it sees the order, and the
 //! broker checks it too. Here nobody looks, so such an order is refused (the
 //! web's `routine_orders.py`, which does so for a code run). Right before it
-//! is sent, everything that lets the automation trade is read once more. And
-//! what became of each call is written on the run's row, before it is sent
-//! and after.
+//! is sent, everything that lets the automation trade is read once more, and
+//! an order whose checks are minutes old by then is refused: the computer
+//! slept in between, and the price is another. It is written on the run's row
+//! before it is sent, or it is not sent, and again with what became of it.
 
 use super::pipeline::{Call, Sent};
 use super::plans::Plan;
 use super::validate::arg;
 use crate::agent::contract::tool::ToolCtx;
+use crate::agent::routines::alone::Allowance;
 use crate::agent::routines::store::orders::Became;
 use crate::agent::run::failures;
 use serde_json::{Map, Value};
@@ -20,6 +22,12 @@ use serde_json::{Map, Value};
 /// A check of the guard's that was not made, for any other reason than a
 /// price or the funds that are missing.
 const NOT_CHECKED: &str = "The risk guard could not make every check of this order, and an order no one approved is not sent without them.";
+
+/// A computer that slept between an order's checks and its sending.
+const CHECKED_LONG_AGO: &str = "The price and the funds of this order were read minutes ago, and an order no one approved is not sent on old ones, so nothing was sent. Read the market again before you order.";
+
+/// The run's row could not take the order.
+const NOT_WRITTEN: &str = "This order could not be written down in the run's record, and an order no one approved is not sent without it, so nothing was sent.";
 
 /// What could not be read of a new order, or of a change of one: its price,
 /// and the funds for what is bought.
@@ -46,23 +54,29 @@ pub(super) fn unread(
 /// approved it. One that is to be sent is on its run's row from here on.
 pub(super) async fn refused(call: &Call<'_>, plan: &Plan) -> Option<Sent> {
     let alone = call.ctx.alone.as_ref()?;
-    let skipped = plan.verdict.details.get("warnings").map(|_| NOT_CHECKED);
-    let message = match plan.unread.clone().or(skipped.map(str::to_string)) {
-        Some(unread) => unread,
-        None => match alone.stopped(call.ctx).await {
-            Some(stop) => stop.not_sent().to_string(),
-            None => {
-                let sends = plan.extra.get("order").and_then(Value::as_object);
-                let sends = sends.unwrap_or(call.args);
-                alone.begins(call.ctx, call.tool, sends).await;
-                return None;
-            }
-        },
-    };
+    let message = held_back(alone, call, plan).await?;
     Some(Sent::NotPlaced {
         stage: "unasked",
         message,
     })
+}
+
+async fn held_back(alone: &Allowance, call: &Call<'_>, plan: &Plan) -> Option<String> {
+    if let Some(unread) = &plan.unread {
+        return Some(unread.clone());
+    }
+    if plan.verdict.details.contains_key("warnings") {
+        return Some(NOT_CHECKED.into());
+    }
+    if let Some(stop) = alone.stopped(call.ctx).await {
+        return Some(stop.not_sent().into());
+    }
+    if alone.checked_long_ago(call.ctx.app.now()) {
+        return Some(CHECKED_LONG_AGO.into());
+    }
+    let sends = plan.extra.get("order").and_then(Value::as_object);
+    let begun = alone.begins(call.ctx, call.tool, sends.unwrap_or(call.args));
+    begun.await.is_err().then(|| NOT_WRITTEN.into())
 }
 
 /// What became of a call, for its run's row: called with the audit trail's

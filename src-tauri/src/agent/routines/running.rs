@@ -507,7 +507,7 @@ pub fn claim(
             false => openings::of_a_time(&routine, source, at, now),
         },
         trading: routine.fields.options.trading_enabled && !trial,
-        alone: Alone::of_a_run(&routine, run, source, now - at),
+        alone: Alone::of_a_run(&routine, run, source, (at, now)),
         carries_outside: false,
         keeps: None,
         routine,

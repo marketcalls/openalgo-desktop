@@ -275,8 +275,14 @@ impl Routine {
             "delivery_failed_at": shown(self.delivery_failed_at),
             "undo": self.undo.as_ref().map(|undo| &undo.changed),
             "created_at": shown(Some(self.created_at)),
-            "updated_at": shown(Some(self.updated_at)),
+            "updated_at": self.version(),
         })
+    }
+
+    /// When it was changed last, as the page has it: a request that says it
+    /// saw the automation so was made with the one that is stored.
+    pub fn version(&self) -> Value {
+        shown(Some(self.updated_at))
     }
 
     fn from_row(r: &Row<'_>) -> rusqlite::Result<Routine> {

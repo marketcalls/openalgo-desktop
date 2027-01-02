@@ -458,7 +458,7 @@ fn run_id_of(named: &str) -> Result<String, Refusal> {
 /// The session of the run to resume: the one named, else its chat's.
 fn session_of(
     body: &Map<String, Value>,
-    conversation: &build::Conversation,
+    conversation: &crate::agent::conversations::store::Conversation,
 ) -> Result<String, Refusal> {
     Some(request::text_of(body, "session_id").trim().to_string())
         .filter(|s| !s.is_empty())

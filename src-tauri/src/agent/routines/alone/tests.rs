@@ -96,6 +96,15 @@ async fn only_the_page_turns_it_on_and_only_once_its_dialog_is_answered() {
     let (s, v) = sends(&h, "PATCH", &path, again).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
 
+    let turned_on = |as_of: Value| {
+        json!({"options": {"trading_enabled": true, "may_trade": true},
+               "confirms_trading_alone": true, "as_of": as_of})
+    };
+    let seen = stored(&h, id).version();
+    let (s, v) = sends(&h, "PATCH", &path, turned_on(seen)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert!(on(&h, id));
+
     // Nobody else names it: no tool, no card, no file.
     let conn = h.ctx().sqlite.conn().unwrap();
     let by_another = service::make(
@@ -223,6 +232,7 @@ async fn undo_never_turns_it_back_on() {
     let conn = h.ctx().sqlite.conn().unwrap();
     let turned_on = on_the_page(json!({
         "options": {"trading_enabled": true, "may_trade": true}, "confirms_trading_alone": true,
+        "as_of": stored(&h, id).version(),
     }));
     let now = h.ctx().now();
     let change = service::change(&conn, stored(&h, id), &turned_on.unwrap(), true, now);
@@ -230,6 +240,36 @@ async fn undo_never_turns_it_back_on() {
     assert!(!is_on(
         &changes::undo(&conn, stored(&h, id), now).unwrap().unwrap()
     ));
+}
+
+/// The page sends only what the trader changed on it. So a bot that gives the
+/// automation another task while its editor is open gets no yes for that: the
+/// trader said it to the task they saw.
+#[tokio::test]
+async fn a_yes_holds_for_the_automation_the_trader_saw() {
+    let h = harness(vec![]).await;
+    let id = made(&h, whole(json!({"options": {"trading_enabled": true}}))).await;
+    let path = format!("/agent/api/routines/{}", id);
+    let (_, v) = h.json("GET", PATH, None).await;
+    let seen = v["data"][0]["updated_at"].clone();
+    let yes = |as_of: &Value| {
+        json!({"options": {"trading_enabled": true, "may_trade": true},
+               "confirms_trading_alone": true, "as_of": as_of})
+    };
+    h.t.clock.advance(Duration::seconds(1));
+    changed_by_another(&h, id, json!({"task": "Sell everything."}));
+    for saw in [&seen, &Value::Null, &json!("yes")] {
+        let (s, v) = sends(&h, "PATCH", &path, yes(saw)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+        let why = v["message"].as_str().unwrap();
+        assert!(why.contains("changed after you opened it"), "{}", why);
+        assert!(!on(&h, id));
+    }
+    let (_, v) = h.json("GET", PATH, None).await;
+    assert_eq!(v["data"][0]["task"], "Sell everything.");
+    let (s, v) = sends(&h, "PATCH", &path, yes(&v["data"][0]["updated_at"])).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert!(on(&h, id));
 }
 
 /// A change of its bot by anyone but the page, a model that is deleted
@@ -278,6 +318,11 @@ async fn a_bot_that_holds_what_came_from_a_file_does_not_get_it() {
     let conn = h.ctx().sqlite.conn().unwrap();
     mark_from_file(&conn, &of_bot(None), h.ctx().now()).unwrap();
     drop(conn);
+    // The page says so beside the switch.
+    let (_, v) = h
+        .json("GET", "/agent/api/bots/builtin/automations", None)
+        .await;
+    assert_eq!(v["data"]["from_file"], json!(["builtin"]));
     let (s, v) = sends(&h, "POST", PATH, whole(json!({}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
     assert!(v["message"]
@@ -287,10 +332,15 @@ async fn a_bot_that_holds_what_came_from_a_file_does_not_get_it() {
     let id = made(&h, whole(json!({"options": {"trading_enabled": true}}))).await;
     let turned_on = json!({
         "options": {"trading_enabled": true, "may_trade": true}, "confirms_trading_alone": true,
+        "as_of": stored(&h, id).version(),
     });
     let path = format!("/agent/api/routines/{}", id);
-    let (s, _) = sends(&h, "PATCH", &path, turned_on).await;
+    let (s, v) = sends(&h, "PATCH", &path, turned_on).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(v["message"]
+        .as_str()
+        .unwrap()
+        .contains("from a file you imported"));
     assert!(!on(&h, id));
 }
 
@@ -302,7 +352,8 @@ async fn a_run_of_its_schedule_has_it_when_it_is_on_time() {
     let id = made(&h, whole(json!({}))).await;
     let routine = stored(&h, id);
     let of = |routine: &Routine, source: Source, seconds: i64| {
-        Alone::of_a_run(routine, 1, source, Duration::seconds(seconds)).is_some()
+        let due = routine.updated_at;
+        Alone::of_a_run(routine, 1, source, (due, due + Duration::seconds(seconds))).is_some()
     };
     for (seconds, has_it) in [
         (0, true),
@@ -367,6 +418,8 @@ fn its_orders_are_told_from_every_other() {
 fn a_card_says_why_it_asks() {
     let all = [
         Stop::Spent,
+        Stop::TookLong,
+        Stop::ClockSetBack,
         Stop::Changed,
         Stop::Bot,
         Stop::Paused,

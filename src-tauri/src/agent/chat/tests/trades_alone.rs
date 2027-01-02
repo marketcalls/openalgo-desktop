@@ -10,7 +10,9 @@ use super::live::{chat_of, held, idle};
 use super::*;
 use crate::agent::bots::tests::page::page;
 use crate::agent::contract::tool::Surface;
-use crate::agent::routines::alone::{strategy_of, Allowance, Alone, Stop, CALLS_PER_RUN, LOST};
+use crate::agent::routines::alone::{
+    strategy_of, Allowance, Alone, Stop, CALLS_PER_RUN, CHECKED_FOR, LASTS, LOST,
+};
 use crate::agent::routines::store as routines;
 use crate::agent::routines::store::runs::{self, NewRun, Source, Status};
 use crate::agent::safety::{kill_switch, limits};
@@ -24,7 +26,7 @@ use crate::brokers::mock::{AfterSend, MockCall, PlaceGate};
 use crate::services::apikey_service::ApiKeyService;
 use crate::services::broker_auth_service::BrokerAuthService;
 use crate::state::BrokerSession;
-use chrono::Duration;
+use chrono::{DateTime, Duration, Utc};
 use futures_util::future::join_all;
 
 /// An automation of 10:05 that trades on its own, a minute after it was made.
@@ -696,14 +698,120 @@ async fn it_has_no_skill_and_its_late_run_has() {
     }
 }
 
-/// The web's `test_an_allowance_is_spent_once`: of more calls that reach for
-/// it at the same moment, ten get it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn of_calls_that_race_for_it_ten_get_it() {
+/// A computer that slept in the middle of the run, or a model that hung, does
+/// not place the morning's order in the afternoon: fifteen minutes after its
+/// time the run asks, by the clock on the wall. So it does where that clock
+/// was set back to before its time.
+#[tokio::test]
+async fn a_decision_that_has_grown_old_asks() {
+    let second = Duration::seconds(1);
+    for (passes, asks) in [
+        (LASTS, None),
+        (LASTS + second, Some(Stop::TookLong)),
+        (Duration::hours(5), Some(Stop::TookLong)),
+        (-second, Some(Stop::ClockSetBack)),
+    ] {
+        let (reply, go_on) = held("Up", sbin());
+        let d = alone(vec![reply, said("Bought one.")]).await;
+        d.after(4).await;
+        d.h.fake.wait_for_requests(1).await;
+        d.h.t.clock.advance(passes);
+        go_on.notify_one();
+        idle(&d.h).await;
+        match asks {
+            Some(why) => d.asks_for(why).await,
+            None => assert_eq!(d.at_the_broker(), 1, "{}", passes),
+        }
+    }
+}
+
+/// The same between an order's checks and its sending: the price the risk
+/// guard read is then of before the computer slept. The order is refused, and
+/// past the fifteen minutes so is every later one.
+#[tokio::test]
+async fn an_order_is_not_sent_on_checks_made_before_the_computer_slept() {
+    let second = Duration::seconds(1);
+    for (sleeps, says) in [
+        (CHECKED_FOR, None),
+        (CHECKED_FOR + second, Some("were read minutes ago")),
+        (-second, Some("The computer's clock was set back")),
+        (LASTS + second, Some("More than 15 minutes have passed")),
+    ] {
+        let d = alone(vec![sbin(), said("Done.")]).await;
+        let gate = Arc::new(PlaceGate::default());
+        *d.mock.quote_gate.lock() = Some(gate.clone());
+        d.after(4).await;
+        within("the order's own quote", gate.entered.notified()).await;
+        d.h.t.clock.advance(sleeps);
+        gate.release.notify_one();
+        idle(&d.h).await;
+        let order = d.run().await["orders"][0].clone();
+        let Some(says) = says else {
+            assert_eq!((d.at_the_broker(), &order["result"]), (1, &json!("done")));
+            continue;
+        };
+        assert_eq!(d.at_the_broker(), 0, "{}", sleeps);
+        assert_eq!(order["result"], "refused");
+        let why = order["message"].as_str().unwrap();
+        assert!(why.contains(says), "{}", why);
+    }
+}
+
+/// Nobody was asked, so the record is part of the permission: an order that
+/// cannot be written down on its run is not sent, and the next one asks.
+#[tokio::test]
+async fn an_order_that_cannot_be_written_down_is_not_sent() {
+    let full = json!([{"call": "cancel_order", "result": "done", "sandbox": false}]);
+    let full = Value::Array(vec![full[0].clone(); 20]);
+    for breaks in [
+        "CREATE TRIGGER no_orders BEFORE UPDATE OF orders ON ag_routine_run
+         BEGIN SELECT RAISE(ABORT, 'the disk is full'); END"
+            .to_string(),
+        format!("UPDATE ag_routine_run SET orders = '{}'", full),
+    ] {
+        let (reply, go_on) = held("Up", sbin());
+        let next = trade("BUY", 2);
+        let d = alone(vec![reply, calls(&[("c10", "place_order", &next)])]).await;
+        d.after(4).await;
+        d.h.fake.wait_for_requests(1).await;
+        {
+            let conn = d.h.ctx().sqlite.conn().unwrap();
+            conn.execute_batch(&breaks).unwrap();
+        }
+        go_on.notify_one();
+        idle(&d.h).await;
+        d.asks_for(Stop::Unread).await;
+        let told = d.h.fake.sent()[1]["messages"].to_string();
+        assert!(told.contains("could not be written down"), "{}", told);
+    }
+}
+
+/// One whose run has no row any more either.
+#[tokio::test]
+async fn an_order_of_a_run_without_a_row_is_not_sent() {
     let d = alone(vec![]).await;
+    let (allowance, ctx, _) = let_through(&d);
+    let order = map(json!({"order_id": "1"}));
+    allowance
+        .approve(&ctx, "c1", "cancel_order", &order)
+        .await
+        .unwrap();
+    {
+        let conn = d.h.ctx().sqlite.conn().unwrap();
+        conn.execute("DELETE FROM ag_routine_run", []).unwrap();
+    }
+    let begun = allowance.begins(&ctx, "cancel_order", &order).await;
+    assert_eq!(begun, Err(Stop::Unread));
+    assert!(!allowance.is_lost(), "nothing was sent");
+    assert_eq!(allowance.has_room(1), Err(Stop::Unread));
+}
+
+/// The allowance of a run that was claimed right now, outside any answer.
+fn let_through(d: &Desk) -> (Allowance, ToolCtx, DateTime<Utc>) {
     let app = d.h.ctx().clone();
-    let (of, now) = {
-        let (conn, now) = (app.sqlite.conn().unwrap(), app.now());
+    let now = app.now();
+    let of = {
+        let conn = app.sqlite.conn().unwrap();
         let routine = routines::get(&conn, d.id(), USER).unwrap().unwrap();
         let run = NewRun {
             routine: d.id(),
@@ -714,12 +822,19 @@ async fn of_calls_that_race_for_it_ten_get_it() {
             outcome: None,
         };
         let run = runs::claim(&conn, &run, now).unwrap().unwrap();
-        let of = Alone::of_a_run(&routine, run, Source::Schedule, Duration::zero());
-        (of.unwrap(), now)
+        Alone::of_a_run(&routine, run, Source::Schedule, (now, now))
     };
     let under = AskedUnder::now(&app, false, true);
-    let allowance = Allowance::new(of, under);
-    let ctx = ctx(app.clone(), Surface::Chat, Default::default());
+    let allowance = Allowance::new(of.unwrap(), under);
+    (allowance, ctx(app, Surface::Chat, Default::default()), now)
+}
+
+/// The web's `test_an_allowance_is_spent_once`: of more calls that reach for
+/// it at the same moment, ten get it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_calls_that_race_for_it_ten_get_it() {
+    let d = alone(vec![]).await;
+    let (allowance, ctx, now) = let_through(&d);
     let args = map(json!({"order_id": "1"}));
     let ids: Vec<String> = (0..2 * CALLS_PER_RUN).map(|n| n.to_string()).collect();
     let all = ids

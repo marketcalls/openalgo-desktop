@@ -37,7 +37,7 @@ const STILL_RUNNING: &str =
 const NO_BOT: &str = "That bot was deleted, so it takes no automation.";
 const NOT_STARTED: &str = "Could not start the run. Try again.";
 const HOLDS_A_FILES: &str =
-    "This bot holds what came from a file you imported, which may ask for orders, so each of its orders waits for you: its automations cannot trade on their own.";
+    "This bot holds something that came from a file you imported, which may ask for orders, so its automations cannot trade on their own: each of its orders waits for you. An automation of a bot you made here can.";
 const NO_ADDRESS: &str = "Only an automation started by its webhook has an address.";
 
 /// A failure of the trader's request, as `what`; why it failed goes to the log.

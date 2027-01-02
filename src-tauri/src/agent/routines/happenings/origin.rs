@@ -11,7 +11,7 @@
 //!    the Agent's, or was touched by it.
 //! 2. The strategy book (`strategy_order_tags`) has every order OpenAlgo
 //!    sent, by number and mode, with the name it was sent under. The Agent's
-//!    carry its own ([`AGENT_STRATEGY`]).
+//!    carry its own ([`is_the_agents`]).
 //! 3. An order that OpenAlgo sent while a call of the Agent's was under way
 //!    may be that call's, whatever name it has: closing every position places
 //!    orders that carry none. So it is not known to be the trader's. The same
@@ -31,7 +31,7 @@ use super::heard::Happening;
 use crate::agent::routines::store::calls as rows;
 use crate::agent::routines::triggers::On;
 use crate::agent::safety::audit::store::{self as audit, Call};
-use crate::agent::tools::orders::{is_the_agents, AGENT_STRATEGY};
+use crate::agent::tools::orders::is_the_agents;
 use crate::error::Result;
 use crate::state::AppState;
 use crate::strategy::dispatch::RunMode;
