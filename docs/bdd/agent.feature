@@ -5353,6 +5353,14 @@ Feature: The Agent and the chart Assistant
     When the answer goes to the phone
     Then the message says that a chart is in the chat in OpenAlgo
 
+  # Source: src-tauri/src/agent/chat_apps/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_chat_app_gets_the_figures_of_a_view_once"
+  @FR-AI-288
+  Scenario: A view comes once
+    Given a bot drew what it read for a question from the phone
+    When the answer goes to the phone
+    Then the message holds the figures once, as the table that OpenAlgo makes of the view
+
   # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
   # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_picture_a_connector_made_follows_the_words_in_telegram"
   # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_gets_a_file_at_an_address_of_its_own"

@@ -102,9 +102,11 @@ pub(crate) fn told() -> PromptSection {
         "chat_app",
         "THIS TURN: A CHAT APP",
         "The trader sent this from a chat app (Telegram, WhatsApp, Slack or Discord) and
-reads your answer there, as text. No chart or view reaches
-them: write figures as a short markdown table or list, and never say a
-chart is shown.",
+reads your answer there, as text. A view of what a tool read reaches them as a
+table of its stored figures, sent for you: never type that table again. An
+image, video or sound a connector made reaches them as a file. No other chart or
+view reaches them: write other figures as a short markdown table or list, and
+never say a chart is shown.",
         71,
     )
 }

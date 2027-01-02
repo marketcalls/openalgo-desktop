@@ -5,6 +5,7 @@
 use super::follow_ups::{answered, steer};
 use super::live::{asked_until_words, chat_of, held, idle};
 use super::*;
+use crate::agent::chat_apps::tests::telegram_kit::Telegram;
 use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::tools::{ask, memory, show_data};
 
@@ -108,6 +109,35 @@ async fn a_read_is_labelled_drawn_and_kept_with_the_answer() {
             .any(|n| n["kind"] == "data_view" && n["spec"] == *spec),
         "{stored}"
     );
+}
+
+/// The web's `test_a_telegram_top_gainers_turn_sends_the_stored_figures_once`:
+/// the reader of a chat app gets the view as a table, and the model is told
+/// that it is sent, so it types no second one.
+#[tokio::test]
+async fn a_chat_app_gets_the_figures_of_a_view_once() {
+    let t = Telegram::new(vec![
+        Reply::Calls(vec![("c1", "scan_symbols", "{}".into())]),
+        Reply::Reading(draw_it),
+        Reply::Text(vec!["SBIN leads."]),
+    ])
+    .await;
+    t.h.ctx().agent.set_toolkits(READS);
+    t.pair().await;
+    t.says("Who moved?").await;
+    let told = t.fake.told(2).await.swap_remove(1);
+    assert!(told.starts_with("SBIN leads.\n\nMoves\n"), "{told}");
+    assert_eq!(told.matches("INFY | ").count(), 1, "{told}");
+    assert!(!told.contains("shows in OpenAlgo"), "{told}");
+    let system = t.h.fake.sent()[0]["messages"][0]["content"].clone();
+    let words: Vec<&str> = system.as_str().unwrap().split_whitespace().collect();
+    let words = words.join(" ");
+    for said in [
+        "reaches them as a table of its stored figures, sent for you: never type that table again",
+        "No other chart or view reaches them",
+    ] {
+        assert!(words.contains(said), "{said}");
+    }
 }
 
 /// What changes something is not a read, so its answer has no label; a label
