@@ -5281,6 +5281,23 @@ Feature: The Agent and the chart Assistant
     Then the report is in its chat
     And the automation says that Telegram did not take it
 
+  # Source: src-tauri/src/agent/routines/reports/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "the_alert_of_a_held_report_names_no_account_of_before"
+  @FR-AI-402
+  Scenario Outline: Another account is connected while a report waits for its chat
+    Given a run asked "Add to AB1234?" while the account AB1234 was connected
+    And its report waits for a chat that answers
+    When the trader <change>
+    And the report is written into its chat
+    Then the alert of its question does not name the account
+    And the Inbox shows the question as it was asked
+
+    Examples:
+      | change                      |
+      | stays with this account     |
+      | connects the account XY9876 |
+      | logs out of the broker      |
+
   # Source: src-tauri/src/agent/data/drawn.rs
   # Test: src-tauri/src/agent/chat/tests/routines.rs "its_report_carries_the_figures_it_drew"
   # Test: src-tauri/src/agent/chat/tests/check_backs.rs "its_answer_takes_the_figures_it_drew_along"

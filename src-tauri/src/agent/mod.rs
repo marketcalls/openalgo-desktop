@@ -52,7 +52,7 @@
 //!   `also_send/`: an answer on its way to the alert channels; `leaving`:
 //!   text on its way out of OpenAlgo; `routines/`: the bots' automations
 //!   (migrations `160_agent_routines`, `161_agent_routine_reports`,
-//!   `162_agent_routine_calls`).
+//!   `162_agent_routine_calls`, `210_agent_report_alert`).
 //! - `chat_apps/`: the trader's own accounts in Telegram, WhatsApp, Slack and
 //!   Discord, paired to talk to the bots from there (migration
 //!   `168_agent_chat_apps`).

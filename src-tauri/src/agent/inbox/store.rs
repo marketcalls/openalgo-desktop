@@ -120,6 +120,9 @@ pub struct NewItem {
     pub origin: &'static str,
     pub subject: String,
     pub text: String,
+    /// What its alert says in place of `text`, where that was masked before
+    /// the item opens. Not kept.
+    pub alert: Option<String>,
     pub link: Option<String>,
     pub card: Option<Value>,
     pub run_id: Option<String>,
@@ -143,6 +146,7 @@ impl NewItem {
             origin,
             subject: one_line(subject, SUBJECT_CHARS),
             text: text.to_string(),
+            alert: None,
             link: None,
             card: None,
             run_id: None,

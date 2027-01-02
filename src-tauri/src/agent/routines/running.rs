@@ -111,7 +111,7 @@ impl Source for Scheduled {
             return;
         }
         let (end, now) = (end.clone(), app.now());
-        let closed = app.blocking(move |ctx| close(&*ctx.sqlite.conn()?, &end, now));
+        let closed = app.blocking(move |ctx| close(ctx, &end, now));
         match closed.await {
             Ok(Some(closed)) => {
                 events::routines_changed(app);
@@ -644,8 +644,9 @@ struct Closed {
 
 /// A run's answer has ended, or waits for the trader; none when its row says
 /// so already.
-fn close(conn: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Option<Closed>> {
-    let tx = write_transaction(conn)?;
+fn close(app: &AppState, end: &TurnEnd, now: DateTime<Utc>) -> Result<Option<Closed>> {
+    let conn = app.sqlite.conn()?;
+    let tx = write_transaction(&conn)?;
     let row = end.started_for.row;
     let outcome = match &end.ended {
         // The run goes on with what they decide.
@@ -660,7 +661,9 @@ fn close(conn: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Option<
     };
     let closed = runs::ended(&tx, row, &end.run_id, outcome.as_deref(), now)?;
     let report = if closed {
-        reports::of_run(&tx, end, now)?
+        let report = reports::of_run(&tx, end, now)?;
+        reports::mask_alert(app, &tx, row)?;
+        report
     } else {
         None
     };

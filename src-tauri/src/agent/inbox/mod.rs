@@ -116,7 +116,7 @@ fn ping(tx: &Connection, item: &NewItem) -> Result<NeedsYou> {
         kind: item.kind.as_str(),
         origin: item.origin,
         subject: item.subject.clone(),
-        text: item.text.clone(),
+        text: item.alert.as_ref().unwrap_or(&item.text).clone(),
         skip: item.carried_by.clone(),
     })
 }

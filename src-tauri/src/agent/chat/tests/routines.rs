@@ -2,10 +2,11 @@
 //! `TestClock` and `TestRunNow`, and what holds for its orders.
 
 use super::bots::change;
+use super::inbox::Pings;
 use super::live::{chat_of, held, idle, order};
 use super::session_end::{sent, ORDERS};
 use super::taught::{of_a_bot, right};
-use super::unattended::{approve, sign_in_again};
+use super::unattended::{approve, connect, sign_in_again};
 use super::*;
 use crate::agent::bots::levels::{store as level_store, Level};
 use crate::agent::bots::store::Owner;
@@ -697,6 +698,37 @@ async fn a_report_waits_for_the_answer_in_its_chat() {
         .map(|m| m["content"].as_str().unwrap())
         .collect();
     assert_eq!(said, ["First.", "And?", "Well, yes.", "Second."]);
+}
+
+/// SECURITY: a report waits for its chat, and the trader connects another
+/// account meanwhile, or none. The alert of its question still does not name
+/// the account it was asked under; the Inbox and the chat keep what was said.
+#[tokio::test]
+async fn the_alert_of_a_held_report_names_no_account_of_before() {
+    type Change = fn(&AppState);
+    let changes: [Change; 3] = [
+        |_| (),
+        |app| connect(app, "fyers", "XY9876"),
+        |app| app.set_broker_session(None),
+    ];
+    for change in changes {
+        let answer = vec!["AB1234 is short of funds.\n", "NEEDS INPUT: Add to AB1234?"];
+        let (h, id) = with_one(vec![Reply::Text(answer)], json!({})).await;
+        connect(h.ctx(), "zerodha", "AB1234");
+        look_after(&h, 5).await;
+        assert_eq!(runs(&h, id).await[0]["report"], "held");
+        change(h.ctx());
+        let pings = Pings::of(&h);
+        look(h.ctx()).await;
+        assert_eq!(runs(&h, id).await[0]["report"], "asked");
+        let alert = pings.first().await;
+        assert_eq!(
+            (alert.kind, alert.text.as_str()),
+            ("question", "Add to [redacted]?")
+        );
+        let (_, inbox) = h.json("GET", "/agent/api/inbox", None).await;
+        assert_eq!(inbox["data"]["rows"][0]["text"], "Add to AB1234?");
+    }
 }
 
 /// What the trader answers in the Inbox is their next message in the chat the

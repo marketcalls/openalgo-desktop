@@ -36,6 +36,7 @@ use crate::agent::events;
 use crate::agent::inbox::store::{Kind, NewItem};
 use crate::agent::inbox::words::{one_line, PREVIEW_CHARS};
 use crate::agent::inbox::{self, After};
+use crate::agent::leaving::masked;
 use crate::agent::long_chats::store::fresh_start;
 use crate::agent::prompts::untrusted::wrap_outside_event;
 use crate::agent::prompts::PromptSection;
@@ -109,6 +110,18 @@ pub fn of_run(tx: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Opti
         row: run,
         question: asks,
     }))
+}
+
+/// Mask what the alert of a held report's question will say, in the
+/// transaction that holds it.
+///
+/// SECURITY: the alert goes out once the report is in its chat, and the trader
+/// may have connected another account by then, or started OpenAlgo again. The
+/// account the question may name is the one connected now.
+pub fn mask_alert(app: &AppState, tx: &Connection, run: i64) -> Result<()> {
+    reports::keep_alert(tx, run, |question| {
+        one_line(&masked(app, question), PREVIEW_CHARS)
+    })
 }
 
 /// Keeps how the channels took a run's report.
@@ -278,6 +291,7 @@ fn item(routine: &Routine, held: &Held, question: &str, chat: i64) -> NewItem {
         conversation: Some(chat),
         routine_id: Some(routine.id),
         request_id: Some(about(held.run)),
+        alert: held.alert.clone(),
         carried_by: options.to.channels().to_vec(),
         card: Some(json!({
             "questions": [{"question": question, "options": []}],

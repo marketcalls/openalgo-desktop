@@ -53,6 +53,12 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migration `210_agent_report_alert`: what the alert of a held report's
+/// question says ([`keep_alert`]).
+pub fn migrate_alert(conn: &Connection) -> Result<()> {
+    add_column(conn, "ag_routine_run", "report_alert", "TEXT")
+}
+
 /// A run found nothing worth the trader's attention, or said nothing at all.
 /// False when it had reported by now.
 pub fn nothing(tx: &Connection, run: i64, quiet: bool) -> Result<bool> {
@@ -85,6 +91,21 @@ pub fn hold(
     Ok(held == 1)
 }
 
+/// Keep what the alert of a held report's question will say: its `words`, in
+/// the transaction that holds it. Nothing for a report that asks nothing.
+pub fn keep_alert(tx: &Connection, run: i64, words: impl Fn(&str) -> String) -> Result<()> {
+    let sql = "SELECT report_question FROM ag_routine_run
+               WHERE id = ?1 AND report = 'held' AND report_question IS NOT NULL";
+    let question: Option<String> = tx.query_row(sql, [run], |r| r.get(0)).optional()?;
+    if let Some(question) = question {
+        tx.execute(
+            "UPDATE ag_routine_run SET report_alert = ?2 WHERE id = ?1",
+            params![run, words(&question)],
+        )?;
+    }
+    Ok(())
+}
+
 /// A report that waits for its chat.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Held {
@@ -94,6 +115,8 @@ pub struct Held {
     pub to: Option<i64>,
     pub text: String,
     pub question: Option<String>,
+    /// What the alert of its question says ([`keep_alert`]).
+    pub alert: Option<String>,
     pub finished_at: Option<DateTime<Utc>>,
 }
 
@@ -102,7 +125,7 @@ pub fn held(conn: &Connection, user: &str) -> Result<Vec<Held>> {
     let rows = conn
         .prepare(
             "SELECT id, routine_id, report_to, COALESCE(report_text, ''),
-                 report_question, finished_at
+                 report_question, finished_at, report_alert
              FROM ag_routine_run WHERE report = 'held' AND user_id = ?1
              ORDER BY finished_at, id LIMIT ?2",
         )?
@@ -114,6 +137,7 @@ pub fn held(conn: &Connection, user: &str) -> Result<Vec<Held>> {
                 text: r.get(3)?,
                 question: r.get(4)?,
                 finished_at: maybe_moment(r, 5)?,
+                alert: r.get(6)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

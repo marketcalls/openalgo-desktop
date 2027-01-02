@@ -116,7 +116,7 @@ impl Bench {
             answer: "Flat.".into(),
             tables: Vec::new(),
         };
-        assert!(close(&self.conn(), &end, now).unwrap().is_some());
+        assert!(close(&self.t.ctx, &end, now).unwrap().is_some());
     }
 
     /// Found due at `now`, and answered to the end.

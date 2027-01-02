@@ -457,7 +457,27 @@ async fn a_question_stays_until_it_is_answered() {
 
 /// What went out to the alert channels.
 #[derive(Default)]
-struct Pings(Mutex<Vec<NeedsYou>>);
+pub(super) struct Pings(Mutex<Vec<NeedsYou>>);
+
+impl Pings {
+    /// The alerts of `h`'s app, from now on.
+    pub(super) fn of(h: &Harness) -> Arc<Self> {
+        let pings = Arc::new(Self::default());
+        h.ctx().bus.subscribe(pings.clone(), Lane::BestEffort);
+        pings
+    }
+
+    /// The first alert, once it went out.
+    pub(super) async fn first(&self) -> NeedsYou {
+        within("the alert", async {
+            while self.0.lock().is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        self.0.lock()[0].clone()
+    }
+}
 
 #[async_trait]
 impl Subscriber for Pings {
@@ -479,8 +499,7 @@ impl Subscriber for Pings {
 #[tokio::test]
 async fn only_an_answer_nobody_asked_for_pings_the_trader() {
     let (h, conv) = a_chat(vec![order(), Reply::Text(vec!["Ok."]), order()]).await;
-    let pings = Arc::new(Pings::default());
-    h.ctx().bus.subscribe(pings.clone(), Lane::BestEffort);
+    let pings = Pings::of(&h);
     let buy = json!({
         "message": "buy 1 SBIN", "conversation_id": conv, "trading_enabled": true,
     });
@@ -495,12 +514,7 @@ async fn only_an_answer_nobody_asked_for_pings_the_trader() {
     };
     run(&h, &set).await;
     assert_eq!(item(&h).await["origin"], "check_back");
-    within("the ping", async {
-        while pings.0.lock().is_empty() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await;
+    pings.first().await;
     let sent = pings.0.lock().clone();
     assert_eq!(sent.len(), 1, "{:?}", sent);
     assert_eq!((sent[0].kind, sent[0].origin), ("approval", "check_back"));
@@ -514,8 +528,7 @@ async fn only_an_answer_nobody_asked_for_pings_the_trader() {
 #[tokio::test]
 async fn an_alert_asks_nothing_with_a_key_in_it() {
     let h = harness(vec![]).await;
-    let pings = Arc::new(Pings::default());
-    h.ctx().bus.subscribe(pings.clone(), Lane::BestEffort);
+    let pings = Pings::of(&h);
     let key = ["sk", "-", "abcdefghijklmnopqrstuvwx"].concat();
     let text = format!("May I use {} for SBIN?", key);
     let asks = NewItem::new("trader", Kind::Question, "watch", "SBIN", &text);
@@ -524,13 +537,7 @@ async fn an_alert_asks_nothing_with_a_key_in_it() {
         inbox::open(&conn, &asks, h.ctx().now()).unwrap()
     };
     inbox::tell(h.ctx(), after);
-    within("the alert", async {
-        while pings.0.lock().is_empty() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await;
-    let sent = pings.0.lock()[0].text.clone();
+    let sent = pings.first().await.text;
     assert!(sent.starts_with("May I use ") && sent.ends_with(" for SBIN?"));
     assert!(!sent.contains(&key), "{}", sent);
 }
