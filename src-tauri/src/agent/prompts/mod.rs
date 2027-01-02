@@ -116,11 +116,6 @@ const DESKTOP_WORDING: &[(&str, &str, &str)] = &[
         "OpenAlgo, an algorithmic\ntrading platform that one operator runs on their own computer.",
     ),
     (
-        "tool_use",
-        "(live card, routine, connector, chart)",
-        "(live card, watch, connector, chart)",
-    ),
-    (
         "code_output",
         "never run for you: the operator starts a strategy\n  themselves, from the Python page.",
         "never run for you, and nothing saves it as a\n  file: the operator copies it and runs it themselves, with Python on this\n  computer.",
@@ -671,7 +666,6 @@ mod tests {
             "mounts an editor",
             "already installed",
             "chart_context",
-            "routine",
         ] {
             assert!(!p.contains(web_only), "{}", web_only);
         }
@@ -712,7 +706,7 @@ mod tests {
                 surface: Some(surface),
                 ..Default::default()
             });
-            let told = "- Never ask the trader to run a script, open a terminal or install anything:\n  use a tool (live card, watch, connector, chart); if none can, say what is\n  missing and offer the closest thing.";
+            let told = "- Never ask the trader to run a script, open a terminal or install anything:\n  use a tool (live card, routine, connector, chart); if none can, say what is\n  missing and offer the closest thing.";
             assert_eq!(prompt.matches(told).count(), 1, "{surface:?}");
         }
     }
