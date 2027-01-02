@@ -7,7 +7,11 @@ use super::bots::{change, made, prompt_of, tools_of};
 use super::live::{chat_of, idle};
 use super::quick_model::{with_quick, CHOSEN, QUICK};
 use super::*;
+use crate::agent::bots::lasting::Asker;
+use crate::agent::bots::setup::proposal::{Chat, Draft};
+use crate::agent::bots::setup::service::propose;
 use crate::agent::bots::setup::NEW_CHAT_ONLY;
+use crate::agent::bots::store::Owner;
 use crate::agent::bots::tests::page::{self, answered};
 use crate::agent::tools::{bot_setup, memory, routines, TOOLKITS};
 use crate::agent::unattended::{StartedFor, TurnOrigin};
@@ -391,6 +395,64 @@ async fn only_the_traders_typed_question_sets_a_bot_up() {
         ),
         (1, 0, 0)
     );
+}
+
+/// What a bot calls with is checked when it calls: instructions it was given
+/// while it answered end its setup, another of its chats is not the one, and
+/// what the save would refuse is never shown.
+#[tokio::test]
+async fn a_proposal_is_checked_when_it_is_made() {
+    let new = setting_up(vec![said(), said()]).await;
+    let (_, frames, _) = ask(&new.h, json!({"bot_id": new.bot})).await;
+    let other = frames[0]["conversation_id"].as_i64().unwrap();
+    let propose = |chat, draft| {
+        let asker = Asker {
+            owner: Owner {
+                user: USER.into(),
+                bot: Some(new.bot),
+            },
+            conversation: Some(chat),
+            outside: false,
+            uploaded_skill: false,
+            unattended: false,
+            approved: None,
+        };
+        let typed = Chat {
+            typed: "Watch NIFTY".into(),
+            web_search: false,
+        };
+        propose(new.h.ctx(), asker, draft, typed)
+    };
+    let rules = || Draft {
+        instructions: RULES.into(),
+        ..Draft::default()
+    };
+    let long = Draft {
+        description: "x".repeat(301),
+        ..Draft::default()
+    };
+    let refused = propose(new.chat, long).await.unwrap_err();
+    assert!(refused.contains("longer than 300"), "{refused}");
+    assert!(propose(other, rules()).await.is_err());
+    assert!(propose(new.chat, rules()).await.is_ok());
+    change(&new.h, new.bot, json!({"instructions": "My own."})).await;
+    let refused = propose(new.chat, rules()).await.unwrap_err();
+    assert!(refused.contains("not setting yourself up"), "{refused}");
+}
+
+/// An archived bot is changed by nothing, its setup card included.
+#[tokio::test]
+async fn the_card_of_an_archived_bot_saves_nothing() {
+    let new = setting_up(vec![proposes(everything()), said()]).await;
+    let card = new.card().await;
+    change(&new.h, new.bot, json!({"archived": true})).await;
+    for part in ["instructions", "automation"] {
+        assert_eq!(new.save(&card, part).await.0, 409, "{part}");
+    }
+    change(&new.h, new.bot, json!({"archived": false})).await;
+    assert_eq!(new.bot().await["instructions"], Value::Null);
+    assert!(new.automations().await.is_empty());
+    assert_eq!(new.save(&card, "instructions").await.0, 200);
 }
 
 /// Its chats are the built-in bot's once the bot is deleted, which a card of
