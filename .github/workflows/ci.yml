@@ -135,6 +135,8 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-tauri-deps
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/build-swap
       # The linker for the ARM64 debug test binaries (RUSTFLAGS above),
       # through apt-cached like the other packages: the deps step may
       # install from cached files without updating apt's lists, so a bare
@@ -330,6 +332,7 @@ jobs:
           df -h /
           sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
           df -h /
+      - uses: ./.github/actions/build-swap
       - uses: ./.github/actions/linux-tauri-deps
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -430,6 +433,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/build-swap
       - if: matrix.os == 'ubuntu-22.04-arm'
         name: lld for the ARM64 test binaries
         uses: ./.github/actions/apt-cached
