@@ -10,6 +10,7 @@ use crate::agent::conversations::store::create_conversation;
 use crate::agent::reordering::samples::{READS_AS_IT_LOOKS, UNSEEN};
 use crate::agent::routines::pages::Check;
 use crate::agent::routines::schedule::from_ist;
+use crate::agent::routines::store::{ReportPlace, ReportTo};
 use crate::agent::transfer::store::mark_from_file;
 use crate::agent::websearch::settings;
 use crate::brokers::BrokerRegistry;
@@ -125,6 +126,16 @@ impl Bench {
         assert!(told.is_ok(), "{:?}", told.err());
         assert_ne!(self.all(), before);
         asked.card
+    }
+
+    /// What a call comes to once the trader says yes to its card: the card,
+    /// and every automation after it.
+    async fn comes_to(&self, request: &Request) -> (Map<String, Value>, Vec<Routine>) {
+        let asked = self.asks(request).await;
+        let asked = asked.unwrap_or_else(|| panic!("no card: {:?}", request));
+        let told = self.call(request, Some(&asked.mark)).await;
+        assert!(told.is_ok(), "{:?}", told.err());
+        (asked.card.args, self.all())
     }
 
     fn all(&self) -> Vec<Routine> {
@@ -352,16 +363,69 @@ async fn one_that_waits_for_an_event_is_made_and_said_in_words() {
 }
 
 /// What the tool has no argument for is not taken from it either.
+/// SECURITY: a call sets what a bot may set and nothing else ([`MAY_SET`]).
+/// The tools build no other field, so this is the net under them: with each of
+/// the others in it a call comes to what it comes to without them, on the
+/// trader's card as in what is stored.
 #[tokio::test]
-async fn a_call_names_no_switch_of_it() {
-    let b = bench();
-    let wanted = json!({"options": {"trading_enabled": true, "web_search": true}});
-    let made = b.done(create(wanted.clone())).await;
-    assert!(!made.fields.options.trading_enabled && !made.fields.options.web_search);
-    let change = request(Action::Change, made.id, wanted);
-    let _ = b.call(&change, None).await;
-    let options = b.all().pop().unwrap().fields.options;
-    assert!(!options.trading_enabled && !options.web_search);
+async fn a_call_sets_nothing_a_bot_may_not() {
+    let the_pages = json!({
+        "options": {
+            "trading_enabled": true, "may_trade": true, "web_search": true,
+            "report_to": "results", "send_to": ["telegram"],
+        },
+        "enabled": false,
+        "trigger": "webhook",
+        "confirms_trading_alone": true,
+        "confirm_script": {"code": CODE},
+    });
+    // Beside new code, what a call may set of one that has none.
+    let mut beside_code = the_pages.clone();
+    for (field, value) in [
+        ("name", json!("Other")),
+        ("task", json!("Buy NIFTY.")),
+        ("schedule", json!("every 1m")),
+        ("event", json!({"on": "order_filled"})),
+        ("ai_runs_per_day", json!(limits::USUAL + 1)),
+        ("kind", json!("ai")),
+        ("check", json!({"type": "code"})),
+    ] {
+        beside_code[field] = value;
+    }
+    let (made, coded) = (create(json!({})), code(json!({})));
+    let renamed = request(Action::Change, 1, json!({"name": "Close"}));
+    let replaced = new_code(1, json!({"code": "plot(open)"}));
+    for (first, call, more) in [
+        (None, &made, &the_pages),
+        (Some(&made), &renamed, &the_pages),
+        (None, &coded, &the_pages),
+        (Some(&coded), &replaced, &beside_code),
+    ] {
+        let (without, with) = (bench(), bench());
+        for b in [&without, &with] {
+            // Every call has a card here.
+            remember_outside(&b.conn(), b.chat).unwrap();
+            if let Some(first) = first {
+                b.comes_to(first).await;
+            }
+        }
+        let mut wider = call.clone();
+        wider.values.extend(more.as_object().unwrap().clone());
+        let action = call.action;
+        let expected = without.comes_to(call).await;
+        let (card, mut stored) = with.comes_to(&wider).await;
+        assert_eq!((&card, &stored), (&expected.0, &expected.1), "{:?}", action);
+        assert_eq!(card["offers_orders"], false, "{:?}", action);
+        assert!(!card.contains_key("trades_alone"), "{:?}", action);
+        let fields = stored.pop().unwrap().fields;
+        let may = &fields.options;
+        assert!(
+            fields.enabled && !may.trading_enabled && !may.may_trade && !may.web_search,
+            "{:?}",
+            action
+        );
+        assert_eq!(may.report_to, ReportTo::Named(ReportPlace::Main));
+    }
 }
 
 #[tokio::test]
