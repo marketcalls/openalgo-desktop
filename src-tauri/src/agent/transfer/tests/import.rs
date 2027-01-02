@@ -183,6 +183,8 @@ async fn a_chat_from_beside_the_chart_is_moved_without_the_chart() {
     assert_eq!(chats[0]["surface"], "chat");
     assert!(chats[0].get("opened_on").is_none(), "{chats}");
 
+    // Another chat, or the import leaves it out as one that is here already.
+    chats[0]["title"] = json!("Levels of last week");
     chats[0]["surface"] = json!("chart");
     chats[0]["opened_on"] = json!("trading");
     let builtin =
