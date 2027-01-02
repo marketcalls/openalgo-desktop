@@ -19,11 +19,12 @@ mod tests;
 
 use super::running::{self, Begun, Claimed};
 use super::store::calls::{self as rows, NewCall, WaitingRun};
-use super::store::runs::{self, NewRun, Status};
+use super::store::runs::{self, NewRun, Source as By, Status};
 use super::store::{self, chats, Routine};
 use super::{limits, openings, switches};
 use crate::agent::events;
 use crate::agent::inbox::{self, After};
+use crate::agent::tools::account::bot_reads_account;
 use crate::agent::unattended::line::{Job, Key, Slot, Work, MAX_WAIT};
 use crate::agent::unattended::{Source, TurnEnd};
 use crate::db::sqlite::write_transaction;
@@ -201,7 +202,16 @@ pub(super) fn pass_by(tx: &Connection, run: i64, why: &str, now: DateTime<Utc>) 
 
 /// Give a waiting run its turn, in the caller's transaction, with a chat of
 /// its own; none when it is not to start, or not yet.
-fn take(tx: &Connection, user: &str, run: i64, now: DateTime<Utc>) -> Result<Option<Claimed>> {
+///
+/// SECURITY: an event tells of an order or a position, which is the account's
+/// to tell, so a bot whose account tools are off hears only that it happened.
+fn take(
+    app: &AppState,
+    tx: &Connection,
+    user: &str,
+    run: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<Claimed>> {
     let Some(run) = rows::waiting(tx, user, run)?.pop() else {
         return Ok(None);
     };
@@ -215,13 +225,17 @@ fn take(tx: &Connection, user: &str, run: i64, now: DateTime<Utc>) -> Result<Opt
     }
     let chat = chats::open_for_run(tx, &routine, run.at, now)?;
     runs::answers_in(tx, run.id, chat)?;
+    let tells = run.source != By::Event || bot_reads_account(app, tx, routine.owner.bot, user);
     Ok(Some(Claimed {
         run: run.id,
         chat,
         source: run.source,
-        message: openings::of_a_call(&routine, &run)?,
+        message: match tells {
+            true => openings::of_a_call(&routine, &run)?,
+            false => openings::of_an_untold_event(&routine, run.at),
+        },
         trading: routine.fields.options.trading_enabled,
-        carries_outside: true,
+        carries_outside: tells,
         keeps: None,
         routine,
     }))
@@ -240,7 +254,7 @@ impl Job for Turn {
         let taken = app.blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
             let tx = write_transaction(&conn)?;
-            let taken = take(&tx, &user, run, now)?;
+            let taken = take(ctx, &tx, &user, run, now)?;
             tx.commit()?;
             Ok(taken)
         });

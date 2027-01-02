@@ -89,7 +89,7 @@ impl Bench {
     }
 
     fn takes(&self, run: i64, now: DateTime<Utc>) -> Option<Claimed> {
-        take(&self.conn(), USER, run, now).unwrap()
+        take(&self.t.ctx, &self.conn(), USER, run, now).unwrap()
     }
 
     /// Its turn comes and its answer ends at once.
@@ -340,5 +340,6 @@ async fn another_traders_runs_are_not_found() {
     let run = b.accepted("one", at(10, 0));
     let conn = b.conn();
     assert!(find(&conn, "another", at(10, 1)).unwrap().0.is_empty());
-    assert!(take(&conn, "another", run, at(10, 1)).unwrap().is_none());
+    let taken = take(&b.t.ctx, &conn, "another", run, at(10, 1));
+    assert!(taken.unwrap().is_none());
 }

@@ -2,7 +2,7 @@
 //! and a whole answer: the trader's order starts it, and the order its own
 //! run places starts nothing.
 
-use super::bots::{said, sbin, tools_of};
+use super::bots::{change, said, sbin, tools_of};
 use super::follow_ups::until;
 use super::live::{chat_of, idle};
 use super::watches::broker_order;
@@ -194,6 +194,39 @@ async fn the_traders_order_starts_it_and_its_own_order_starts_nothing() {
     d.fills(&second, false);
     d.asked(3).await;
     assert_eq!(d.runs().await.len(), 2);
+}
+
+/// An event tells of an order, which is the account's to tell. A bot whose
+/// account tools are off is started all the same and hears only that what it
+/// waits for has happened, and its run reads no more of the account than its
+/// chats do.
+#[tokio::test]
+async fn a_bot_without_the_account_tools_hears_only_that_it_happened() {
+    let d = desk(vec![said("Seen.")]).await;
+    change(&d.h, "builtin", json!({"toolkits": ["market"]})).await;
+    let order = d.places().await;
+    d.fills(&order, false);
+    d.asked(1).await;
+    let chat = d.runs().await[0]["conversation_id"].as_i64().unwrap();
+    let shown = chat_of(&d.h, chat).await;
+    let told = shown["messages"][0]["content"].as_str().unwrap();
+    assert!(
+        told.starts_with("[Routine] Fills, started by what it waits for at ")
+            && told.contains(" Task: Buy one more.\n\nIt waits for this: When an order of yours fills. That has happened, and this bot's account tools are off, so nothing more of the order or the position is told here.\n\nHow this run reports:"),
+        "{}",
+        told
+    );
+    let sent = d.h.fake.sent()[0].to_string();
+    for of_the_order in [order.as_str(), "BUY 50", "<outside_event source"] {
+        assert!(!sent.contains(of_the_order), "{}", of_the_order);
+    }
+    let tools = tools_of(&d.h, 0);
+    assert!(tools.iter().any(|t| t == "place_order"), "{:?}", tools);
+    for reads in ["get_orderbook", "get_order_status", "get_positions"] {
+        assert!(!tools.iter().any(|t| t == reads), "{:?}", tools);
+    }
+    let outside = has_read_outside(&d.h.ctx().sqlite.conn().unwrap(), chat);
+    assert!(!outside.unwrap(), "nothing of a broker's is quoted");
 }
 
 /// One fill says nothing of the order: its broker is asked.

@@ -209,6 +209,7 @@ Feature: The Agent and the chart Assistant
   # Test: src-tauri/src/agent/tools/instrument/tests.rs "a_bot_without_the_account_tools_draws_no_position"
   # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_is_not_watched_without_the_account_tools"
   # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_watched_before_the_account_tools_went_tells_no_outcome"
+  # Test: src-tauri/src/agent/chat/tests/automation_events.rs "a_bot_without_the_account_tools_hears_only_that_it_happened"
   @FR-AI-290
   Scenario Outline: A bot without the account tools uses a tool that could read the account
     Given a bot whose account tools are off
@@ -221,6 +222,7 @@ Feature: The Agent and the chart Assistant
       | shows the card of an instrument that is held  | the card has no position, and says why              |
       | asks to watch an order                        | no watch is set                                     |
       | watched an order before they were off         | it is told that the order has ended, and not how    |
+      | has an automation for the orders that fill    | it is told that one filled, and not which           |
 
   # Source: src-tauri/src/agent/tools/orders/pipeline.rs
   # Test: src-tauri/tests/it/agent_sandbox_bot.rs "an_order_of_a_bot_without_the_account_tools_tells_it_nothing_of_the_account"

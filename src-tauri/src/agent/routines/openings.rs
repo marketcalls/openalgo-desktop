@@ -7,6 +7,7 @@ use super::schedule::ist;
 use super::store::calls::WaitingRun;
 use super::store::runs::Source;
 use super::store::{Routine, Trigger};
+use super::triggers::described;
 use crate::agent::prompts::untrusted::wrap_outside_event;
 use crate::error::{AppError, Result};
 use chrono::{DateTime, Duration, Utc};
@@ -39,6 +40,20 @@ pub fn of_a_call(routine: &Routine, run: &WaitingRun) -> Result<String> {
         block,
         RULES
     ))
+}
+
+/// The opening of a run that an order or a position of the trader's started,
+/// for a bot whose account tools are off: nothing of it is told but what the
+/// automation waits for.
+pub fn of_an_untold_event(routine: &Routine, at: DateTime<Utc>) -> String {
+    format!(
+        "[Routine] {}, started by what it waits for at {}. Task: {}\n\nIt waits for this: {}. That has happened, and this bot's account tools are off, so nothing more of the order or the position is told here.\n\n{}",
+        routine.fields.name,
+        ist_label(at),
+        routine.fields.task,
+        described(routine),
+        RULES
+    )
 }
 
 /// The opening of a Run now of an automation that waits for something other
