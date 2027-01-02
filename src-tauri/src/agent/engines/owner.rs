@@ -16,7 +16,7 @@ impl Engines {
     /// The programs started for the engines.
     pub fn programs(&self, app: &AppState) -> Arc<Programs> {
         let programs = self.programs.get_or_init(|| {
-            let root = Root::of(&app.data_dir, &Surroundings::of_this_app());
+            let root = Root::of(&app.data_dir, &Surroundings::of_this_app(), super::ALL);
             // Without its own path the app cannot start its guard, and says
             // so when it is asked to.
             let own = std::env::current_exe().unwrap_or_default();

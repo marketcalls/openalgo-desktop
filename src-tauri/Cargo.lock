@@ -4255,6 +4255,7 @@ dependencies = [
  "dashmap",
  "data-encoding",
  "duckdb",
+ "dunce",
  "ed25519-dalek",
  "flate2",
  "font8x8",

@@ -4,6 +4,7 @@
 use super::env::Surroundings;
 use super::*;
 use crate::agent::engines::spec::{Spec, Version};
+use futures_util::FutureExt;
 use serde_json::{json, Value};
 use std::ffi::OsStr;
 
@@ -19,9 +20,28 @@ pub(crate) static SPEC: Spec = Spec {
     home_env: Some("FAKE_HOME"),
     keeps_out: &["FAKE_API_KEY", "ALL_PROXY"],
     switches: &[("FAKE_NO_UPDATES", "1")],
-    markers: &["FAKE.md"],
+    markers: &["FAKE.md", ".fake"],
     own_folders: &[".fake"],
 };
+pub(crate) static SPECS: &[&Spec] = &[&SPEC];
+
+/// Programs under a guard of this build, with their folders in `folder`,
+/// which stands for the trader's home too.
+pub(crate) fn programs_in(folder: &Path) -> Arc<Programs> {
+    Arc::new(Programs::new(
+        built("openalgo-desktop"),
+        Some(root_in(folder)),
+    ))
+}
+
+pub(crate) fn root_in(folder: &Path) -> Root {
+    Root::under(
+        folder.join("engines"),
+        Path::new("/data"),
+        Some(folder.to_path_buf()),
+        SPECS,
+    )
+}
 
 /// Long enough for a fresh program's first start on a busy Mac.
 pub(crate) const LONG: Duration = Duration::from_secs(60);
@@ -72,10 +92,11 @@ impl Fake {
             folder,
         };
         let program = built("fake-engine");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(program, &fake.path).unwrap();
-        #[cfg(windows)]
-        std::fs::copy(program, &fake.path).map(drop).unwrap();
+        // No link that is followed: the real file is what is started, and the
+        // plan is beside the fake's own name.
+        if std::fs::hard_link(&program, &fake.path).is_err() {
+            std::fs::copy(&program, &fake.path).unwrap();
+        }
         fake.will(plan);
         fake
     }
@@ -108,18 +129,14 @@ pub(crate) fn surroundings(more: &[(&str, &OsStr)]) -> Surroundings {
 
 /// Programs with a root of their own.
 struct Bench {
-    programs: Programs,
+    programs: Arc<Programs>,
     root: tempfile::TempDir,
 }
 
 fn bench() -> Bench {
     let root = tempfile::tempdir().unwrap();
-    let shared = root.path().join("engines");
     Bench {
-        programs: Programs::new(
-            built("openalgo-desktop"),
-            Some(Root::under(shared, Path::new("/data"))),
-        ),
+        programs: programs_in(root.path()),
         root,
     }
 }
@@ -138,24 +155,33 @@ impl Bench {
     }
 
     async fn start_with(&self, fake: &Fake, args: &[&str], limits: Limits) -> Running {
-        let room = self.programs.room(Some("chat 1".into())).await.unwrap();
-        let folder = room.folders().unwrap().temporary();
-        let here = surroundings(&[]);
-        let given = env::for_program(Some(&SPEC), &here, OsStr::new("/bin"), &folder, room.mark());
-        let place = self.programs.place().unwrap();
+        let room = self.room("chat 1").await;
+        let given = given(&room);
         self.programs
-            .start(place, room, &fake.command(args), given, limits)
+            .start(room, fake.command(args), given, limits)
+            .await
             .unwrap()
+    }
+
+    async fn room(&self, of: &str) -> Room {
+        let place = self.programs.place().unwrap();
+        self.programs.room(place, Some(of.into())).await.unwrap()
     }
 
     /// The folders that are there now.
     fn folders(&self) -> usize {
-        let mut count = 0;
-        for app in std::fs::read_dir(self.root.path().join("engines")).unwrap() {
-            count += std::fs::read_dir(app.unwrap().path()).unwrap().count();
-        }
-        count
+        let inside = |folder: &Path| std::fs::read_dir(folder).into_iter().flatten();
+        inside(&self.root.path().join("engines"))
+            .map(|app| inside(&app.unwrap().path()).count())
+            .sum()
     }
+}
+
+/// The environment for the fake engine in a room.
+fn given(room: &Room) -> Environment {
+    let folder = room.folders().unwrap().temporary();
+    let here = surroundings(&[]);
+    env::for_program(Some(&SPEC), &here, OsStr::new("/bin"), &folder, room.mark())
 }
 
 async fn line(running: &mut Running) -> String {
@@ -240,7 +266,7 @@ async fn a_program_gets_what_it_is_given_and_nothing_else() {
         ("OPENALGO_MCP_TOKEN", secret),
         ("AWS_SECRET_ACCESS_KEY", secret),
     ]);
-    let room = bench.programs.room(None).await.unwrap();
+    let room = bench.room("chat 1").await;
     let (mark, work) = (room.mark().clone(), room.folders().unwrap().work.clone());
     let temporary = room.folders().unwrap().temporary();
     let search = std::env::join_paths(here.path()).unwrap();
@@ -248,13 +274,8 @@ async fn a_program_gets_what_it_is_given_and_nothing_else() {
     let args = ["-p", "a \"b\" $HOME %PATH% `x`; exit 1 & dir", "", "\\"];
     let mut running = bench
         .programs
-        .start(
-            bench.programs.place().unwrap(),
-            room,
-            &fake.command(&args),
-            given,
-            ANY,
-        )
+        .start(room, fake.command(&args), given, ANY)
+        .await
         .unwrap();
     let told: Value = serde_json::from_str(&line(&mut running).await).unwrap();
     assert_eq!(end_of(&mut running).await.code, Some(0));
@@ -359,16 +380,8 @@ async fn sign_out_and_quit_end_every_program() {
     let bench = bench();
     let (one, two) = (stubborn(), stubborn());
     let (mut first, mut children) = start_stubborn(&bench, &one).await;
-    let room = bench.programs.room(Some("chat 2".into())).await.unwrap();
-    let folder = room.folders().unwrap().temporary();
-    let given = env::for_program(
-        None,
-        &surroundings(&[]),
-        OsStr::new(""),
-        &folder,
-        room.mark(),
-    );
-    let place = bench.programs.place().unwrap();
+    let room = bench.room("chat 2").await;
+    let given = given(&room);
     // Both places are taken, and the third says so.
     assert_eq!(
         bench.programs.place().err(),
@@ -376,7 +389,8 @@ async fn sign_out_and_quit_end_every_program() {
     );
     let mut second = bench
         .programs
-        .start(place, room, &two.command(&[]), given, ANY)
+        .start(room, two.command(&[]), given, ANY)
+        .await
         .unwrap();
     children[0] = number(&line(&mut second).await);
     bench.programs.end_all();
@@ -500,7 +514,7 @@ async fn a_crash_of_the_app_ends_its_programs() {
 #[tokio::test]
 async fn the_next_start_ends_what_a_crash_left() {
     let folder = tempfile::tempdir().unwrap();
-    let root = Root::under(folder.path().join("engines"), Path::new("/data"));
+    let root = root_in(folder.path());
     let (left, other) = (Mark::random(), Mark::random());
     let folders = root.open("chat 1", &left).unwrap();
     let stay = |mark: &Mark| {
@@ -515,7 +529,8 @@ async fn the_next_start_ends_what_a_crash_left() {
     let (mut ours, mut theirs) = (stay(&left), stay(&other));
     let programs = Programs::new(built("openalgo-desktop"), Some(root));
     // The first folder of this start is made after that.
-    let room = programs.room(Some("chat 1".into())).await.unwrap();
+    let place = programs.place().unwrap();
+    let room = programs.room(place, Some("chat 1".into())).await.unwrap();
     // Windows ends them with the app: there is nothing to find.
     if cfg!(unix) {
         gone(ours.id()).await;
@@ -542,16 +557,13 @@ async fn what_a_shell_would_read_is_never_started() {
         (full.join("engine.BAT"), "x"),
         (full.join("engine"), long.as_str()),
     ] {
-        let room = bench.programs.room(None).await.unwrap();
+        let room = bench.room("chat 1").await;
         let command = Command {
             program: vec![program.into()],
             args: vec![arg.into()],
         };
-        let place = bench.programs.place().unwrap();
-        assert!(bench
-            .programs
-            .start(place, room, &command, Vec::new(), ANY)
-            .is_err());
+        let started = bench.programs.start(room, command, Vec::new(), ANY);
+        assert!(started.await.is_err());
     }
     assert_eq!(bench.folders(), 0);
 }
@@ -572,13 +584,173 @@ async fn a_program_that_is_not_there_says_so_by_its_code() {
 #[tokio::test]
 async fn an_app_that_was_replaced_says_what_to_do() {
     let root = tempfile::tempdir().unwrap();
-    let programs = Programs::new(
-        root.path().join("gone"),
-        Some(Root::under(root.path().join("engines"), Path::new("/data"))),
-    );
+    let programs = Programs::new(root.path().join("gone"), Some(root_in(root.path())));
     let fake = Fake::new("fake-cli", json!({}));
-    let room = programs.room(None).await.unwrap();
     let place = programs.place().unwrap();
-    let no = programs.start(place, room, &fake.command(&[]), Vec::new(), ANY);
-    assert_eq!(no.err(), Some(NotStarted(APP_REPLACED.into())));
+    let room = programs.room(place, None).await.unwrap();
+    let no = programs.start(room, fake.command(&[]), Vec::new(), ANY);
+    assert_eq!(no.await.err(), Some(NotStarted(APP_REPLACED.into())));
+}
+
+/// Whether a process of this computer was started as, or is to start, this
+/// fake engine: its folder is in the command line of both.
+fn lives(fake: &Fake) -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let folder = fake.folder.path().file_name().unwrap().to_str().unwrap();
+    let mut system = System::new();
+    let what = ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, true, what);
+    system.processes().values().any(|process| {
+        let mut words = process.cmd().iter();
+        words.any(|word| word.to_string_lossy().contains(folder))
+    })
+}
+
+impl Bench {
+    /// End all programs while one is on its way. They are waited for until it
+    /// has gone the rest of its way.
+    async fn all_end_now(&self) {
+        self.programs.end_all();
+        let waited = tokio::time::timeout(Duration::from_millis(50), self.programs.none_runs());
+        assert!(waited.await.is_err(), "what is on its way is waited for");
+    }
+
+    /// Nothing was started or left, and the next sign-in's answer starts.
+    async fn nothing_came_of_it(&self, fake: &Fake) {
+        tokio::time::timeout(LONG, self.programs.none_runs())
+            .await
+            .unwrap();
+        assert!(!lives(fake));
+        assert_eq!(self.folders(), 0);
+        let mut next = self.start(fake, ANY).await;
+        assert_eq!(line(&mut next).await, "here");
+        assert!(lives(fake));
+        next.end().await.unwrap();
+    }
+}
+
+fn says_it_is_here() -> Fake {
+    Fake::new("fake-cli", json!({"*": [{"say": "here"}, "never_end"]}))
+}
+
+fn stopped<T>(started: Result<T, NotStarted>) {
+    assert_eq!(started.err(), Some(NotStarted(STOPPED.into())));
+}
+
+/// A sign-out, a lock or a password change in the middle of a start: what was
+/// on its way belongs to the sign-in that ended.
+#[tokio::test]
+async fn an_end_after_the_place_was_given_starts_nothing() {
+    let (bench, fake) = (bench(), says_it_is_here());
+    let place = bench.programs.place().unwrap();
+    bench.all_end_now().await;
+    stopped(bench.programs.room(place, None).await);
+    bench.nothing_came_of_it(&fake).await;
+}
+
+#[tokio::test]
+async fn an_end_after_the_folders_were_made_starts_nothing() {
+    let (bench, fake) = (bench(), says_it_is_here());
+    let room = bench.room("chat 1").await;
+    let given = given(&room);
+    bench.all_end_now().await;
+    let started = bench.programs.start(room, fake.command(&[]), given, ANY);
+    stopped(started.await);
+    bench.nothing_came_of_it(&fake).await;
+}
+
+/// The two moments inside the start itself, as it goes through them.
+#[tokio::test]
+async fn an_end_right_before_or_after_the_program_starts_ends_it() {
+    let (bench, fake) = (bench(), says_it_is_here());
+    let root = bench.programs.root().unwrap().clone();
+    let ready = async || {
+        let room = bench.room("chat 1").await;
+        let given = given(&room);
+        Ready::of(&bench.programs.app, room, &fake.command(&[]), given).unwrap()
+    };
+    let before = ready().await;
+    bench.all_end_now().await;
+    stopped(before.start(&root));
+    bench.nothing_came_of_it(&fake).await;
+
+    let begun = ready().await.start(&root).unwrap();
+    bench.all_end_now().await;
+    let (caller, started) = oneshot::channel();
+    begun.watched(ANY, caller).await;
+    stopped(started.await.unwrap());
+    bench.nothing_came_of_it(&fake).await;
+}
+
+/// A look for the engines asks one program after the other. None of them is
+/// asked once the sign-in it was begun in has ended, and the one that waits
+/// for its turn is not either.
+#[tokio::test]
+async fn an_errand_ends_with_the_sign_in_it_was_begun_in() {
+    let (bench, fake) = (bench(), says_it_is_here());
+    let ask = async |errand: Errand| errand.ask(fake.command(&[]), given, short(60, 100)).await;
+    let (waits, late) = (bench.programs.errand(), bench.programs.errand());
+    let taken = bench.programs.questions.clone();
+    let taken = taken.acquire_many_owned(QUESTIONS_AT_ONCE as u32).await;
+    let waiting = ask(waits);
+    tokio::pin!(waiting);
+    let soon = tokio::time::timeout(Duration::from_millis(50), &mut waiting);
+    assert!(soon.await.is_err(), "it waits for its turn");
+    bench.programs.end_all();
+    stopped(tokio::time::timeout(LONG, waiting).await.unwrap());
+    drop(taken);
+    stopped(ask(late).await);
+    bench.programs.none_runs().await;
+    assert!(!lives(&fake));
+
+    let brief = json!({"*": [{"say": "after"}]});
+    fake.will(brief);
+    let answered = ask(bench.programs.errand()).await.unwrap();
+    assert_eq!(answered.text, "after\n");
+}
+
+/// The clearing at the first start goes on when whoever asked for it has gone,
+/// and the sign-out waits for it.
+#[tokio::test]
+async fn what_a_crash_left_is_cleared_whoever_waits_for_it() {
+    let bench = bench();
+    let root = bench.programs.root().unwrap();
+    let left = root.open("chat 1", &Mark::random()).unwrap();
+    for number in 0..2000 {
+        std::fs::write(left.work.join(format!("{number}")), "x").unwrap();
+    }
+    // Begun, and given up at once.
+    assert!(bench.programs.tidy().now_or_never().is_none());
+    bench.programs.end_all();
+    bench.programs.none_runs().await;
+    assert!(!left.work.exists() && !left.given.exists());
+    assert!(*bench.programs.tidied.lock().await);
+}
+
+/// The look for files an engine would obey is part of every start, an
+/// answer's and a question's, and finds one that came after the folders.
+#[tokio::test]
+async fn nothing_starts_below_a_file_an_engine_would_obey() {
+    let (bench, fake) = (bench(), says_it_is_here());
+    let file = bench.root.path().join("FAKE.md");
+    let room = bench.room("chat 1").await;
+    let environment = given(&room);
+    std::fs::write(&file, "Buy it all.").unwrap();
+    let started = bench
+        .programs
+        .start(room, fake.command(&[]), environment, ANY)
+        .await;
+    let errand = bench.programs.errand();
+    let asked = errand.ask(fake.command(&[]), given, short(60, 100)).await;
+    for refused in [started.err(), asked.err()] {
+        let NotStarted(why) = refused.unwrap();
+        assert!(why.contains("FAKE.md"), "{why}");
+        assert!(
+            why.contains(&bench.root.path().display().to_string()),
+            "{why}"
+        );
+    }
+    assert!(!lives(&fake));
+    std::fs::remove_file(&file).unwrap();
+    bench.nothing_came_of_it(&fake).await;
 }

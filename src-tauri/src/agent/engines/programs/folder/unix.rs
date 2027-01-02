@@ -11,13 +11,41 @@ fn account() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-/// `/tmp` and not the folder `TMPDIR` names: on a Mac that one is deep below
-/// `/var/folders`, and its name changes.
-pub(super) fn shared(_here: &Surroundings) -> Option<PathBuf> {
-    Some(PathBuf::from(format!(
-        "/tmp/openalgo-desktop-engines-{}",
-        account()
-    )))
+/// The folder the root goes into: one only this account can write to, or
+/// another account of the computer could put a file of instructions above an
+/// engine between the look for one and the engine's own. Its path stays the
+/// same, which an engine needs to go on with a chat.
+#[cfg(target_os = "macos")]
+fn of_this_account(_here: &Surroundings) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut room = vec![0u8; 1024];
+    // SAFETY: `room` is as large as said; the system writes at most that much,
+    // the last byte a zero.
+    let used = unsafe {
+        libc::confstr(
+            libc::_CS_DARWIN_USER_TEMP_DIR,
+            room.as_mut_ptr().cast(),
+            room.len(),
+        )
+    };
+    let whole = (2..=room.len()).contains(&used);
+    room.truncate(used.saturating_sub(1));
+    whole.then(|| PathBuf::from(std::ffi::OsString::from_vec(room)))
+}
+
+/// See above: here the folder the system makes for each signed-in account.
+#[cfg(not(target_os = "macos"))]
+fn of_this_account(here: &Surroundings) -> Option<PathBuf> {
+    here.get("XDG_RUNTIME_DIR").map(PathBuf::from)
+}
+
+/// `/tmp` only where the system has no folder for this account alone. There
+/// the look for files of instructions is all there is against another account
+/// of the computer.
+pub(super) fn shared(here: &Surroundings) -> Option<PathBuf> {
+    let own = of_this_account(here).filter(|p| p.is_absolute() && is_private(p));
+    let folder = own.unwrap_or_else(|| PathBuf::from("/tmp"));
+    Some(folder.join(format!("openalgo-desktop-engines-{}", account())))
 }
 
 pub(super) fn is_private(path: &Path) -> bool {

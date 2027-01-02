@@ -7,26 +7,43 @@
 //! first copy that answers `--version` as that engine and is new enough. A
 //! program of the same name that answers as something else is not used.
 //!
+//! What is asked, and started later, is the real program behind a name
+//! (`super::real`). A version manager's folder of programs that only choose
+//! between others is on no search path, so an engine finds none there either;
+//! the folders the manager keeps the programs themselves in are.
+//!
 //! No path inside an engine's own settings folder is opened, started or
 //! looked at, also when the trader gives it: its sign-in is there.
 
 use super::env::{self, Surroundings};
-use super::{guard, short, Command, Programs, Why};
+use super::{guard, real, short, Command, Errand, Why};
 use crate::agent::engines::spec::{Spec, Version};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// Where package managers put a program, beside each engine's own folders.
 #[cfg(not(windows))]
-const SHARED_FOLDERS: &[&str] = &[
-    "~/.npm-global/bin",
-    "~/.volta/bin",
-    "~/.bun/bin",
-    "~/.asdf/shims",
-    "~/.local/share/mise/shims",
-];
+const SHARED_FOLDERS: &[&str] = &["~/.npm-global/bin", "~/.bun/bin"];
 #[cfg(windows)]
 const SHARED_FOLDERS: &[&str] = &[];
+/// Where the version managers nvm, nodenv, asdf, mise and volta keep the
+/// programs themselves: in the `bin` folder of each version of each tool.
+#[cfg(not(windows))]
+const MANAGED: &[&str] = &[
+    "~/.nvm/versions/node",
+    "~/.nodenv/versions",
+    "~/.asdf/installs",
+    "~/.local/share/mise/installs",
+    "~/.volta/tools/image/packages",
+    "~/.volta/tools/image/node",
+];
+#[cfg(windows)]
+const MANAGED: &[&str] = &[];
+/// How deep below such a folder a `bin` folder is: a tool and its version, or
+/// an npm scope and a package.
+const MANAGED_DEPTH: u32 = 2;
+/// The most folders of one of them that are looked into.
+const MANAGED_FOLDERS: usize = 200;
 #[cfg(not(windows))]
 const SYSTEM_FOLDERS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 #[cfg(windows)]
@@ -35,6 +52,8 @@ const SYSTEM_FOLDERS: &[&str] = &[];
 const LOGIN_SHELL_SECONDS: u64 = 5;
 const VERSION_SECONDS: u64 = 8;
 const LONGEST_PATH: usize = 4096;
+/// The look at a program's file went wrong.
+const UNREAD: &str = "OpenAlgo could not read this program's file. Choose Check again.";
 /// Files that are a secret by their name, wherever they are.
 const SECRET_NAMES: &[&str] = &[
     "credential",
@@ -56,7 +75,7 @@ impl SearchPath {
         for folder in folders {
             // A name `PATH` cannot carry would spoil the rest of it.
             let fits = std::env::join_paths([&folder]).is_ok();
-            if fits && !kept.contains(&folder) {
+            if fits && !kept.contains(&folder) && !real::chooses(&folder) {
                 kept.push(folder);
             }
         }
@@ -97,23 +116,54 @@ fn folders_of(spec: &Spec, here: &Surroundings) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Where nvm keeps the programs of each Node.js, the newest first.
-fn nvm_folders(here: &Surroundings) -> Vec<PathBuf> {
-    let Some(home) = here.home().filter(|_| !cfg!(windows)) else {
-        return Vec::new();
-    };
-    let all = home.join(".nvm").join("versions").join("node");
-    let mut found: Vec<(Version, PathBuf)> = std::fs::read_dir(&all)
+/// What is in a folder, the newest version first.
+fn newest_first(folder: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<(Option<Version>, String)> = std::fs::read_dir(folder)
         .into_iter()
         .flatten()
         .filter_map(|entry| {
-            let name = entry.ok()?.file_name().into_string().ok()?;
-            let version = Version::read(name.strip_prefix('v')?)?;
-            Some((version, all.join(name).join("bin")))
+            let entry = entry.ok()?;
+            // `latest` and the like are links to the versions beside them.
+            let name = entry.file_name().into_string().ok()?;
+            entry.file_type().ok()?.is_dir().then(|| {
+                let version = Version::read(name.strip_prefix('v').unwrap_or(&name));
+                (version, name)
+            })
         })
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0));
-    found.into_iter().map(|(_, folder)| folder).collect()
+    found.sort_by(|a, b| b.cmp(a));
+    found.truncate(MANAGED_FOLDERS);
+    let names = found.into_iter().map(|(_, name)| name);
+    names.map(|name| folder.join(name)).collect()
+}
+
+/// The `bin` folders below one of [`MANAGED`].
+fn bins(folder: &Path, depth: u32) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for below in newest_first(folder) {
+        let bin = below.join("bin");
+        if bin.is_dir() {
+            found.push(bin);
+        } else if depth > 1 {
+            found.extend(bins(&below, depth - 1));
+        }
+    }
+    found
+}
+
+/// Where version managers keep an engine's program, or a Node.js.
+fn managed_folders(specs: &[&Spec], here: &Surroundings) -> Vec<PathBuf> {
+    let names: Vec<&str> = specs.iter().flat_map(|s| s.names).copied().collect();
+    let wanted = |folder: &PathBuf| {
+        let mut wanted = names.iter().chain(&["node"]);
+        wanted.any(|name| is_program(&folder.join(name)))
+    };
+    MANAGED
+        .iter()
+        .filter_map(|t| folder_of(t, here))
+        .flat_map(|folder| bins(&folder, MANAGED_DEPTH))
+        .filter(wanted)
+        .collect()
 }
 
 const PATH_BEGINS: &str = "__OA_PATH__";
@@ -135,7 +185,7 @@ fn path_between_marks(text: &str) -> Vec<PathBuf> {
 
 /// The `PATH` the trader's login shell sets up. It is the one shell OpenAlgo
 /// starts, with fixed text, to read the trader's own start-up files.
-async fn login_shell_path(programs: &Programs, here: &Surroundings) -> Vec<PathBuf> {
+async fn login_shell_path(errand: &Errand, here: &Surroundings) -> Vec<PathBuf> {
     let shell = here.get("SHELL").map(Path::new);
     let usable = |shell: &&Path| {
         let name = shell.file_name().unwrap_or_default();
@@ -157,7 +207,7 @@ async fn login_shell_path(programs: &Programs, here: &Surroundings) -> Vec<PathB
         env::for_program(None, here, &path, &folder, room.mark())
     };
     let limits = short(LOGIN_SHELL_SECONDS, 1024 * 1024);
-    match programs.ask(&command, environment, limits).await {
+    match errand.ask(command, environment, limits).await {
         Ok(answered) => path_between_marks(&answered.text),
         Err(_) => Vec::new(),
     }
@@ -166,12 +216,12 @@ async fn login_shell_path(programs: &Programs, here: &Surroundings) -> Vec<PathB
 /// The folders to look in, for every engine there is. Starts the trader's
 /// shell, so it can take seconds.
 pub async fn search_path(
-    programs: &Programs,
+    errand: &Errand,
     specs: &[&'static Spec],
     here: &Surroundings,
 ) -> SearchPath {
     let own = here.path();
-    let shell = login_shell_path(programs, here).await;
+    let shell = login_shell_path(errand, here).await;
     let (specs, here) = (specs.to_vec(), here.clone());
     let known = tokio::task::spawn_blocking(move || {
         let engines = specs.iter().flat_map(|s| folders_of(s, &here));
@@ -179,7 +229,7 @@ pub async fn search_path(
         let system = SYSTEM_FOLDERS.iter().map(PathBuf::from);
         engines
             .chain(shared)
-            .chain(nvm_folders(&here))
+            .chain(managed_folders(&specs, &here))
             .chain(system)
             .filter(|folder| folder.is_dir())
             .collect::<Vec<_>>()
@@ -207,7 +257,7 @@ const ENDINGS: &[&str] = match cfg!(windows) {
 
 /// Every copy of the engine's program on the path, each real file once.
 fn copies(names: &[&str], path: &SearchPath) -> Vec<PathBuf> {
-    let (mut found, mut real) = (Vec::new(), Vec::new());
+    let (mut found, mut files) = (Vec::new(), Vec::new());
     for name in names {
         for folder in &path.0 {
             let mut named = ENDINGS
@@ -216,9 +266,9 @@ fn copies(names: &[&str], path: &SearchPath) -> Vec<PathBuf> {
             let Some(program) = named.find(|p| is_program(p)) else {
                 continue;
             };
-            let file = program.canonicalize().unwrap_or_else(|_| program.clone());
-            if !real.contains(&file) {
-                real.push(file);
+            let file = real::real(&program).unwrap_or_else(|_| program.clone());
+            if !files.contains(&file) {
+                files.push(file);
                 found.push(program);
             }
         }
@@ -226,22 +276,13 @@ fn copies(names: &[&str], path: &SearchPath) -> Vec<PathBuf> {
     found
 }
 
-/// What starts the program itself, without a shell.
-#[cfg(windows)]
-fn starts(program: &Path, path: &SearchPath) -> Result<Vec<OsString>, String> {
-    super::shim::starts(program, path)
-}
-#[cfg(not(windows))]
-fn starts(program: &Path, _path: &SearchPath) -> Result<Vec<OsString>, String> {
-    Ok(vec![program.into()])
-}
-
 /// An engine's program as it was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     /// The copy, as the page shows it.
     pub path: PathBuf,
-    /// What starts it.
+    /// What starts it: the real files behind that copy. What an engine is
+    /// told apart from another by is about these.
     pub starts: Vec<OsString>,
     pub version: Version,
 }
@@ -271,7 +312,7 @@ enum Said {
 
 /// What any program of an engine is started with, apart from an answer's own.
 pub struct Around<'a> {
-    pub programs: &'a Programs,
+    pub errand: &'a Errand,
     pub here: &'a Surroundings,
     pub path: &'a SearchPath,
 }
@@ -294,8 +335,8 @@ impl Around<'_> {
             let folder = room.folders().map(|f| f.temporary()).unwrap_or_default();
             env::for_program(Some(spec), self.here, &path, &folder, room.mark())
         };
-        self.programs
-            .ask(&command, environment, short(seconds, 64 * 1024))
+        self.errand
+            .ask(command, environment, short(seconds, 64 * 1024))
             .await
     }
 
@@ -341,9 +382,19 @@ impl Around<'_> {
     }
 
     /// Look at one copy.
-    async fn look_at(&self, spec: &Spec, path: &Path) -> Result<Found, Found> {
+    async fn look_at(&self, spec: &'static Spec, path: &Path) -> Result<Found, Found> {
         let not = |why| Found::Unusable(path.to_path_buf(), why);
-        let starts = starts(path, self.path).map_err(not)?;
+        let (file, search, here) = (path.to_path_buf(), self.path.clone(), self.here.clone());
+        let starts = tokio::task::spawn_blocking(move || {
+            // A link on the path can lead to where the sign-in is.
+            let leads_to = real::real(&file).unwrap_or_else(|_| file.clone());
+            match not_looked_at(spec, &file, &leads_to, &here) {
+                Some(why) => Err(why),
+                None => real::starts(&file, &search),
+            }
+        });
+        let starts = starts.await.unwrap_or_else(|_| Err(UNREAD.into()));
+        let starts = starts.map_err(not)?;
         match self.version(spec, path, &starts).await {
             Said::Version(version) => {
                 let program = Program {
@@ -362,12 +413,16 @@ impl Around<'_> {
     }
 
     /// Find the engine: at the path the trader gave, else on the search path.
-    pub async fn find(&self, spec: &Spec, by_hand: Option<&Path>) -> Found {
+    pub async fn find(&self, spec: &'static Spec, by_hand: Option<&Path>) -> Found {
         let all = match by_hand {
-            Some(path) => match refused_path(spec, path, self.here) {
-                Some(why) => return Found::Unusable(path.to_path_buf(), why),
-                None => vec![path.to_path_buf()],
-            },
+            Some(path) => {
+                let (file, here) = (path.to_path_buf(), self.here.clone());
+                let refused = tokio::task::spawn_blocking(move || refused_path(spec, &file, &here));
+                match refused.await.unwrap_or_else(|_| Some(UNREAD.into())) {
+                    Some(why) => return Found::Unusable(path.to_path_buf(), why),
+                    None => vec![path.to_path_buf()],
+                }
+            }
             None => {
                 let (names, path) = (spec.names, self.path.clone());
                 let looked = tokio::task::spawn_blocking(move || copies(names, &path));
@@ -388,7 +443,8 @@ impl Around<'_> {
 }
 
 /// Why a path the trader gave is not used, decided from the path alone before
-/// anything touches the file, then from what is there.
+/// anything touches the file, then from where it leads and what is there.
+/// Blocks.
 pub fn refused_path(spec: &Spec, path: &Path, here: &Surroundings) -> Option<String> {
     let (title, at) = (spec.title, path.display());
     let whole = path.is_absolute()
@@ -402,31 +458,46 @@ pub fn refused_path(spec: &Spec, path: &Path, here: &Surroundings) -> Option<Str
             "Enter the full path to {title}'s program on this computer."
         ));
     }
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if let Some(why) = not_looked_at(spec, path, path, here) {
+        return Some(why);
+    }
+    let Ok(file) = real::real(path) else {
+        return Some(format!("No program was found at {at}."));
+    };
+    if let Some(why) = not_looked_at(spec, path, &file, here) {
+        return Some(why);
+    }
+    match file.metadata() {
+        Ok(found) if found.is_dir() => Some(format!("{at} is a folder, not a program.")),
+        Ok(_) if is_program(&file) => None,
+        Ok(_) => Some(format!("{at} is not a program.")),
+        Err(_) => Some(format!("No program was found at {at}.")),
+    }
+}
+
+/// Why `file`, which the trader gave as `path`, is not even opened: it is a
+/// secret by its name, or lies where the engine keeps its sign-in.
+fn not_looked_at(spec: &Spec, path: &Path, file: &Path, here: &Surroundings) -> Option<String> {
+    let (title, at) = (spec.title, path.display());
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
     let name = name.to_lowercase();
     if SECRET_NAMES.iter().any(|secret| name.contains(secret)) {
         return Some(format!(
             "{at} is not a program. Enter the path to {title}'s program itself."
         ));
     }
-    if in_own_folder(spec, path, here) {
-        return Some(format!(
+    in_own_folder(spec, file, here).then(|| {
+        format!(
             "{at} is inside {title}'s own settings folder, which OpenAlgo never looks into. \
              Enter the path to {title}'s program itself."
-        ));
-    }
-    match path.metadata() {
-        Ok(found) if found.is_dir() => Some(format!("{at} is a folder, not a program.")),
-        Ok(_) if is_program(path) => None,
-        Ok(_) => Some(format!("{at} is not a program.")),
-        Err(_) => Some(format!("No program was found at {at}.")),
-    }
+        )
+    })
 }
 
 /// Whether the path is in the engine's settings folder and not where its
 /// vendor installs the program.
 fn in_own_folder(spec: &Spec, path: &Path, here: &Surroundings) -> bool {
-    if folders_of(spec, here).iter().any(|f| path.starts_with(f)) {
+    if folders_of(spec, here).iter().any(|f| within(path, f)) {
         return false;
     }
     let home = here.home();
@@ -437,7 +508,23 @@ fn in_own_folder(spec: &Spec, path: &Path, here: &Surroundings) -> bool {
         .filter_map(|name| Some(home.as_ref()?.join(name)));
     in_home
         .chain(named.map(PathBuf::from))
-        .any(|own| path.starts_with(own))
+        .any(|own| within(path, &own))
+}
+
+/// Whether a path is in a folder, however both are written: with a link on
+/// the way, or in other letters where the system takes no notice of them.
+fn within(path: &Path, folder: &Path) -> bool {
+    let same = |a: &Path, b: &Path| match cfg!(any(windows, target_os = "macos")) {
+        true => a
+            .to_string_lossy()
+            .to_lowercase()
+            .eq(&b.to_string_lossy().to_lowercase()),
+        false => a == b,
+    };
+    let folders = [Some(folder.to_path_buf()), real::real(folder).ok()];
+    let folders: Vec<PathBuf> = folders.into_iter().flatten().collect();
+    path.ancestors()
+        .any(|above| folders.iter().any(|folder| same(above, folder)))
 }
 
 #[cfg(test)]

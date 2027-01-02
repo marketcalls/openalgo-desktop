@@ -6,6 +6,8 @@
 //!
 //! - It is started by its path with a list of arguments, never as text a
 //!   shell reads, and nothing secret is on the command line.
+//! - Nothing above its folder holds instructions an engine would obey
+//!   ([`folder::Root::nothing_to_obey`], asked right before every start).
 //! - Its environment is built name by name (`env`), and it works in an empty
 //!   folder only this account can open (`folder`).
 //! - It is under a guard (`guard`), so it ends with everything it started:
@@ -13,10 +15,13 @@
 //!   ([`Programs::end_all`]), when it takes too long or writes too much, and
 //!   when the app itself is gone. What a crash of the whole computer's
 //!   session left is ended at the next start ([`Programs::tidy`]).
+//! - It belongs to the sign-in its [`Place`] or [`Errand`] was given in: what
+//!   was on its way when the app ended all of them is not started.
 //! - At most [`ANSWERS_AT_ONCE`] engines answer at a time.
 //!
-//! `find` looks for an engine's program and asks for its version; `shim`
-//! reads what an npm command file on Windows starts.
+//! In order: [`Programs::place`], [`Programs::room`], [`Programs::start`]; or
+//! [`Errand::ask`] for a short question. `find` looks for an engine's program
+//! and asks for its version; `real` tells which program is behind a name.
 //!
 //! Only the desktop app has this module: the server build has no code that
 //! starts a program (`super`).
@@ -29,11 +34,11 @@ pub mod guard;
 mod leftovers;
 pub mod lines;
 pub mod mark;
+mod real;
 mod running;
-#[cfg(any(windows, test))]
-mod shim;
 mod tree;
 
+use running::Begun;
 pub use running::{Did, Ended, Limits, NotTaken, Running, Why};
 
 use env::Environment;
@@ -45,9 +50,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
-use tokio_util::task::TaskTracker;
+use tokio_util::task::task_tracker::{TaskTracker, TaskTrackerToken};
 
 /// Engines answering at the same time.
 pub const ANSWERS_AT_ONCE: usize = 2;
@@ -67,6 +72,12 @@ const APP_REPLACED: &str = concat!(
 it was open: quit it, open it again, then try once more."
 );
 
+/// The app ended all programs while this one was on its way.
+const STOPPED: &str = "This was stopped before the AI engine had started.";
+
+/// Nothing is known of a start that broke off.
+const LOST: &str = "OpenAlgo could not start the AI engine. Try again.";
+
 /// Why a program was not started, as the trader reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotStarted(pub String);
@@ -77,8 +88,25 @@ impl From<NoFolder> for NotStarted {
     }
 }
 
-/// The right to have one engine answer.
-pub struct Place(OwnedSemaphorePermit);
+/// The right to start one program, held from before its folders are made until
+/// it has ended. It belongs to the sign-in it was given in: after
+/// [`Programs::end_all`] nothing is started with it, and
+/// [`Programs::none_runs`] waits until it is given back.
+pub struct Place {
+    stop: CancellationToken,
+    _permit: OwnedSemaphorePermit,
+    _counted: TaskTrackerToken,
+}
+
+impl Place {
+    /// Nothing, or that all programs were ended since it was given.
+    fn stands(&self) -> Result<(), NotStarted> {
+        match self.stop.is_cancelled() {
+            true => Err(NotStarted(STOPPED.into())),
+            false => Ok(()),
+        }
+    }
+}
 
 /// A program to start: the program itself and its arguments.
 pub struct Command {
@@ -109,10 +137,12 @@ impl Command {
     }
 }
 
-/// The folders and the mark of one start. They are gone with it.
+/// The folders and the mark of one start, and its place. The folders are gone
+/// before the place is given back.
 pub struct Room {
     folders: Option<Folders>,
     mark: Mark,
+    place: Place,
 }
 
 impl Room {
@@ -148,6 +178,56 @@ impl Cleared {
     }
 }
 
+/// A start, up to the moment before it.
+struct Ready {
+    starting: tokio::process::Command,
+    room: Room,
+}
+
+impl Ready {
+    fn of(
+        app: &Path,
+        room: Room,
+        command: &Command,
+        environment: Environment,
+    ) -> Result<Self, NotStarted> {
+        if let Some(why) = command.refusal() {
+            tracing::error!("An AI engine was not started: {}", why);
+            return Err(NotStarted(
+                "OpenAlgo cannot start this AI engine's program safely.".into(),
+            ));
+        }
+        let work = room.folders().map(|f| f.work.clone()).unwrap_or_default();
+        let mut starting = tokio::process::Command::new(app);
+        starting
+            .arg(guard::COMMAND)
+            .arg(std::process::id().to_string())
+            .args(&command.program)
+            .args(&command.args)
+            .env_clear()
+            .envs(environment)
+            .current_dir(work)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        #[cfg(windows)]
+        starting.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+        Ok(Self { starting, room })
+    }
+
+    /// The one place a program is started, after the last look at whether it
+    /// may be. Blocks for a moment.
+    fn start(mut self, root: &Root) -> Result<Begun, NotStarted> {
+        root.nothing_to_obey()?;
+        self.room.place.stands()?;
+        let child = self.starting.spawn().map_err(|e| {
+            tracing::error!("An AI engine's guard did not start: {}", e);
+            NotStarted(APP_REPLACED.into())
+        })?;
+        Ok(Begun::new(child, self.room))
+    }
+}
+
 /// Where programs are started from.
 pub struct Programs {
     /// The app's own file, which is the guard too.
@@ -157,8 +237,9 @@ pub struct Programs {
     questions: Arc<Semaphore>,
     running: TaskTracker,
     /// What an earlier start of the app left is cleared, once, before the
-    /// first folder is made.
-    tidied: tokio::sync::OnceCell<()>,
+    /// first folder is made. Held by the clearing itself, so nobody makes a
+    /// folder beside one whose caller has gone.
+    tidied: Arc<tokio::sync::Mutex<bool>>,
     /// Ends every program there is; a new one for those after.
     stop: parking_lot::Mutex<CancellationToken>,
 }
@@ -175,15 +256,39 @@ impl Programs {
             answers: Arc::new(Semaphore::new(ANSWERS_AT_ONCE)),
             questions: Arc::new(Semaphore::new(QUESTIONS_AT_ONCE)),
             running,
-            tidied: tokio::sync::OnceCell::new(),
+            tidied: Arc::default(),
             stop: parking_lot::Mutex::default(),
         }
     }
 
     /// A place for an engine to answer, or that both are taken.
     pub fn place(&self) -> Result<Place, NotStarted> {
+        let stop = self.stop();
         let free = self.answers.clone().try_acquire_owned();
-        free.map(Place).map_err(|_| NotStarted(ALL_BUSY.into()))
+        let permit = free.map_err(|_| NotStarted(ALL_BUSY.into()))?;
+        Ok(self.given(permit, stop))
+    }
+
+    /// What ends what begins now.
+    fn stop(&self) -> CancellationToken {
+        self.stop.lock().child_token()
+    }
+
+    fn given(&self, permit: OwnedSemaphorePermit, stop: CancellationToken) -> Place {
+        Place {
+            stop,
+            _permit: permit,
+            _counted: self.running.token(),
+        }
+    }
+
+    /// What the app asks programs from now on, one question after the other,
+    /// until all programs are ended.
+    pub fn errand(self: &Arc<Self>) -> Errand {
+        Errand {
+            programs: self.clone(),
+            stop: self.stop(),
+        }
     }
 
     /// The root of the private folders.
@@ -197,8 +302,9 @@ impl Programs {
 
     /// Empty private folders for one start. `of` is what the working folder
     /// is for ([`Root::open`]); none gives one that is used this once.
-    pub async fn room(&self, of: Option<String>) -> Result<Room, NotStarted> {
+    pub async fn room(&self, place: Place, of: Option<String>) -> Result<Room, NotStarted> {
         self.tidy().await;
+        place.stands()?;
         let (root, mark) = (self.root()?.clone(), Mark::random());
         let made = tokio::task::spawn_blocking(move || {
             let of = of.unwrap_or_else(|| mark.as_str().to_string());
@@ -206,6 +312,7 @@ impl Programs {
             Ok::<_, NoFolder>(Room {
                 folders: Some(folders),
                 mark,
+                place,
             })
         });
         match made.await {
@@ -216,69 +323,91 @@ impl Programs {
         }
     }
 
-    /// Start an engine for an answer.
-    pub fn start(
+    /// Start a program in its folders.
+    pub async fn start(
         &self,
-        place: Place,
         room: Room,
-        command: &Command,
+        command: Command,
         environment: Environment,
         limits: Limits,
     ) -> Result<Running, NotStarted> {
-        self.started(place.0, room, command, environment, limits)
+        let (app, root) = (self.app.clone(), self.root()?.clone());
+        let (caller, started) = oneshot::channel();
+        // The task has the program from its first moment, whatever becomes of
+        // the caller.
+        self.running.spawn(async move {
+            let begun = tokio::task::spawn_blocking(move || {
+                Ready::of(&app, room, &command, environment)?.start(&root)
+            });
+            match begun.await {
+                Ok(Ok(begun)) => begun.watched(limits, caller).await,
+                Ok(Err(not)) => drop(caller.send(Err(not))),
+                Err(_) => drop(caller.send(Err(NotStarted(LOST.into())))),
+            }
+        });
+        started
+            .await
+            .unwrap_or_else(|_| Err(NotStarted(LOST.into())))
     }
 
-    fn started(
-        &self,
-        place: OwnedSemaphorePermit,
-        room: Room,
-        command: &Command,
-        environment: Environment,
-        limits: Limits,
-    ) -> Result<Running, NotStarted> {
-        if let Some(why) = command.refusal() {
-            tracing::error!("An AI engine was not started: {}", why);
-            return Err(NotStarted(
-                "OpenAlgo cannot start this AI engine's program safely.".into(),
-            ));
+    /// End every program now: sign-out, lock, password change, fresh start,
+    /// reset, quit. [`Programs::none_runs`] waits until it is done.
+    pub fn end_all(&self) {
+        std::mem::take(&mut *self.stop.lock()).cancel();
+    }
+
+    /// Wait until no program runs or is on its way, and the folders of all of
+    /// them are gone.
+    pub async fn none_runs(&self) {
+        self.running.wait().await;
+    }
+
+    /// At the start of the app, or before the first program when that comes
+    /// sooner: end what an app that ended without ending its programs left
+    /// running, and remove its folders.
+    pub async fn tidy(&self) {
+        let mut tidied = self.tidied.clone().lock_owned().await;
+        let Some(root) = self.root.clone().filter(|_| !*tidied) else {
+            return;
+        };
+        let cleared = self.running.spawn_blocking(move || {
+            // Before the work: a second try would remove the folders of what
+            // has started since.
+            *tidied = true;
+            clear_left_behind(&root);
+        });
+        if cleared.await.is_err() {
+            tracing::error!("What an AI engine had left could not be cleared");
         }
-        let work = room.folders().map(|f| f.work.clone()).unwrap_or_default();
-        let mut starting = tokio::process::Command::new(&self.app);
-        starting
-            .arg(guard::COMMAND)
-            .arg(std::process::id().to_string())
-            .args(&command.program)
-            .args(&command.args)
-            .env_clear()
-            .envs(environment)
-            .current_dir(work)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        starting.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-        let child = starting.spawn().map_err(|e| {
-            tracing::error!("An AI engine's guard did not start: {}", e);
-            NotStarted(APP_REPLACED.into())
-        })?;
-        let stop = self.stop.lock().child_token();
-        let (watch, running) = running::hold(child, room, limits, stop, place);
-        self.running.spawn(watch);
-        Ok(running)
     }
+}
 
+/// A row of short questions, such as a look for the engines. It belongs to the
+/// sign-in it was begun in, as a [`Place`] does.
+pub struct Errand {
+    programs: Arc<Programs>,
+    stop: CancellationToken,
+}
+
+impl Errand {
     /// Ask a program something short and read all it answers.
     pub async fn ask(
         &self,
-        command: &Command,
+        command: Command,
         environment: impl FnOnce(&Room) -> Environment,
         limits: Limits,
     ) -> Result<Answered, NotStarted> {
-        let questions = self.questions.clone().acquire_owned().await;
-        let place = questions.map_err(|_| NotStarted(ALL_BUSY.into()))?;
-        let room = self.room(None).await?;
+        let programs = &self.programs;
+        let permit = tokio::select! {
+            biased;
+            () = self.stop.cancelled() => return Err(NotStarted(STOPPED.into())),
+            permit = programs.questions.clone().acquire_owned() => permit,
+        };
+        let permit = permit.map_err(|_| NotStarted(LOST.into()))?;
+        let place = programs.given(permit, self.stop.child_token());
+        let room = programs.room(place, None).await?;
         let environment = environment(&room);
-        let mut running = self.started(place, room, command, environment, limits)?;
+        let mut running = programs.start(room, command, environment, limits).await?;
         running.no_more();
         let mut text = Vec::new();
         while let Some(did) = running.next().await {
@@ -296,34 +425,7 @@ impl Programs {
                 }
             }
         }
-        Err(NotStarted("The program's answer was lost.".into()))
-    }
-
-    /// End every program now: sign-out, lock, password change, fresh start,
-    /// reset, quit. [`Programs::none_runs`] waits until it is done.
-    pub fn end_all(&self) {
-        std::mem::take(&mut *self.stop.lock()).cancel();
-    }
-
-    /// Wait until no program runs and the folders of all of them are gone.
-    pub async fn none_runs(&self) {
-        self.running.wait().await;
-    }
-
-    /// At the start of the app, or before the first program when that comes
-    /// sooner: end what an app that ended without ending its programs left
-    /// running, and remove its folders.
-    pub async fn tidy(&self) {
-        let clear = async || {
-            let Some(root) = self.root.clone() else {
-                return;
-            };
-            let cleared = tokio::task::spawn_blocking(move || clear_left_behind(&root));
-            if cleared.await.is_err() {
-                tracing::error!("What an AI engine had left could not be cleared");
-            }
-        };
-        self.tidied.get_or_init(clear).await;
+        Err(NotStarted(LOST.into()))
     }
 }
 

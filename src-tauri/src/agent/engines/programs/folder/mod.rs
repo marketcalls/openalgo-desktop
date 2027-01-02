@@ -1,21 +1,25 @@
 //! The private folders a program works in.
 //!
-//! Under one root that only this account can open: `/tmp` on macOS and Linux
-//! and the trader's local application data on Windows, never the app's data
-//! folder (its databases are no neighbours for a vendor's program) and never
-//! the trader's home or documents. Below it one folder per data folder, so
-//! that two copies of the app do not clear each other's.
+//! Under one root that only this account can open, in a folder that is this
+//! account's alone where the system has one (`system::shared`), never the
+//! app's data folder (its databases are no neighbours for a vendor's program)
+//! and never the trader's documents. Below it one folder per data folder, so
+//! that two copies of the app do not clear each other's. A folder that is
+//! there already is used only when it is this account's and lets in nobody
+//! else.
 //!
 //! Each start gets an empty working folder and, apart from it, a folder for
 //! what it is given (its instructions, its temporary files). Both are gone
 //! when it has ended, or at the next start of the app after a crash.
 //!
 //! An engine looks from its working folder upwards for files with
-//! instructions and settings, and obeys them. So no folder from the root
-//! up may hold one ([`marker_above`]).
+//! instructions and settings, and obeys them. So nothing is started while a
+//! folder from the root up holds one ([`Root::nothing_to_obey`], which
+//! [`super::Programs`] asks itself before every start).
 
 use super::env::Surroundings;
 use super::mark::Mark;
+use super::real::real;
 use crate::agent::engines::spec::Spec;
 use sha2::{Digest, Sha256};
 use std::io;
@@ -45,6 +49,10 @@ const REMOVE_EVERY: Duration = Duration::from_millis(100);
 pub struct Root {
     shared: PathBuf,
     own: PathBuf,
+    /// The trader's home.
+    home: Option<PathBuf>,
+    /// The engines whose files of instructions are looked for.
+    specs: &'static [&'static Spec],
 }
 
 /// Twelve hex digits that stand for `text` in a folder's name.
@@ -53,15 +61,25 @@ fn short(text: &[u8]) -> String {
 }
 
 impl Root {
-    /// The root for the app that works in `data`.
-    pub fn of(data: &Path, here: &Surroundings) -> Option<Self> {
-        Some(Self::under(system::shared(here)?, data))
+    /// The root for the app that works in `data`, and the engines it starts.
+    pub fn of(data: &Path, here: &Surroundings, specs: &'static [&'static Spec]) -> Option<Self> {
+        Some(Self::under(system::shared(here)?, data, here.home(), specs))
     }
 
     /// The root under a given folder (a test's own).
-    pub fn under(shared: PathBuf, data: &Path) -> Self {
+    pub fn under(
+        shared: PathBuf,
+        data: &Path,
+        home: Option<PathBuf>,
+        specs: &'static [&'static Spec],
+    ) -> Self {
         let own = shared.join(short(data.as_os_str().as_encoded_bytes()));
-        Self { shared, own }
+        Self {
+            shared,
+            own,
+            home,
+            specs,
+        }
     }
 
     fn ready(&self) -> Result<&Path, NoFolder> {
@@ -108,24 +126,54 @@ impl Root {
         Ok(folders)
     }
 
+    /// Nothing, or why no program is started: a file or folder above the root
+    /// whose name one of the engines obeys.
+    pub fn nothing_to_obey(&self) -> Result<(), NoFolder> {
+        let found = self.obeyed_above().map_err(|why| {
+            tracing::error!("The folders above an engine's are not known: {}", why);
+            NoFolder(
+                "OpenAlgo could not check the folders above the AI engines' own, so it started \
+                 none. Try again."
+                    .into(),
+            )
+        })?;
+        let Some(path) = found else {
+            return Ok(());
+        };
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let folder = path.parent().unwrap_or(Path::new("")).display();
+        Err(NoFolder(format!(
+            "The folder {folder} holds {name}. AI engines follow what it says, also when OpenAlgo \
+             starts them, so OpenAlgo starts none while it is there. Move it into the project it \
+             belongs to, or give it another name, then try again."
+        )))
+    }
+
     /// The first file or folder with a name an engine obeys in the root or a
-    /// folder above it. An engine's own settings folder in the trader's home
-    /// is loaded wherever it runs, and is not looked for.
-    pub fn marker_above(&self, specs: &[&Spec], home: Option<&Path>) -> Option<PathBuf> {
-        let own: Vec<PathBuf> = home
-            .iter()
-            .flat_map(|home| {
-                let names = specs.iter().flat_map(|s| s.own_folders);
-                names.map(|name| home.join(name))
-            })
-            .collect();
-        self.own
-            .ancestors()
-            .flat_map(|folder| {
-                let names = specs.iter().flat_map(|s| s.markers);
-                names.map(|name| folder.join(name))
-            })
-            .find(|path| !own.contains(path) && path.symlink_metadata().is_ok())
+    /// folder above it, as the path is written and as its links lead. The
+    /// system is asked for each name, so it decides whether `claude.md` is
+    /// `CLAUDE.md`. An engine's own settings folder in the trader's home is
+    /// loaded wherever it runs, and is not looked for.
+    fn obeyed_above(&self) -> io::Result<Option<PathBuf>> {
+        let home = self.home.as_deref().and_then(|home| real(home).ok());
+        let leads = real(&self.own)?;
+        for folder in self.own.ancestors().chain(leads.ancestors()) {
+            let at_home = home.is_some() && real(folder).ok() == home;
+            let own = |name: &str| {
+                let mut own = self.specs.iter().flat_map(|s| s.own_folders);
+                at_home && own.any(|own| *own == name)
+            };
+            for name in self.specs.iter().flat_map(|s| s.markers) {
+                let path = folder.join(name);
+                match path.symlink_metadata() {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                    Ok(_) if own(name) => {}
+                    Ok(_) => return Ok(Some(path)),
+                }
+            }
+        }
+        Ok(None)
     }
 
     /// What an app that ended without ending its programs left: their marks,
@@ -136,8 +184,8 @@ impl Root {
             .collect()
     }
 
-    /// Remove every folder of this copy of the app. Only while none of its
-    /// programs runs.
+    /// Remove every folder of this copy of the app, where they are this
+    /// account's own. Only while none of its programs runs.
     pub fn clear(&self) {
         let names: Vec<String> = self.entries().collect();
         for name in names {
@@ -148,7 +196,7 @@ impl Root {
     }
 
     fn entries(&self) -> impl Iterator<Item = String> {
-        let usable = system::is_private(&self.own);
+        let usable = system::is_private(&self.shared) && system::is_private(&self.own);
         usable
             .then(|| std::fs::read_dir(&self.own).ok())
             .flatten()

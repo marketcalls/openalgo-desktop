@@ -1,8 +1,9 @@
 use super::*;
-use crate::agent::engines::programs::folder::Root;
-use crate::agent::engines::programs::tests::{built, surroundings, Fake, SPEC};
+use crate::agent::engines::programs::tests::{programs_in, surroundings, Fake, SPEC};
+use crate::agent::engines::programs::Programs;
 use serde_json::json;
 use std::ffi::OsStr;
+use std::sync::Arc;
 
 const ANSWER: &str = "2.1.5 (Fake Engine)";
 
@@ -11,15 +12,14 @@ fn says(version: &str) -> serde_json::Value {
 }
 
 struct Bench {
-    programs: Programs,
+    programs: Arc<Programs>,
     home: tempfile::TempDir,
 }
 
 fn bench() -> Bench {
     let home = tempfile::tempdir().unwrap();
-    let root = Root::under(home.path().join("engines"), Path::new("/data"));
     Bench {
-        programs: Programs::new(built("openalgo-desktop"), Some(root)),
+        programs: programs_in(home.path()),
         home,
     }
 }
@@ -36,7 +36,7 @@ impl Bench {
         let path = SearchPath(folders.iter().map(|f| f.to_path_buf()).collect());
         let here = self.here(&[]);
         let around = Around {
-            programs: &self.programs,
+            errand: &self.programs.errand(),
             here: &here,
             path: &path,
         };
@@ -60,7 +60,7 @@ async fn the_first_copy_that_is_the_engine_and_new_enough_is_it() {
     let folders = [&other, &old, &good].map(|f| f.folder.path());
     let program = Program {
         path: good.path.clone(),
-        starts: vec![good.path.clone().into()],
+        starts: vec![real::real(&good.path).unwrap().into()],
         version: Version(2, 1, 5),
     };
     assert_eq!(bench.find(&folders, None).await, Found::Ready(program));
@@ -98,6 +98,38 @@ async fn a_path_by_hand_is_taken_or_refused_in_plain_words() {
     for (path, says) in cases {
         let why = why(bench.find(&folders, Some(path)).await);
         assert!(why.contains(says), "{why}");
+    }
+}
+
+/// A link to a program is shown by its own name and started by the file it
+/// leads to, which is what is asked for its version.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_file_behind_a_link_is_the_program() {
+    let bench = bench();
+    let good = Fake::new("fake-cli-2.1.5", says(ANSWER));
+    let links = tempfile::tempdir().unwrap();
+    let link = links.path().join("fake-cli");
+    std::os::unix::fs::symlink(&good.path, &link).unwrap();
+    match bench.find(&[links.path()], None).await {
+        Found::Ready(program) => {
+            assert_eq!(program.path, link);
+            assert_eq!(program.starts, [real::real(&good.path).unwrap()]);
+        }
+        other => panic!("{other:?}"),
+    }
+    // One that leads to where the sign-in is, is not opened.
+    let own = bench.home.path().join(".fake");
+    std::fs::create_dir(&own).unwrap();
+    std::fs::rename(&good.path, own.join("x")).unwrap();
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(own.join("x"), &link).unwrap();
+    for found in [
+        bench.find(&[links.path()], None).await,
+        bench.find(&[], Some(&link)).await,
+    ] {
+        let why = why(found);
+        assert!(why.contains("never looks into"), "{why}");
     }
 }
 
@@ -157,10 +189,28 @@ async fn the_search_path_has_the_shells_folders_and_the_known_ones() {
     let bench = bench();
     let home = bench.home.path();
     let engine = home.join(".fake").join("bin");
-    let nvm = |v: &str| home.join(".nvm/versions/node").join(v).join("bin");
-    for folder in [&engine, &nvm("v9.1.0"), &nvm("v20.3.1")] {
+    let program = |folder: &Path, name: &str| {
         std::fs::create_dir_all(folder).unwrap();
-    }
+        let file = folder.join(name);
+        std::fs::write(&file, "").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    std::fs::create_dir_all(&engine).unwrap();
+    let nvm = |v: &str| home.join(".nvm/versions/node").join(v).join("bin");
+    program(&nvm("v9.1.0"), "node");
+    program(&nvm("v20.3.1"), "node");
+    let asdf = |tool: &str| home.join(".asdf/installs").join(tool).join("1.0.0/bin");
+    program(&asdf("fake"), "fake-cli");
+    program(&asdf("ruby"), "ruby");
+    let volta = home.join(".volta/tools/image/packages/@fake/cli/bin");
+    program(&volta, "fake-cli");
+    // What only chooses between them is not looked in, wherever it is named.
+    let shims = home.join(".asdf/shims");
+    program(&shims, "fake-cli");
+    let chooses = home.join(".volta/bin");
+    program(&chooses, "volta-shim");
+    let paths = [Path::new("/usr/bin"), &shims, Path::new("/bin"), &chooses];
+    let paths = std::env::join_paths(paths.iter().chain(&[Path::new("not/whole")])).unwrap();
     // A shell that answers as one does, with its own words around.
     let shell = home.join("sh");
     std::fs::write(
@@ -170,11 +220,8 @@ async fn the_search_path_has_the_shells_folders_and_the_known_ones() {
     )
     .unwrap();
     std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let here = bench.here(&[
-        ("SHELL", shell.as_os_str()),
-        ("PATH", OsStr::new("/usr/bin:/bin:not/whole")),
-    ]);
-    let SearchPath(found) = search_path(&bench.programs, &[&SPEC], &here).await;
+    let here = bench.here(&[("SHELL", shell.as_os_str()), ("PATH", &paths)]);
+    let SearchPath(found) = search_path(&bench.programs.errand(), &[&SPEC], &here).await;
     let expected = [
         "/usr/bin".into(),
         "/bin".into(),
@@ -182,12 +229,16 @@ async fn the_search_path_has_the_shells_folders_and_the_known_ones() {
         engine,
         nvm("v20.3.1"),
         nvm("v9.1.0"),
+        asdf("fake"),
+        volta,
     ];
     assert_eq!(found[..expected.len()], expected);
+    assert!(!found.contains(&asdf("ruby")));
+    assert!(!found.contains(&shims) && !found.contains(&chooses));
     // A shell that hangs costs its five seconds and no more.
     std::fs::write(&shell, "#!/bin/sh\nexec sleep 600\n").unwrap();
     let began = std::time::Instant::now();
-    let SearchPath(found) = search_path(&bench.programs, &[&SPEC], &here).await;
+    let SearchPath(found) = search_path(&bench.programs.errand(), &[&SPEC], &here).await;
     assert!(!found.contains(&PathBuf::from("/from/shell")));
     assert!(began.elapsed().as_secs() < 30);
 }

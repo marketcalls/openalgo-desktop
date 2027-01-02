@@ -7,11 +7,11 @@
 
 use super::lines::{Bounds, Lines, Read};
 use super::mark::Mark;
-use super::{tree, Room};
+use super::{tree, NotStarted, Room};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout};
-use tokio::sync::{mpsc, OwnedSemaphorePermit};
+use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tokio_util::task::AbortOnDropHandle;
@@ -72,6 +72,8 @@ pub enum Did {
 /// A started program, held by its caller.
 pub struct Running {
     did: mpsc::Receiver<Did>,
+    /// Apart from its lines, so that its end waits for nobody to read them.
+    ended: oneshot::Receiver<Ended>,
     tell: Option<mpsc::Sender<Vec<u8>>>,
     stop: DropGuard,
 }
@@ -84,7 +86,10 @@ pub struct NotTaken;
 impl Running {
     /// What it does next; `None` after its end.
     pub async fn next(&mut self) -> Option<Did> {
-        self.did.recv().await
+        match self.did.recv().await {
+            Some(did) => Some(did),
+            None => self.ended.try_recv().ok().map(Did::Ended),
+        }
     }
 
     /// Write a line to it. Never waits.
@@ -101,14 +106,9 @@ impl Running {
 
     /// End it now, with everything it started, and wait until that is done.
     pub async fn end(self) -> Option<Ended> {
-        let Self { mut did, stop, .. } = self;
+        let Self { ended, stop, .. } = self;
         drop(stop);
-        while let Some(next) = did.recv().await {
-            if let Did::Ended(ended) = next {
-                return Some(ended);
-            }
-        }
-        None
+        ended.await.ok()
     }
 }
 
@@ -124,40 +124,66 @@ impl Drop for Held {
     }
 }
 
-/// All that belongs to one program.
-pub(super) struct Started {
+/// A started guard that nobody watches yet. Dropped, it is ended.
+pub(super) struct Begun {
     child: Held,
     room: Room,
+}
+
+impl Begun {
+    pub fn new(child: Child, room: Room) -> Self {
+        let child = Held(child);
+        Self { child, room }
+    }
+
+    /// Hand the program to its caller and watch it to its end. One that all
+    /// programs were ended for while it started is ended first, and its
+    /// caller told that it was not started.
+    pub async fn watched(self, limits: Limits, caller: Caller) {
+        let (did, hears) = mpsc::channel(WAITING_LINES);
+        let (tell, told) = mpsc::channel(WAITING_LINES);
+        let (says, ended) = oneshot::channel();
+        let stop = self.room.place.stop.clone();
+        let stands = self.room.place.stands();
+        let running = Running {
+            did: hears,
+            tell: Some(tell),
+            ended,
+            stop: stop.clone().drop_guard(),
+        };
+        let started = Started {
+            child: self.child,
+            limits,
+            stop,
+            did,
+            ended: says,
+            room: self.room,
+        };
+        match stands {
+            Ok(()) => {
+                // A caller that is gone drops it, which ends the program.
+                drop(caller.send(Ok(running)));
+                started.watch(told).await;
+            }
+            Err(not) => {
+                started.watch(told).await;
+                drop(caller.send(Err(not)));
+            }
+        }
+    }
+}
+
+/// Who waits for a program to start.
+type Caller = oneshot::Sender<Result<Running, NotStarted>>;
+
+/// All that belongs to one program.
+struct Started {
+    child: Held,
     limits: Limits,
     stop: CancellationToken,
     did: mpsc::Sender<Did>,
-    _place: OwnedSemaphorePermit,
-}
-
-/// Put a started guard in the hands of its task (`watch`) and its caller.
-pub(super) fn hold(
-    child: Child,
+    ended: oneshot::Sender<Ended>,
     room: Room,
-    limits: Limits,
-    stop: CancellationToken,
-    place: OwnedSemaphorePermit,
-) -> (impl std::future::Future<Output = ()>, Running) {
-    let (did, hears) = mpsc::channel(WAITING_LINES);
-    let (tell, told) = mpsc::channel(WAITING_LINES);
-    let started = Started {
-        child: Held(child),
-        room,
-        limits,
-        stop: stop.clone(),
-        did,
-        _place: place,
-    };
-    let running = Running {
-        did: hears,
-        tell: Some(tell),
-        stop: stop.drop_guard(),
-    };
-    (started.watch(told), running)
 }
 
 async fn write(mut to: ChildStdin, mut lines: mpsc::Receiver<Vec<u8>>) {
@@ -212,14 +238,14 @@ impl Started {
             None => Ok(Ok(Vec::new())),
         };
         let errors = errors.ok().and_then(Result::ok).unwrap_or_default();
-        let ended = Did::Ended(Ended {
+        // Its place is free before its caller hears of the end.
+        drop(self.room);
+        // A caller that is gone hears nothing.
+        drop(self.ended.send(Ended {
             why,
             code,
             errors: String::from_utf8_lossy(&errors).into_owned(),
-        });
-        // A caller that is gone hears nothing. One that is there reads to the
-        // end, so this does not wait for long.
-        let _ = self.did.send(ended).await;
+        }));
     }
 
     /// Pass its lines on until it is over, and say why it is.

@@ -97,6 +97,8 @@ tokio = { version = "1", features = ["full"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
+# A path with its links followed, without Windows' `\\?\` in front.
+dunce = "1"
 
 # Binary parsing
 byteorder = "1.5"
