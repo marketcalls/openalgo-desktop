@@ -33,16 +33,19 @@ function row(id: string, role: 'user' | 'assistant', content: string): AgentMess
     tools: [],
     attachments: [],
     notices: [],
+    questions: [],
   } as unknown as AgentMessage
 }
 
-const messages: AgentMessage[] = [
+let messages: AgentMessage[] = []
+const THREAD: AgentMessage[] = [
   row('stored-182', 'user', 'write a python script to fetch TCS history'),
   row('stored-183', 'assistant', 'here you go'),
 ]
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
+  listQueued: async () => [],
   truncateConversation: (...args: unknown[]) => truncate(...(args as [])),
   getSettings: async () => ({ data: { trading_enabled: false } }),
   listModels: async () => [],
@@ -68,6 +71,7 @@ vi.mock('@/components/agent/ConversationSidebar', () => ({
   ConversationSidebar: () => <aside />,
 }))
 vi.mock('@/components/agent/ModelPicker', () => ({ ModelPicker: () => <div /> }))
+vi.mock('@/components/agent/ChatCommandLevel', () => ({ ChatCommandLevel: () => null }))
 
 function wrap(node: ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -77,6 +81,7 @@ function wrap(node: ReactElement) {
 beforeEach(() => {
   truncate.mockClear()
   send.mockClear()
+  messages = THREAD
 })
 
 describe('AgentChat retry', () => {
@@ -89,6 +94,41 @@ describe('AgentChat retry', () => {
 
     // The row named is the USER message, so the old answer goes with it.
     expect(truncate).toHaveBeenCalledWith(66, 182)
+  })
+
+  it('is not offered under an answer OpenAlgo started, whose question nobody typed', async () => {
+    messages = [
+      ...THREAD,
+      { ...row('stored-184', 'user', '[Watch] SBIN is at 800.00: sell'), origin: 'watch' },
+      row('stored-185', 'assistant', 'It got there'),
+    ]
+    wrap(<AgentChat />)
+
+    await userEvent.hover(await screen.findByText('It got there'))
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('is not offered under an automation report, which a retry would delete', async () => {
+    messages = [
+      ...THREAD,
+      {
+        ...row('stored-190', 'assistant', 'Nothing gapped more than 2% today.'),
+        report: {
+          routineId: 4,
+          routine: 'Gap scan',
+          runId: 9,
+          runChat: 31,
+          at: '2026-12-07T03:51:10+00:00',
+          question: null,
+        },
+      },
+    ]
+    wrap(<AgentChat />)
+
+    await userEvent.hover(await screen.findByText('Nothing gapped more than 2% today.'))
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 
   it('re-sends the question it truncated, so the turn actually happens', async () => {

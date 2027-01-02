@@ -1,0 +1,10 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe_orders"}, "reply": {"type": "subscribe_orders", "status": "success", "message": "Subscribed to order updates"}}
+{"step": "upstream_connected", "socket": "orders", "connection": 1, "path": "/V2/ws?userId=AB1234&jKey=jk&source=developer-api"}
+{"step": "push", "socket": "orders", "frame": "frames/login_ok.json"}
+{"step": "push", "socket": "orders", "frame": "frames/order_ack.json"}
+{"step": "receive", "client": "a", "frame": "expected/order_ack.json"}
+{"step": "drop_upstream", "socket": "orders", "note": "Firstock drops the order socket."}
+{"step": "upstream_connected", "socket": "orders", "connection": 2, "path": "/V2/ws?userId=AB1234&jKey=jk&source=developer-api", "note": "The same address again."}
+{"step": "push", "socket": "orders", "frame": "frames/login_ok.json", "connection": 2}
+{"step": "push", "socket": "orders", "frame": "frames/order_complete.json", "connection": 2}
+{"step": "receive", "client": "a", "frame": "expected/order_complete.json"}

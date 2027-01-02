@@ -1391,3 +1391,245 @@ select::-webkit-scrollbar-thumb {
     transform: translateX(312.5%);
   }
 }
+
+/* The live line under a running answer (TurnStatusLine.tsx): working dots
+   beside a shimmering phrase. The dots also mark a chat that is still
+   answering. With reduced motion they rest at an even tone. */
+@keyframes status-dots-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes working-dot {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  30% {
+    opacity: 1;
+  }
+  60% {
+    opacity: 0.25;
+  }
+}
+
+@keyframes status-sheen {
+  0% {
+    background-position: 100% 0;
+  }
+  35%,
+  100% {
+    background-position: 0 0;
+  }
+}
+
+@keyframes status-phrase-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.status-dots-in {
+  animation: status-dots-in 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.working-dot {
+  animation: working-dot 1.6s steps(2, jump-none) infinite;
+}
+
+/* The bot's mascot stands first and leaves for the dots. */
+@keyframes mascot-in {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes status-mascot-out {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+.mascot-in {
+  animation: mascot-in 380ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  transform-origin: 14px 14px;
+}
+
+/* Lucide strokes at 2px, heavy beside the agent pages' 13 to 14px type. A
+   strokeWidth prop is left alone. */
+[data-agent-ui] :where(svg.lucide[stroke-width='2']) {
+  stroke-width: 1.9;
+}
+
+@keyframes icon-swap-in {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+}
+
+.icon-swap-in {
+  animation: icon-swap-in 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.status-mascot-out {
+  animation: status-mascot-out 240ms ease-in both;
+}
+
+.status-sheen {
+  background-image: linear-gradient(
+    90deg,
+    var(--muted-foreground) 30%,
+    var(--foreground) 50%,
+    var(--muted-foreground) 70%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: status-sheen 2s linear infinite;
+}
+
+.status-phrase-in {
+  animation: status-phrase-in 320ms ease-out both;
+}
+
+.chevron-turn {
+  transition: rotate 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes menu-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.96);
+  }
+}
+
+.menu-in {
+  animation: menu-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes panel-beside-in {
+  from {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-beside-out {
+  to {
+    margin-inline-end: calc(-1 * var(--side-panel-w));
+    opacity: 0;
+  }
+}
+
+@keyframes panel-rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+@keyframes panel-sink-out {
+  to {
+    opacity: 0;
+    transform: translateY(32px);
+  }
+}
+
+.side-panel {
+  --side-panel-w: 320px;
+  animation: panel-rise-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.side-panel[data-leaving] {
+  animation: panel-sink-out 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (min-width: 768px) {
+  .side-panel {
+    animation-name: panel-beside-in;
+  }
+
+  .side-panel[data-leaving] {
+    animation-name: panel-beside-out;
+  }
+}
+
+/* The dashboard library's loading skeleton, for a data view whose chunk has not arrived. */
+@keyframes data-view-shimmer {
+  from {
+    background-position: 110% 0;
+  }
+  to {
+    background-position: -110% 0;
+  }
+}
+.data-view-skel {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 0%,
+    color-mix(in srgb, var(--foreground) 7%, transparent) 40%,
+    color-mix(in srgb, var(--foreground) 4%, transparent) 80%
+  );
+  background-size: 220% 100%;
+  animation: data-view-shimmer 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .data-view-skel {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-dots-in,
+  .status-phrase-in {
+    animation: none;
+  }
+
+  .working-dot {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .status-sheen {
+    animation: none;
+    background-image: none;
+    color: inherit;
+    -webkit-text-fill-color: currentColor;
+  }
+
+  .icon-swap-in,
+  .mascot-in,
+  .status-mascot-out,
+  .menu-in,
+  .side-panel,
+  .side-panel[data-leaving] {
+    animation: none;
+  }
+
+  .chevron-turn {
+    transition: none;
+  }
+}
+
+/* Desktop: Windows' contrast themes take the background away, and with it
+   text that is see-through to show it. */
+@media (forced-colors: active) {
+  .status-sheen {
+    background-image: none;
+    color: CanvasText;
+    -webkit-text-fill-color: currentColor;
+  }
+}

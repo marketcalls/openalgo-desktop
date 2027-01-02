@@ -37,7 +37,7 @@ function afterSaving(tool: string, replace: boolean): string {
 }
 
 /** The whole document a save writes, folded to its first lines until the trader opens it. */
-function WholeText({ value, what }: { value: string; what: string }) {
+export function WholeText({ value, what }: { value: string; what: string }) {
   const id = useId()
   const [open, setOpen] = useState(false)
   const lines = value.replace(/\n$/, '').split('\n').length
@@ -83,10 +83,13 @@ export function SaveRequest({
   tool,
   args,
   missing,
+  reason,
 }: {
   tool: string
   args: Record<string, unknown>
   missing: readonly string[]
+  /** Why it is asked at Full access, in the server's words. */
+  reason?: string
 }) {
   const what = savedField(tool)
   const body = text(args[what])
@@ -96,6 +99,7 @@ export function SaveRequest({
   return (
     <li className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40">
       <p className="text-xs font-medium text-foreground">{headline(tool, args)}</p>
+      {reason ? <p className="mt-1 text-xs text-muted-foreground">{reason}</p> : null}
       <p className="mt-1 text-xs text-muted-foreground">
         {afterSaving(tool, args.replace === true)}
       </p>

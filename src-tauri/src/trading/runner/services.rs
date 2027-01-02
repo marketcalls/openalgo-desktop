@@ -14,9 +14,10 @@
 use crate::brokers::types::Proof;
 use crate::db::sqlite::market_calendar::CRYPTO_EXCHANGES;
 use crate::events::{Event, Mode};
+use crate::quantity::Quantity;
 use crate::services::core::{meta, safe_request, Reply};
 use crate::services::live_owner::LiveOwner;
-use crate::services::order_service::{place_order, sandbox_order, Route};
+use crate::services::order_service::{place_in_sandbox, place_order, Route};
 use crate::state::AppState;
 use crate::strategy::book as strategy_book;
 use crate::strategy::dispatch::{
@@ -218,7 +219,7 @@ impl RunnerServices for AppServices {
         let reply = match mode {
             RunMode::Sandbox => {
                 // The sandbox engine directly, never the global toggle.
-                let reply = match ctx.sandbox.place_order(sandbox_order(request)).await {
+                let reply = match place_in_sandbox(&ctx, request).await {
                     Ok(p) => Reply::from_ser(&p),
                     Err(e) => Reply::sandbox(&e),
                 };
@@ -234,7 +235,7 @@ impl RunnerServices for AppServices {
                     symbol: s("symbol"),
                     exchange: s("exchange"),
                     action: s("action").to_ascii_uppercase(),
-                    quantity: crate::services::core::i(request, "quantity"),
+                    quantity: Quantity::field(request, "quantity").unwrap_or_default(),
                     pricetype: s("pricetype"),
                     product: s("product"),
                     orderid: reply

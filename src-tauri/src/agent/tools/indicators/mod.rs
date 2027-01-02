@@ -6,6 +6,10 @@
 //! ([`crate::agent::indicators`]) computes it over candles this run fetched,
 //! never over a chart's drawing and never from a number the model supplied.
 //!
+//! A bare underlying on a derivatives exchange is read as its near-month
+//! future, in a comparison and a scan as well, and the answer says which
+//! ([`normalise_contract`]).
+//!
 //! No tool takes a date: each takes a lookback in bars and pads the fetch by
 //! the indicator's measured warm-up, so "the last ten values of beta" fetches
 //! the 253 bars beta needs. A run keeps the frames it fetched (at most 24),
@@ -35,10 +39,11 @@ use crate::agent::indicators::{
 };
 use crate::agent::tools::answer::{json_result_ordered, label};
 use crate::agent::tools::market::candles::{candle_columns, candle_frame, CandleFrame};
+use crate::agent::tools::market::contract::{normalise_contract, Contract};
 use crate::agent::tools::market::normalise::{
-    lookback_range, normalise_interval, normalise_pair, normalise_source, today,
+    lookback_range, normalise_interval, normalise_source, today,
 };
-use crate::agent::tools::market::{data_of, master, BrokerIntervals};
+use crate::agent::tools::market::{data_of, BrokerIntervals};
 use crate::agent::tools::specs;
 use crate::agent::tools::values::{py_str, text, truthy, truthy_text};
 use async_trait::async_trait;
@@ -260,9 +265,12 @@ async fn window(
     run: &RunState,
     args: &Map<String, Value>,
 ) -> Result<Window, ToolOutcome> {
-    let listed = master(&ctx.app);
-    let (symbol, exchange, mut notices) =
-        normalise_pair(&listed, args.get("symbol"), args.get("exchange"))?;
+    let Contract {
+        symbol,
+        exchange,
+        mut notices,
+        ..
+    } = normalise_contract(&ctx.app, args.get("symbol"), args.get("exchange"))?;
     let source = normalise_source(args.get("source"))?;
     let accepted = run.intervals.accepted(ctx).await;
     let (interval, notice) =
@@ -358,22 +366,21 @@ async fn comparison(
             ),
         ));
     }
-    let listed = master(&ctx.app);
     let own_exchange = Value::from(w.exchange.clone());
     let exchange = match args.get("compare_exchange") {
         Some(v) if truthy(v) => v,
         _ => &own_exchange,
     };
-    let (other_symbol, other_exchange, notices) =
-        normalise_pair(&listed, args.get("compare_symbol"), Some(exchange))?;
-    w.notices.extend(notices);
-    let (other, fetched) = frame(ctx, run, w.key(&other_symbol, &other_exchange), bars).await?;
+    let second = normalise_contract(&ctx.app, args.get("compare_symbol"), Some(exchange))?;
+    w.notices.extend(second.notices);
+    let key = w.key(&second.symbol, &second.exchange);
+    let (other, fetched) = frame(ctx, run, key, bars).await?;
     let Some(closes) = other.column("close").filter(|_| !other.is_empty()) else {
         return Err(ToolOutcome::invalid_argument(
             "compare_symbol",
             &format!(
                 "no candles came back for {} on {}",
-                other_symbol, other_exchange
+                second.symbol, second.exchange
             ),
             Some("Check the symbol and exchange, and that it traded over this range."),
         ));
@@ -476,16 +483,14 @@ async fn scan_one(
     symbol: &str,
     found: &mut ScanFindings,
 ) {
-    let listed = master(&ctx.app);
     let raw = Value::from(symbol.to_string());
-    let pair = normalise_pair(&listed, Some(&raw), job.exchange);
-    let (pair_symbol, pair_exchange, pair_notices) = match pair {
-        Ok(p) => p,
+    let contract = match normalise_contract(&ctx.app, Some(&raw), job.exchange) {
+        Ok(contract) => contract,
         Err(refusal) => return found.failures.push(scan_failure(symbol, refusal.text())),
     };
     let key = (
-        pair_symbol.clone(),
-        pair_exchange.clone(),
+        contract.symbol.clone(),
+        contract.exchange.clone(),
         job.interval.to_string(),
         job.source.to_string(),
     );
@@ -497,10 +502,10 @@ async fn scan_one(
         Ok(done) => done,
         Err(refusal) => return found.failures.push(scan_failure(symbol, refusal.text())),
     };
-    found.notices.extend(pair_notices);
+    found.notices.extend(contract.notices);
     let mut entry = Json::obj([
-        ("symbol", Json::str(pair_symbol)),
-        ("exchange", Json::str(pair_exchange)),
+        ("symbol", Json::str(contract.symbol)),
+        ("exchange", Json::str(contract.exchange)),
     ]);
     if let Json::Obj(fields) = detail {
         for (key, value) in fields {

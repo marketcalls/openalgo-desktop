@@ -428,8 +428,9 @@ const CSRF_EXEMPT: &[&str] = &[
     "POST /openscript/runner/host/{run}/intents",
     "POST /openscript/runner/host/{run}/log",
     "POST /openscript/runner/host/{run}/ended",
-    // The URL id, and Flow's token plus secret.
+    // The URL id, an automation's token, and Flow's token plus secret.
     "POST /chartink/webhook/{webhook_id}",
+    "POST /agent/webhook/{token}",
     "POST /flow/webhook/{token}",
     "POST /flow/webhook/{token}/{symbol}",
     // Device sign-in's machine endpoints: the device code or refresh token.
@@ -472,6 +473,7 @@ async fn every_session_write_needs_the_csrf_token() {
             exempt.push(format!("{} {}", spec.method, spec.path));
         }
     }
+    take_sign_in_upload(&mut exempt);
     assert_eq!(exempt, CSRF_EXEMPT);
 }
 

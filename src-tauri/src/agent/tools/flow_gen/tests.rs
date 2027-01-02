@@ -186,7 +186,7 @@ async fn the_toolkit_is_the_webs() {
 /// `test_the_chart_panel_is_unchanged_by_the_new_surface`): chat with every
 /// capability combination, never the chart panel or voice.
 #[tokio::test]
-async fn offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice() {
+async fn offered_on_chat_and_the_chart_with_any_capabilities_never_on_voice() {
     let t = app();
     for trading_enabled in [false, true] {
         for web_search_enabled in [false, true] {
@@ -204,12 +204,13 @@ async fn offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice() {
                 };
                 assert!(keys(Surface::Chat).contains(&"flow_gen"), "{:?}", caps);
                 assert!(keys(Surface::Chat).contains(&"openui"));
-                assert!(!keys(Surface::Chart).contains(&"flow_gen"), "{:?}", caps);
+                assert!(keys(Surface::Chart).contains(&"flow_gen"), "{:?}", caps);
                 assert!(!keys(Surface::Voice).contains(&"flow_gen"), "{:?}", caps);
             }
         }
     }
-    // Between save_openscript and web_search, as the web's chat list has it.
+    // Between save_openscript and the bot's memory, as the web's chat list has
+    // it (openscript 65, flow_gen 70, memory 75, websearch 80).
     let all = ctx(
         t.ctx.clone(),
         Surface::Chat,
@@ -226,7 +227,7 @@ async fn offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice() {
             "save_openscript",
             "validate_flow",
             "save_flow",
-            "web_search"
+            "memory_update"
         ]
     );
 }

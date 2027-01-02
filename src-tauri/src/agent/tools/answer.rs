@@ -5,6 +5,8 @@
 //!   payload, **labels)`): redacted, serialised within the 12,000 character
 //!   cap, wrapped in a `<tool_result tool=...>` block;
 //!   [`json_result_ordered`] the same in the payload's own key order.
+//! - [`wrapped`]: a payload of our own that says `"ok"`, as every tool that
+//!   changes something answers; its block says when it did not go through.
 //! - [`tool_answer`]: the one or two lines a rendering tool returns while
 //!   its chart or card travels on the viz side channel (the web's
 //!   `viz.tool_answer`), notices appended as one trailing sentence.
@@ -13,9 +15,9 @@
 //! the order tools' results), so a credential a broker echoes back in a
 //! payload never reaches a third-party model provider.
 
-use crate::agent::contract::json::dumps_capped;
+use crate::agent::contract::json::{dumps_capped, dumps_capped_ordered};
 use crate::agent::contract::tool::{ToolOutcome, MAX_RESULT_CHARS};
-use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::prompts::untrusted::{wrap_tool_outcome, wrap_tool_result, Outcome};
 use crate::agent::redact::{redact, redact_text};
 use serde::Serialize;
 use serde_json::Value;
@@ -49,6 +51,38 @@ pub fn json_result_ordered<T: Serialize + ?Sized>(
     }
     let text = ToolOutcome::json_ordered(payload);
     ToolOutcome::Ok(wrap_tool_result(tool, text.text(), &borrowed(labels)))
+}
+
+/// A payload within the shared cap and in its own key order, labelled as data
+/// (the web's `wrap_result`). One with `"ok": false` did not do what it was
+/// asked, and the block says so, whatever the capped text keeps of it; one
+/// whose `status` is `unknown` was sent and may have been done.
+pub fn wrapped<T: Serialize + ?Sized>(
+    tool: &str,
+    payload: &T,
+    labels: &[(&str, Option<&str>)],
+) -> ToolOutcome {
+    let says = serde_json::to_value(payload).unwrap_or(Value::Null);
+    let outcome = if says["ok"] != Value::Bool(false) {
+        Outcome::Done
+    } else if says["status"] == "unknown" {
+        Outcome::Unclear
+    } else {
+        Outcome::Failed
+    };
+    let text = dumps_capped_ordered(payload, MAX_RESULT_CHARS);
+    ToolOutcome::Ok(wrap_tool_outcome(tool, outcome, &text, labels))
+}
+
+/// The JSON inside a result's `<tool_result>` block; `None` when the block
+/// holds no JSON.
+pub fn result_json(text: &str) -> Option<Value> {
+    let text = text.trim();
+    let inner = match text.strip_suffix("\n</tool_result>") {
+        Some(block) if block.starts_with("<tool_result") => block.split_once('\n')?.1,
+        _ => text,
+    };
+    serde_json::from_str(inner).ok()
 }
 
 /// A rendering tool's confirmation, with its notices appended as
@@ -89,13 +123,14 @@ mod tests {
         );
         assert!(out.is_ok());
         let text = out.text();
-        let (head, rest) = text.split_once('\n').unwrap_or_default();
-        assert_eq!(head, "<tool_result tool=\"get_quote\" symbol=\"INFY\">");
-        let body = rest.strip_suffix("\n</tool_result>").unwrap_or_default();
-        let parsed: Value = serde_json::from_str(body).unwrap_or_default();
+        assert!(text.starts_with("<tool_result tool=\"get_quote\" symbol=\"INFY\">\n"));
         assert_eq!(
-            parsed,
-            json!({"symbol": "INFY", "quote": {"ltp": 1520.5}, "auth_token": "[redacted]"})
+            result_json(text),
+            Some(json!({"symbol": "INFY", "quote": {"ltp": 1520.5}, "auth_token": "[redacted]"}))
+        );
+        assert_eq!(
+            result_json("<tool_result tool=\"x\">\nplain words\n</tool_result>"),
+            None
         );
     }
 
@@ -116,6 +151,32 @@ mod tests {
             let out = json_result("get_order_status", &json!({"order_id": id}), &[]);
             assert!(out.text().contains(id), "{}", out.text());
         }
+    }
+
+    /// The web's `TestTheToolkitMarksIt`, with the third outcome.
+    #[test]
+    fn a_refusal_is_marked_though_its_text_is_cut_and_an_unknown_one_is_not_failed() {
+        let marked = |payload: &Value| {
+            let answer = wrapped("save_flow", payload, &[]);
+            assert!(answer.is_ok());
+            Outcome::of(answer.text())
+        };
+        assert_eq!(marked(&json!({"ok": true})), Outcome::Done);
+        assert_eq!(marked(&json!({"count": 1})), Outcome::Done);
+        assert_eq!(
+            marked(&json!({"ok": false, "error": "no"})),
+            Outcome::Failed
+        );
+        assert_eq!(
+            marked(&json!({"ok": false, "status": "unknown"})),
+            Outcome::Unclear
+        );
+        let rows = vec!["x".repeat(80); 400];
+        let long = json!({"ok": false, "message": "Refused.", "rows": rows});
+        assert_eq!(marked(&long), Outcome::Failed);
+        assert!(wrapped("save_flow", &long, &[])
+            .text()
+            .contains("\"truncated\":true"));
     }
 
     #[test]

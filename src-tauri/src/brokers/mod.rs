@@ -692,6 +692,13 @@ pub trait Broker: Send + Sync {
         Err(AppError::Unsupported("gtt"))
     }
 
+    /// What a trader reads in place of the GTT book, answered with HTTP 501,
+    /// when the broker takes GTTs but lists none (Firstock, web
+    /// openalgo#3009). Default: there is a book.
+    fn no_gtt_book(&self) -> Option<&'static str> {
+        None
+    }
+
     // ---- master contract ----
 
     /// Download and normalise the broker's instrument list.
@@ -706,8 +713,8 @@ pub trait Broker: Send + Sync {
     }
 
     /// The instrument type of stored master rows this broker carries into a
-    /// new download when part of it fails (Firstock: `INDEX`, web
-    /// `get_existing_index_rows`). For `Some`, the master contract service
+    /// new download when part of it fails (Firstock: `EQ`, among which are its
+    /// indices, web `get_existing_index_rows`). For `Some`, the master contract service
     /// reads those rows from the stored table, when it holds this broker's
     /// master, and downloads through `download_master_carrying`.
     fn carries_stored(&self) -> Option<&'static str> {

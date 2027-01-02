@@ -32,7 +32,7 @@ impl WebTool {
         let q = match constrained(
             args,
             "question",
-            &self.shared.operator_message,
+            &self.shared.operator_message(),
             &self.shared.operator_history,
         ) {
             Ok(q) => q,
@@ -71,6 +71,9 @@ impl WebTool {
             return failure(o.provider, &p);
         }
         self.shared.budget.record(&ctx.app).await;
+        for source in &o.citations {
+            self.shared.run.cite(&source.url);
+        }
         let payload = Answer {
             ok: true,
             provider: o.provider,

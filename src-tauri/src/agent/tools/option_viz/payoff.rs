@@ -13,8 +13,7 @@
 use super::PAYOFF_VIZ;
 use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::contract::viz::no_sink_message;
-use crate::agent::tools::account::{current_mode, looks_flat, CURRENCY};
+use crate::agent::tools::account::{account_allowed, current_mode, looks_flat, CURRENCY};
 use crate::agent::tools::answer::{label, tool_answer};
 use crate::agent::tools::market::{data_of, master, IST};
 use crate::agent::tools::numbers::{as_number, format_price, py_round};
@@ -464,6 +463,34 @@ fn payoff_spec(
     }
 }
 
+/// Whether the call asks for the open positions. Refused when it names
+/// nothing at all, which a model does by mistake, and when its bot does not
+/// read the account.
+fn asks_for_positions(
+    ctx: &ToolCtx,
+    args: &Map<String, Value>,
+    names_legs: bool,
+) -> Result<bool, ToolOutcome> {
+    let include = args.get("include_open_positions").is_some_and(truthy);
+    if !names_legs && !include {
+        return Err(ToolOutcome::invalid_argument(
+            "legs",
+            "it names no contracts and include_open_positions is false.",
+            Some("Name the contracts in legs, or set include_open_positions to true for the open positions."),
+        ));
+    }
+    if include && !account_allowed(&ctx.scope) {
+        return Err(ToolOutcome::invalid_argument(
+            "legs",
+            "this bot has its account tools off, so its position book is not read.",
+            Some(
+                "Name the contracts of the structure in legs and leave include_open_positions out.",
+            ),
+        ));
+    }
+    Ok(include)
+}
+
 /// `plot_payoff`: the named legs, the operator's own open positions, or
 /// both, priced and emitted for the browser to draw.
 pub async fn plot_payoff(
@@ -471,6 +498,7 @@ pub async fn plot_payoff(
     args: &Map<String, Value>,
 ) -> Result<ToolOutcome, ToolOutcome> {
     let entries = leg_entries(args.get("legs"), "legs")?;
+    let include = asks_for_positions(ctx, args, !entries.is_empty())?;
     let base = truthy_text(args.get("underlying")).trim().to_uppercase();
     let mut expiry = truthy_text(args.get("expiry_date")).trim().to_uppercase();
     if !expiry.is_empty() {
@@ -480,9 +508,8 @@ pub async fn plot_payoff(
     let mut excluded: Vec<Excluded> = Vec::new();
     let mut sources = vec!["symbol_service", "quotes_service"];
     let named = named_legs(ctx, &entries, &base, &expiry, &mut notices).await?;
-    let include = args.get("include_open_positions").is_some_and(truthy);
     let mut held = Vec::new();
-    if named.is_empty() || include {
+    if include {
         held = position_legs(ctx, &mut excluded).await?;
         sources.push("positionbook_service");
     }
@@ -531,7 +558,7 @@ pub async fn plot_payoff(
     {
         return Ok(tool_answer(
             TOOL,
-            &no_sink_message("payoff diagram"),
+            &ctx.viz.not_drawn("payoff diagram", &head.base),
             &notices,
             &[],
         ));

@@ -486,7 +486,7 @@ mod tests {
             symbol: "SBIN".into(),
             exchange: "NSE".into(),
             action: "BUY".into(),
-            quantity: 1,
+            quantity: 1.into(),
             pricetype: "MARKET".into(),
             product: "MIS".into(),
             orderid: "123".into(),

@@ -5,7 +5,8 @@ use crate::agent::mcp::client::McpClient;
 use crate::agent::mcp::client::{user_agent, PROTOCOL_VERSION};
 use crate::agent::mcp::errors::Kind;
 use crate::agent::mcp::testing::{
-    assert_trader_safe, reply_raw, respond, spec, FakeClock, FakeServer, Handler, Seam, RUPEE,
+    assert_trader_safe, found, reply_raw, respond, spec, FakeClock, FakeServer, Handler, Keyless,
+    Seam, RUPEE,
 };
 use crate::agent::mcp::transport::Failure;
 use crate::agent::mcp::wire::parse_sse;
@@ -188,6 +189,40 @@ async fn content_items_are_joined_and_others_named() {
     assert_eq!(r.structured, Some(json!({"a": 1})));
 }
 
+/// An answer that cannot be read is a failure, and one with nothing in it is
+/// an answer. The web reads both as an empty text.
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_is_not_an_empty_one() {
+    for unread in [
+        json!({}),
+        json!({"content": "boom 7"}),
+        json!({"content": {"type": "text", "text": "boom 7"}}),
+        json!({"content": null, "structuredContent": null}),
+    ] {
+        let (client, server, _) = client_for(spec("demo_eod"));
+        *server.call_result.lock() = unread.clone();
+        let called = client.call_tool("get_stock_history", &args()).await;
+        let e = called.unwrap_err();
+        assert_eq!(e.code(), "protocol_error", "{unread}");
+        assert!(!e.message.contains("boom"), "{}", e.message);
+        assert_trader_safe(&e.message);
+    }
+    for (read, structured) in [
+        (json!({"content": []}), None),
+        (json!({"content": [], "structuredContent": null}), None),
+        (
+            json!({"structuredContent": {"a": 1}}),
+            Some(json!({"a": 1})),
+        ),
+    ] {
+        let (client, server, _) = client_for(spec("demo_eod"));
+        *server.call_result.lock() = read;
+        let called = client.call_tool("get_stock_history", &args()).await;
+        let r = called.unwrap();
+        assert_eq!((r.text.as_str(), r.structured), ("", structured));
+    }
+}
+
 // ------------------------------------------------- retry and the deadline
 
 #[tokio::test]
@@ -245,11 +280,11 @@ async fn no_retry_is_attempted_past_the_deadline() {
         clock: Some((clock.clone(), Duration::from_secs(24))),
         ..FakeServer::default()
     });
-    let client = McpClient::new(
+    let client = Keyless(McpClient::new(
         Arc::new(spec("demo_eod")),
         Arc::new(Seam(server.clone())),
         clock.clone(),
-    );
+    ));
     server.on(
         "initialize",
         failing(9, || Err(Failure::TimedOut("timeout".into()))),
@@ -290,7 +325,7 @@ async fn a_slow_down_is_not_retried() {
 
 // -------------------------------------------------------- circuit breaker
 
-fn breaking(threshold: u32) -> (Arc<McpClient>, Arc<FakeServer>, Arc<FakeClock>) {
+fn breaking(threshold: u32) -> (Keyless, Arc<FakeServer>, Arc<FakeClock>) {
     let mut s = spec("demo_eod");
     s.breaker_threshold = threshold;
     s.max_retries = 0;
@@ -432,15 +467,7 @@ async fn the_connection_test_ignores_an_open_breaker() {
     let _ = client.list_tools(true).await;
     assert!(client.breaker().1);
     let check = client.check().await;
-    assert!(check.ok, "{:?}", check);
-    assert_eq!(
-        (check.tool_count, check.server_name.as_str()),
-        (2, "fake-server")
-    );
-    assert_eq!(
-        check.message,
-        "Demo end-of-day data answered and offers 2 tools."
-    );
+    assert_eq!(found(&check), (2, "fake-server"));
     assert!(!client.breaker().1);
 }
 
@@ -452,7 +479,7 @@ impl crate::agent::mcp::transport::Transport for FailThenHang {
     async fn post(
         &self,
         _: &str,
-        _: &[(&'static str, String)],
+        _: &[crate::agent::mcp::transport::Header<'_>],
         _: Vec<u8>,
         _: crate::agent::mcp::transport::Timeouts,
     ) -> Result<crate::agent::mcp::wire::Reply, Failure> {
@@ -471,11 +498,11 @@ async fn a_dropped_trial_frees_its_slot() {
     s.breaker_threshold = 1;
     s.max_retries = 0;
     let clock = Arc::new(FakeClock::default());
-    let client = McpClient::new(
+    let client = Keyless(McpClient::new(
         Arc::new(s),
         Arc::new(FailThenHang(AtomicUsize::new(1))),
         clock.clone(),
-    );
+    ));
     let _ = client.list_tools(true).await;
     assert!(client.breaker().1);
     clock.advance(Duration::from_secs(61));

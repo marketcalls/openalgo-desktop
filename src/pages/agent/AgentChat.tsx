@@ -38,32 +38,85 @@
  * The turn's model is resolved before the first stream byte, so switching the
  * picker mid-conversation applies to the next turn and never disturbs the one
  * in flight.
+ *
+ * **The address names the chat** (`/agent/c/<id>`, web #2604). A reload, Back,
+ * Forward and a link all open the chat it names; a new chat stays at `/agent`,
+ * or at `/agent?bot=<id>` with a bot, until its first answer gives it an id,
+ * and then takes its address without a second history entry.
+ *
+ * **Every chat belongs to a bot** (web #2626): the header draws it and opens
+ * its panel, and the chat follows its model until the picker gives the chat
+ * one of its own.
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Bot, SlidersHorizontal } from 'lucide-react'
-import { Fragment, useCallback, useInsertionEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { AlertCircle, SlidersHorizontal } from 'lucide-react'
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   agentErrorMessage,
   agentQueryKeys,
+  type Bot,
+  BUILTIN_REF,
+  type Conversation,
+  type ConversationDetail,
+  getConversation,
   getSettings,
   getVoiceConfig,
   type ReasoningEffort,
   recordVoiceTranscript,
   truncateConversation,
 } from '@/api/agent'
+import { BotAvatar } from '@/components/agent/BotAvatar'
+import { BotDialogs, type BotQuestion } from '@/components/agent/BotDialogs'
+import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
+import { ComesBack } from '@/components/agent/ComesBack'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
+import { ContextRing } from '@/components/agent/ContextRing'
 import { ConversationSidebar } from '@/components/agent/ConversationSidebar'
+import { sectionPath } from '@/components/agent/config/sections'
+import { EmptyThread } from '@/components/agent/EmptyThread'
+import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
+import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
+import { QueuedMessages } from '@/components/agent/QueuedMessages'
+import { SetupJobNote } from '@/components/agent/SetupJobNote'
+import { SpokenLine } from '@/components/agent/SpokenLine'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useIsMobile } from '@/hooks/use-mobile'
+import { botOf } from '@/lib/agent/builtinBot'
+import { type FollowUp, newestTurn, retryableReply } from '@/lib/agent/followUp'
+import { hydrateMessages } from '@/lib/agent/hydrate'
+import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
+import type { MemoryBot } from '@/lib/agent/memory'
+import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
+import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
+import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
-import { useModelChoice } from '@/lib/agent/useModelChoice'
-import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
+import { useBotSetup } from '@/lib/agent/useBotSetup'
+import { useCardAnswer } from '@/lib/agent/useCardAnswer'
+import { useChatBot } from '@/lib/agent/useChatBot'
+import { useChatModel } from '@/lib/agent/useChatModel'
+import { undoableFreshStart, useContextControls } from '@/lib/agent/useContextControls'
+import { useFollowUps } from '@/lib/agent/useFollowUps'
+import { useModelWindow } from '@/lib/agent/useModelWindow'
+import { useStoredChat } from '@/lib/agent/useStoredChat'
+import { useFocusMessage, usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { VoiceController, VoiceTranscriptLine } from '@/lib/agent/voice'
 import { cn } from '@/lib/utils'
 
@@ -71,9 +124,10 @@ import { cn } from '@/lib/utils'
  * The reading column shared by the thread and the composer.
  *
  * They must be the same width or the box you type into stops lining up with
- * the answers it produces.
+ * the answers it produces. 880 rather than 768, so approval JSON, tables and
+ * cards have room on a wide screen while prose keeps a reading measure.
  */
-const COLUMN = 'mx-auto w-full max-w-3xl'
+const COLUMN = 'mx-auto w-full max-w-[55rem]'
 
 /**
  * The surfaces this page serves, and therefore lists.
@@ -84,12 +138,45 @@ const COLUMN = 'mx-auto w-full max-w-3xl'
  */
 const AGENT_SURFACES = ['chat', 'voice'] as const
 
+/** A new chat's address: nothing is stored until it is asked something. */
+function newChatPath(botId: number | null): string {
+  return botId === null ? '/agent' : `/agent?bot=${botId}`
+}
+
+const DETAILS: PanelView = { tab: 'details', pages: [] }
+
+/** A whole number from the address, or null for anything else. */
+function idFrom(value: string | null | undefined): number | null {
+  return value != null && /^\d+$/.test(value) ? Number(value) : null
+}
+
 export default function AgentChat() {
-  // Remembered in this browser and shared with the /charts panel.
-  const [modelId, setModelId] = useModelChoice()
+  const navigate = useNavigate()
+  const routeId = idFrom(useParams().conversationId)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const routeBot = idFrom(searchParams.get('bot'))
+  const routeSettings = searchParams.get('settings')
+  const [routeError, setRouteError] = useState<string | null>(null)
+  const {
+    botId,
+    show: showBot,
+    listing,
+    builtin,
+    drawn,
+    modelId: botModelId,
+  } = useChatBot(routeBot)
+  /** The bot whose panel is open beside the chat, and where in it. */
+  const [panel, setPanel] = useState<({ botId: number | null } & PanelView) | null>(null)
+  const [question, setQuestion] = useState<BotQuestion | null>(null)
+  const [memoryOf, setMemoryOf] = useState<MemoryBot | null>(null)
+  const model = useChatModel(botModelId)
   // Per turn, not persisted: effort belongs to the question being asked.
   const [effort, setEffort] = useState<ReasoningEffort>('off')
   const [editError, setEditError] = useState<string | null>(null)
+  /** True while an edit takes back the turns after it, ahead of asking again. */
+  const [replacing, setReplacing] = useState(false)
+  /** True while a spoken question is being answered, which leaving would stop. */
+  const [speaking, setSpeaking] = useState(false)
 
   // The trading switch lives on the config page; the chat only reads it.
   const settings = useQuery({
@@ -97,38 +184,62 @@ export default function AgentChat() {
     queryFn: getSettings,
     staleTime: 30_000,
   })
-  const { messages, running, error, conversationId, send, stop, confirm, reset, setConversation } =
-    useAgentStream({
-      surface: 'chat',
-      modelId,
-      reasoningEffort: effort === 'off' ? null : effort,
-      // Asking is not the same as getting: the backend ANDs this with the
-      // operator's own trading setting, so a session that asks while trading is
-      // off still receives no order tools. Reading it from settings is what
-      // makes the config switch actually reach a turn; before this the flag was
-      // never set and the order tools could not be offered at all, so an order
-      // request came back as a refusal rather than an approval prompt.
-      tradingEnabled: settings.data?.data.trading_enabled ?? false,
-      // Watched only while a spoken turn is running. The frames still drive the
-      // message list the ordinary way; this reads two things off the side of
-      // them - the words to speak, and the fact that a tool is taking a while.
-      onFrame: (frame) => {
-        if (!spokenAnswer.current) return
-        if (frame.type === 'token') spokenAnswer.current.text += frame.delta
-        else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
-        else if (frame.type === 'confirm') {
-          // A spoken turn paused for approval. The card renders as it always
-          // does; this additionally lets the trader answer it out loud, with
-          // the server deciding whether what they said was a plain yes.
-          const runId = frame.run_id
-          const ids = frame.requirements.map((requirement) => requirement.id)
-          voiceController.current?.awaitApproval(runId, () => {
-            void confirm(Object.fromEntries(ids.map((id) => [id, true])))
-          })
-          spokenAnswer.current.text ||= awaitingApprovalLine.current
-        }
-      },
-    })
+  const tradingEnabled = settings.data?.data.trading_enabled ?? false
+  const {
+    messages,
+    running,
+    error,
+    conversationId,
+    send: sendTurn,
+    stop,
+    rejoin,
+    isIdleIn,
+    confirm,
+    reset,
+    setConversation,
+    appendCompaction,
+    removeCompaction,
+  } = useAgentStream({
+    surface: 'chat',
+    modelId: model.modelId,
+    botId,
+    reasoningEffort: effort === 'off' ? null : effort,
+    // Asking is not the same as getting: the backend ANDs this with the
+    // operator's own trading setting, so a session that asks while trading is
+    // off still receives no order tools. Reading it from settings is what
+    // makes the config switch actually reach a turn; before this the flag was
+    // never set and the order tools could not be offered at all, so an order
+    // request came back as a refusal rather than an approval prompt.
+    tradingEnabled,
+    // Watched only while a spoken turn is running. The frames still drive the
+    // message list the ordinary way; this reads two things off the side of
+    // them - the words to speak, and the fact that a tool is taking a while.
+    onFrame: (frame) => {
+      if (!spokenAnswer.current) return
+      if (frame.type === 'token') spokenAnswer.current.text += frame.delta
+      else if (frame.type === 'tool_start') voiceController.current?.sayWorking(frame.name)
+      else if (frame.type === 'confirm') {
+        // A spoken turn paused for approval. The card renders as it always
+        // does; this additionally lets the trader answer it out loud, with
+        // the server deciding whether what they said was a plain yes.
+        const runId = frame.run_id
+        const ids = frame.requirements.map((requirement) => requirement.id)
+        voiceController.current?.awaitApproval(runId, () => {
+          void confirm(Object.fromEntries(ids.map((id) => [id, true])))
+        })
+        spokenAnswer.current.text ||= awaitingApprovalLine.current
+      }
+    },
+  })
+
+  const { turnAsked, open: openModel, startNew: startNewModel, change: changeModel } = model
+  const send = useCallback(
+    (...turn: Parameters<typeof sendTurn>) => {
+      turnAsked()
+      return sendTurn(...turn)
+    },
+    [sendTurn, turnAsked]
+  )
 
   /**
    * Where a spoken turn's answer is collected while it streams.
@@ -204,24 +315,28 @@ export default function AgentChat() {
 
   const handleSpokenLine = useCallback(
     (role: 'trader' | 'agent', text: string) => {
-      void recordVoiceTranscript(role, text, conversationIdRef.current).then((opened) => {
-        // The first line of a spoken session opens a thread. Adopting it here
-        // is what keeps the whole session - the lines the agent never saw, and
-        // the turns it did - in one place an operator can open again later.
-        if (opened != null && conversationIdRef.current == null) {
-          conversationIdRef.current = opened
-          setConversation(opened)
+      void recordVoiceTranscript(role, text, conversationIdRef.current, botIdRef.current).then(
+        (opened) => {
+          // The first line of a spoken session opens a thread. Adopting it here
+          // is what keeps the whole session - the lines the agent never saw, and
+          // the turns it did - in one place an operator can open again later.
+          if (opened != null && conversationIdRef.current == null) {
+            conversationIdRef.current = opened
+            setConversation(opened)
+          }
         }
-      })
+      )
     },
     [setConversation]
   )
 
   const conversationIdRef = useRef<number | null>(conversationId ?? null)
+  const botIdRef = useRef(botId)
   // Updated after each commit, ahead of every effect, rather than during render,
   // which React may throw away before it reaches the screen.
   useInsertionEffect(() => {
     conversationIdRef.current = conversationId ?? null
+    botIdRef.current = botId
   })
 
   /**
@@ -236,6 +351,7 @@ export default function AgentChat() {
     async (question: string): Promise<string> => {
       const collector = { text: '' }
       spokenAnswer.current = collector
+      setSpeaking(true)
       try {
         // The voice surface for this turn only: it decides the tools and asks
         // for an answer short enough to listen to. The conversation, the model
@@ -243,6 +359,7 @@ export default function AgentChat() {
         await send(question, { surface: 'voice', webSearch: lastWebSearch.current })
       } finally {
         spokenAnswer.current = null
+        setSpeaking(false)
       }
       return collector.text
     },
@@ -251,9 +368,44 @@ export default function AgentChat() {
 
   const threadRef = useRef<HTMLDivElement>(null)
 
+  const stamped = useStampedIds(messages)
+  const showUsage = settings.data?.data.show_usage ?? false
+  const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
+  const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
+
+  // The composer and the sidebar wait for a summary or a fresh start, so the
+  // next question is read after it and its divider lands in the chat it was
+  // asked for.
+  const context = useContextControls({
+    conversationId,
+    messages,
+    running,
+    modelId: model.modelId,
+    modelWindow: useModelWindow(model.own ?? model.followed),
+    onDivider: appendCompaction,
+    onUndone: removeCompaction,
+  })
+  const compacting = context.compacting || context.startingFresh
+  const undoable = undoableFreshStart(messages, running)
 
   usePinNewestQuestion(threadRef, messages)
+
+  /** The stored message a search result opened, until it has been brought into view. */
+  const [foundMessage, setFoundMessage] = useState<number | null>(null)
+  const clearFound = useCallback(() => setFoundMessage(null), [])
+  useFocusMessage(threadRef, messages, foundMessage, clearFound)
+
+  /** False for a message this page does not have, or not under its stored id. */
+  const handleFocusMessage = useCallback(
+    (messageId: number) => {
+      if (!messages.some((message) => message.id === `stored-${messageId}`)) return false
+      setFoundMessage(messageId)
+      return true
+    },
+    [messages]
+  )
 
   /**
    * The web-search switch as the last sent turn had it.
@@ -263,14 +415,6 @@ export default function AgentChat() {
    * conversation the operator had turned it off for.
    */
   const lastWebSearch = useRef(true)
-
-  const handleSend = useCallback(
-    (text: string, turn: ComposerTurn) => {
-      lastWebSearch.current = turn.webSearch
-      void send(text, turn)
-    },
-    [send]
-  )
 
   const handleStop = useCallback(() => {
     void stop()
@@ -286,13 +430,10 @@ export default function AgentChat() {
   // The sidebar has already fetched the conversation and hydrated it, so the
   // thread is switched in one commit: the id the next message continues, and
   // the stored turns with their tools, notices and usage on them.
-  /** The newest answer, the only one worth offering a retry on. */
-  const lastAssistantId = useMemo(() => {
-    for (let index = messages.length - 1; index >= 0; index -= 1) {
-      if (messages[index].role === 'assistant') return messages[index].id
-    }
-    return null
-  }, [messages])
+  const newest = newestTurn(messages)
+  const answerableId = newest?.role === 'assistant' ? newest.id : null
+  // None above a fresh start either, which a retry would take away without a word.
+  const retryableId = retryableReply(messages)
 
   /** The most recent question, which is what a retry replaces. */
   const lastUserMessage = useMemo(() => {
@@ -329,8 +470,11 @@ export default function AgentChat() {
         return
       }
       setEditError(null)
+      setReplacing(true)
       void truncateConversation(conversationId, numericId)
         .then(() => {
+          // Back or a link can still leave the chat; it is not pulled back.
+          if (conversationIdRef.current !== conversationId) return
           setConversation(
             conversationId,
             messages.slice(
@@ -345,6 +489,7 @@ export default function AgentChat() {
           // the right place to fail: nothing has been half-removed.
           setEditError(agentErrorMessage(cause, 'Could not edit that message'))
         })
+        .finally(() => setReplacing(false))
     },
     [conversationId, messages, send, setConversation]
   )
@@ -365,42 +510,295 @@ export default function AgentChat() {
     handleEdit(lastUserMessage.id, lastUserMessage.content)
   }, [handleEdit, lastUserMessage])
 
-  const handleSelectConversation = useCallback(
-    (id: number, loaded: AgentMessage[]) => {
-      setConversation(id, loaded)
+  const openStored = useStoredChat({ rejoin, isIdleIn, setConversation }, setRouteError)
+
+  /** Put a stored chat on screen, as the sidebar or the address opened it. */
+  const showConversation = useCallback(
+    (id: number, loaded: AgentMessage[], conversation: Conversation) => {
+      // Ahead of the commit, so the route effect sees this chat as already open.
+      conversationIdRef.current = id
+      setRouteError(null)
+      showBot(conversation.bot_id ?? null)
+      openModel(conversation.model_id ?? null)
+      void openStored(id, loaded, conversation.running ?? false)
     },
-    [setConversation]
+    [openModel, openStored, showBot]
+  )
+
+  const reopenChat = useCallback(
+    (id: number, detail: ConversationDetail) =>
+      showConversation(
+        id,
+        hydrateMessages(detail.messages, detail.openRequests),
+        detail.conversation
+      ),
+    [showConversation]
+  )
+  const followUps = useFollowUps({
+    conversationId,
+    running,
+    messages,
+    reopen: reopenChat,
+    tradingEnabled,
+    effort,
+    followUpDefault: settings.data?.data.follow_up_default,
+    spoken: speaking,
+  })
+  useAnsweredElsewhere({ conversationId, messages, running, reopen: reopenChat })
+  const { queue: waiting, onFollowUp } = followUps
+  const { readAgain } = waiting
+
+  const newChat = conversationId === null && messages.length === 0
+  const { offered, describing, describe, endDescribing } = useBotSetup(drawn, newChat)
+  const handleSend = useCallback(
+    (text: string, turn: ComposerTurn) => {
+      lastWebSearch.current = turn.webSearch
+      endDescribing()
+      void send(text, describing ? { ...turn, setup: true } : turn).then((kept) => {
+        if (kept) readAgain()
+      })
+    },
+    [describing, endDescribing, readAgain, send]
+  )
+  const handleSetupPick = useCallback(
+    (job: string) => {
+      void send(job, { setup: true, webSearch: lastWebSearch.current })
+    },
+    [send]
+  )
+
+  const sendAnswer = useCallback(
+    (text: string) => handleSend(text, { webSearch: lastWebSearch.current, attachments: [] }),
+    [handleSend]
+  )
+  const handleAnswer = useCardAnswer(running, conversationId, sendAnswer)
+  const answerable = !running || conversationId !== null
+
+  const handleFollowUp = useCallback(
+    (text: string, turn: ComposerTurn, choice: FollowUp) => {
+      lastWebSearch.current = turn.webSearch
+      onFollowUp?.(text, turn, choice)
+    },
+    [onFollowUp]
+  )
+
+  const handleSelectConversation = useCallback(
+    (id: number, loaded: AgentMessage[], conversation: Conversation, focus?: number) => {
+      showConversation(id, loaded, conversation)
+      setFoundMessage(focus ?? null)
+      if (id !== routeId) navigate(`/agent/c/${id}`)
+    },
+    [navigate, routeId, showConversation]
+  )
+
+  /** An empty thread with `nextBot`; nothing is stored until it is asked something. */
+  const startChat = useCallback(
+    (nextBot: number | null) => {
+      conversationIdRef.current = null
+      showBot(nextBot)
+      startNewModel()
+      reset()
+    },
+    [reset, showBot, startNewModel]
+  )
+
+  const handleNewChat = useCallback(
+    (nextBot: number | null) => {
+      setRouteError(null)
+      startChat(nextBot)
+      navigate(newChatPath(nextBot))
+    },
+    [navigate, startChat]
+  )
+
+  const openPanel = (id: number | null, view: PanelView = DETAILS) =>
+    setPanel({ botId: id, ...view })
+  const togglePanel = () => {
+    if (panel?.botId === botId) setPanel(null)
+    else openPanel(botId)
+  }
+  const handleBotCreated = (created: Bot) => {
+    handleNewChat(created.id)
+    openPanel(created.id)
+  }
+  /** Its panel has nothing left to show, and its new chat nobody to answer. */
+  const handleBotGone = (id: number) => {
+    setPanel((current) => (current?.botId === id ? null : current))
+    if (id === botId && conversationId === null) handleNewChat(null)
+  }
+  const handleBotArchived = (id: number) => {
+    handleBotGone(id)
+    if (id === botId && conversationId !== null) handleNewChat(null)
+  }
+  const handleBotDeleted = (id: number) => {
+    handleBotGone(id)
+    // Its chats are the built-in bot's now, the one on screen too.
+    if (id === botId) showBot(null)
+  }
+
+  // A token per open, so an address the operator has already left cannot land.
+  const routeToken = useRef(0)
+
+  /**
+   * Follow the address: back, forward, a reload and a link all land here. Only
+   * a change of address runs it, so a new chat taking its id from its first
+   * answer, which changes the chat but not the address, never resets it.
+   */
+  const followRoute = useEffectEvent((id: number | null, nextBot: number | null) => {
+    routeToken.current += 1
+    if (id === null) {
+      if (conversationIdRef.current !== null || nextBot !== botId) startChat(nextBot)
+      return
+    }
+    if (id === conversationIdRef.current) return
+    const token = routeToken.current
+    void getConversation(id)
+      .then((detail) => {
+        if (routeToken.current !== token) return
+        showConversation(
+          id,
+          hydrateMessages(detail.messages, detail.openRequests),
+          detail.conversation
+        )
+      })
+      .catch((cause) => {
+        if (routeToken.current !== token) return
+        setRouteError(agentErrorMessage(cause, 'Could not open that chat'))
+        // Back to the chat still on screen, so the address names what is shown.
+        const shown = conversationIdRef.current
+        navigate(shown === null ? newChatPath(botId) : `/agent/c/${shown}`, { replace: true })
+      })
+  })
+
+  useEffect(() => {
+    followRoute(routeId, routeBot)
+  }, [routeId, routeBot])
+
+  /** An address that names a setting opens the bot's panel there, then drops the name. */
+  const openSettings = useEffectEvent((value: string) => {
+    const view = viewForSettings(value)
+    if (view !== null) openPanel(routeBot ?? botId, view)
+    setSearchParams(
+      (current) => {
+        const next = new URLSearchParams(current)
+        next.delete('settings')
+        return next
+      },
+      { replace: true }
+    )
+  })
+  const routeChatShown = routeId === null || conversationId === routeId
+  useEffect(() => {
+    if (routeSettings !== null && routeChatShown) openSettings(routeSettings)
+  }, [routeSettings, routeChatShown])
+
+  // A new chat's first answer gives it an id; the address takes it without a
+  // second history entry. Going back to the new chat's address leaves the chat
+  // that was open, which the effect above has just done: its id is still in
+  // this render and must not be put back (the web's page does put it back).
+  useEffect(() => {
+    if (conversationId === null || routeId !== null) return
+    if (conversationIdRef.current !== conversationId) return
+    navigate(`/agent/c/${conversationId}`, { replace: true })
+  }, [conversationId, navigate, routeId])
+
+  const headerBeat = useTurnBeat(running, String(botId ?? BUILTIN_REF), error !== null)
+  const mascotState = running ? 'working' : 'idle'
+  const panelBot = panel === null ? null : botOf(listing, panel.botId)
+
+  const phone = useIsMobile()
+  const modelPicker = (
+    <ModelPicker
+      value={model.own}
+      onChange={(next) => changeModel(conversationId, next)}
+      effort={effort}
+      onEffortChange={setEffort}
+      follow={{ botName: drawn.name, modelId: model.followed }}
+      onManage={() => navigate(sectionPath('models'))}
+      disabled={running || model.moving}
+    />
   )
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+    <div
+      data-agent-ui
+      className="group/agent relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-md:has-[>aside[aria-label=Conversations]]:flex-col"
+    >
       {/* The sidebar owns its own width and its own right border; the column
           beside it is min-w-0 so a wide tool result shrinks the thread rather
-          than pushing the page sideways. */}
+          than pushing the page sideways. Below 768 an open list stacks above
+          the chat instead, so the chat keeps the full width. */}
       <ConversationSidebar
         activeId={conversationId}
+        activeBotId={botId}
         surface={AGENT_SURFACES}
-        busy={running}
-        onNewChat={reset}
+        busy={replacing || speaking || compacting}
+        answering={running}
+        onNewChat={handleNewChat}
         onSelect={handleSelectConversation}
+        onFocusMessage={handleFocusMessage}
+        onCreateBot={() => setQuestion({ ask: 'create' })}
+        onEditBot={(bot) => openPanel(bot.id)}
+        onOpenMemory={setMemoryOf}
+        onOpenJournal={(bot) => openPanel(bot.id, { tab: 'journal', pages: [] })}
+        onExportBot={(bot) => setQuestion({ ask: 'export', bot })}
+        onArchiveBot={(bot) => setQuestion({ ask: 'archive', bot })}
+        onDeleteBot={(bot) => setQuestion({ ask: 'delete', bot })}
+      />
+      <BotDialogs
+        question={question}
+        listing={listing}
+        onClose={() => setQuestion(null)}
+        onAsk={setQuestion}
+        onCreated={handleBotCreated}
+        onArchived={handleBotArchived}
+        onDeleted={handleBotDeleted}
+      />
+      <MemoryPanel
+        open={memoryOf !== null}
+        bot={memoryOf}
+        onOpenChange={(open) => {
+          if (!open) setMemoryOf(null)
+        }}
       />
 
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Chrome spans the surface. Only the reading column is capped. */}
-        <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
-          <h1 className="text-base font-semibold tracking-tight">Agent</h1>
+        {/* A 44 band. On a phone the folded conversation icons sit over its
+            left end, so it leaves them room there; with the list open above
+            it, the icons are in the list and it needs no room. */}
+        <header className="flex h-11 shrink-0 items-center gap-3 border-b border-line px-3 [--tw-border-style:var(--rule-style)] max-md:pl-24 max-md:group-has-[>aside[aria-label=Conversations]]/agent:pl-3 xl:px-4">
+          <h1 className="flex min-w-0 items-center gap-2 text-base font-semibold tracking-tight text-foreground">
+            <button
+              type="button"
+              onClick={togglePanel}
+              aria-expanded={panel !== null && panel.botId === botId}
+              className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 transition-colors duration-120 hover:bg-raised focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none"
+              title={`About ${drawn.name}`}
+            >
+              <BotAvatar
+                color={drawn.color}
+                faceColor={drawn.face_color}
+                shape={drawn.shape}
+                size={28}
+                state={mascotState}
+                beat={headerBeat}
+              />
+              <span className="truncate">{drawn.name}</span>
+            </button>
+          </h1>
           <div className="ml-auto flex min-w-0 items-center gap-3">
             {/* What the whole conversation has cost, hydrated turns included.
                 New chat lives in the sidebar, which is the one place a thread
                 is started, opened or deleted. */}
-            {totals.turns > 0 && (
+            {showUsage && totals.turns > 0 && (
               <div className="hidden items-center gap-1.5 sm:flex">
-                <span className="text-[11px] leading-none tracking-wide text-muted-foreground uppercase">
-                  Total
-                </span>
+                <span className="text-xs leading-none text-text-3">Total</span>
                 <ConversationUsageBadge totals={totals} />
               </div>
             )}
+            {phone ? null : modelPicker}
+            <UsedInSession turns={turnTools} />
             {/* The only route from the conversation to its own settings. The
                 profile menu carries one too, but an operator who is looking at
                 the chat does not think to open a dropdown three regions away,
@@ -408,12 +806,7 @@ export default function AgentChat() {
                 screen a configured instance never sees again. It sits beside
                 the model picker because adding a model is what the config page
                 is most often opened to do. */}
-            <Button
-              asChild
-              variant="ghost"
-              size="icon"
-              className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
-            >
+            <Button asChild variant="ghost" size="icon" className="shrink-0 pointer-coarse:size-11">
               <Link to="/agent/config" aria-label="Agent settings">
                 <SlidersHorizontal className="h-4 w-4" aria-hidden />
               </Link>
@@ -430,34 +823,17 @@ export default function AgentChat() {
               answered itself - produces no messages at all, and showing the
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-              <Bot className="h-10 w-10 text-muted-foreground/50" aria-hidden />
-              {conversationId === null ? (
-                <>
-                  <p className="text-sm font-medium">Ask the agent</p>
-                  <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                    It reads your account, quotes and charts through the same services the rest of
-                    OpenAlgo uses, and answers from what they return.
-                  </p>
-                </>
-              ) : (
-                /* A conversation is open and holds nothing. Saying so matters:
-                   the welcome copy above is what an operator sees with nothing
-                   selected at all, so reusing it here reads as a thread that
-                   failed to load rather than one that is genuinely empty. A row
-                   gets into this state when a run was interrupted before its
-                   first message was stored. */
-                <>
-                  <p className="text-sm font-medium">This conversation is empty</p>
-                  <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
-                    Nothing was stored against it, which happens when a run was interrupted before
-                    it answered. Ask something below to carry on in this thread.
-                  </p>
-                </>
-              )}
-            </div>
+            <EmptyThread
+              look={drawn}
+              started={conversationId !== null}
+              setup={
+                offered
+                  ? { describing, disabled: running, onPick: handleSetupPick, onOther: describe }
+                  : null
+              }
+            />
           ) : (
-            <div className={cn(COLUMN, 'space-y-6 px-4 py-4')}>
+            <div className={cn(COLUMN, 'space-y-6 px-3 py-4 md:px-4')}>
               {/* A quiet record of what was actually said out loud, placed
                   after the message that had just been said when it was heard.
                   Messages themselves render in the order `messages` holds them
@@ -467,16 +843,23 @@ export default function AgentChat() {
               ))}
               {messages.map((message, index) => (
                 <Fragment key={message.id}>
+                  {message.at !== null && stamped.has(message.id) && (
+                    <TimeStampLine at={message.at} />
+                  )}
                   <Message
                     message={message}
                     onConfirm={handleConfirm}
                     onEdit={message.role === 'user' ? handleEdit : undefined}
-                    onRetry={
-                      message.role === 'assistant' && message.id === lastAssistantId
-                        ? handleRetry
-                        : undefined
-                    }
+                    onRetry={message.id === retryableId ? handleRetry : undefined}
+                    onAnswer={answerable && message.id === answerableId ? handleAnswer : undefined}
+                    onUndoFreshStart={message.id === undoable ? context.undoFreshStart : undefined}
                     busy={running}
+                    showUsage={showUsage}
+                    showToolCalls={showToolCalls}
+                    colorBubble={colorBubble}
+                    sandboxBot={drawn.paper}
+                    look={drawn}
+                    conversationId={conversationId}
                   />
                   {(linesByAnchor.get(index + 1) ?? []).map((line) => (
                     <SpokenLine key={line.id} line={line} agentName={voiceName} />
@@ -490,38 +873,57 @@ export default function AgentChat() {
           )}
         </div>
 
-        <div className="shrink-0 border-t border-border">
-          <div className={cn(COLUMN, 'space-y-2 px-4 py-3')}>
-            {(error || editError) && (
+        <div className="shrink-0">
+          <div className={cn(COLUMN, 'space-y-2 px-3 pt-2 pb-3 md:px-4')}>
+            {(error || editError || routeError || model.error) && (
               <Alert variant="destructive" className="py-2">
                 <AlertCircle className="h-4 w-4" aria-hidden />
-                <AlertDescription className="text-xs">{error || editError}</AlertDescription>
+                <AlertDescription className="text-xs">
+                  {error || editError || routeError || model.error}
+                </AlertDescription>
               </Alert>
             )}
-            <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />
+            {showUsage && <ConversationUsageBadge totals={totals} className="px-1 sm:hidden" />}
+            <ComesBack conversationId={conversationId} botName={drawn.name} />
+            <QueuedMessages
+              items={waiting.items}
+              running={running}
+              canSteer={followUps.steers}
+              waitsOnCard={followUps.waitsOnCard}
+              botName={drawn.name}
+              error={waiting.error}
+              onRemove={waiting.remove}
+              onEdit={followUps.onEdit}
+              onSteer={waiting.steer}
+              onRestart={waiting.restart}
+            />
+            {describing && <SetupJobNote botName={drawn.name} onBack={endDescribing} />}
             <Composer
               onSend={handleSend}
               onStop={handleStop}
+              onFollowUp={onFollowUp ? handleFollowUp : undefined}
+              steers={followUps.steers}
+              followUpDefault={followUps.followUpDefault}
+              botName={drawn.name}
+              onCommand={context.handleCommand}
+              contextControl={<ContextRing controls={context} />}
+              onShortcut={context.shortcut}
               running={running}
+              disabled={compacting}
               // The same row the picker is showing, so the attach control and
               // the turn agree about which model has to read the file.
-              modelId={modelId}
+              modelId={model.own ?? model.followed}
               controls={
                 <>
-                  <ModelPicker
-                    value={modelId}
-                    onChange={setModelId}
-                    effort={effort}
-                    onEffortChange={setEffort}
-                    disabled={running}
-                  />
+                  {phone ? modelPicker : null}
+                  <ChatCommandLevel conversationId={conversationId} />
                   {/* Renders nothing unless voice is configured and switched
                       on. A spoken turn runs on the same model the picker beside
                       it is showing, so the answer does not change character
                       when the question is spoken instead of typed. */}
                   <VoiceButton
-                    modelId={modelId}
-                    tradingEnabled={settings.data?.data.trading_enabled ?? false}
+                    modelId={model.modelId}
+                    tradingEnabled={tradingEnabled}
                     ask={askByVoice}
                     onSpokenLine={handleSpokenLine}
                     onTranscript={setSpokenLines}
@@ -536,30 +938,26 @@ export default function AgentChat() {
           </div>
         </div>
       </div>
-    </div>
-  )
-}
 
-/**
- * One line of the spoken conversation.
- *
- * Deliberately quieter than a message: it is a record of what was said in the
- * room, not of what the agent decided, and the two are different things even
- * when they describe the same turn.
- */
-function SpokenLine({ line, agentName }: { line: VoiceTranscriptLine; agentName: string }) {
-  return (
-    <p
-      className={cn(
-        'border-l-2 border-muted pl-3 text-xs leading-relaxed',
-        line.role === 'trader' ? 'text-foreground/80' : 'text-muted-foreground',
-        !line.final && 'opacity-60'
+      {panel !== null && panelBot !== null && (
+        <BotSidePanel
+          key={panel.botId ?? BUILTIN_REF}
+          bot={panelBot}
+          builtinName={builtin.name}
+          toolkits={listing?.toolkits ?? []}
+          surface={AGENT_SURFACES}
+          activeId={conversationId}
+          running={running && panel.botId === botId}
+          state={panel.botId === botId ? mascotState : 'idle'}
+          view={panel}
+          onViewChange={(view) => setPanel((current) => current && { ...current, ...view })}
+          onClose={() => setPanel(null)}
+          onOpenMemory={setMemoryOf}
+          onSelectChat={(id) => navigate(`/agent/c/${id}`)}
+          onNewChat={handleNewChat}
+          onDeleted={handleBotDeleted}
+        />
       )}
-    >
-      <span className="mr-1.5 font-medium opacity-70">
-        {line.role === 'trader' ? 'You' : agentName}
-      </span>
-      {line.text}
-    </p>
+    </div>
   )
 }

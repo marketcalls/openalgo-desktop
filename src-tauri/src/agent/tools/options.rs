@@ -282,15 +282,38 @@ pub fn normalise_bool(value: Option<&Value>, field: &str) -> Result<bool, ToolOu
     }
 }
 
-/// A service payload with the tool's correction attached as `notices`.
-pub fn with_notice(payload: Value, notice: Option<String>) -> Value {
-    match (payload, notice) {
-        (Value::Object(mut m), Some(n)) => {
-            m.insert("notices".into(), json!([n]));
+/// A service payload with what the tool has to say about it attached as
+/// `notices`.
+pub fn with_notice(payload: Value, notices: impl IntoIterator<Item = String>) -> Value {
+    let notices: Vec<String> = notices.into_iter().collect();
+    match payload {
+        Value::Object(mut m) if !notices.is_empty() => {
+            m.insert("notices".into(), json!(notices));
             Value::Object(m)
         }
-        (p, _) => p,
+        other => other,
     }
+}
+
+/// What to say of a chain in which the broker sent no open interest for some
+/// contracts ([`ToolCtx::chain_read`] has null there).
+pub fn open_interest_gap(chain: &Value) -> Option<String> {
+    let rows = chain.get("chain").and_then(Value::as_array);
+    let legs: Vec<&Value> = rows
+        .into_iter()
+        .flatten()
+        .flat_map(|row| [row.get("ce"), row.get("pe")])
+        .flatten()
+        .filter(|leg| leg.is_object())
+        .collect();
+    let missing = legs.iter().filter(|leg| leg["oi"].is_null()).count();
+    (missing > 0).then(|| {
+        format!(
+            "The broker sent no open interest for {} of {} options. A missing value is not zero: no total, put-call ratio or highest strike can be worked out over this chain.",
+            missing,
+            legs.len()
+        )
+    })
 }
 
 /// A chain too large for one result, narrowed to a contiguous window grown
@@ -438,14 +461,9 @@ async fn get_option_chain(
         request.insert("strike_count".into(), json!(count));
     }
     request.insert("with_greeks".into(), json!(greeks));
-    let payload = ctx
-        .service_read(
-            "option_chain_service.get_option_chain",
-            "optionchain",
-            request,
-        )
-        .await?;
-    let shaped = narrow_chain_to_budget(with_notice(payload, notice));
+    let payload = ctx.chain_read(request).await?;
+    let notices = notice.into_iter().chain(open_interest_gap(&payload));
+    let shaped = narrow_chain_to_budget(with_notice(payload, notices));
     Ok(json_result(
         "get_option_chain",
         &shaped,

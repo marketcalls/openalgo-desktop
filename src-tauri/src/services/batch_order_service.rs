@@ -9,11 +9,11 @@
 //! A live CRYPTO order trades its exact size here too. The web sends a
 //! fractional basket leg as it is, but cuts a split's total to whole units
 //! first and so trades 2 when asked for 2.5; here the fraction goes with the
-//! last order of the split.
+//! last order of the split. In analyzer mode both refuse such a split.
 
 use super::account_service::crypto_size;
 use super::core::{
-    analyzer_error, analyzer_request, broker_handle, i, meta, order_failed, publish, s,
+    analyzer_error, analyzer_request, broker_handle, f, i, meta, order_failed, publish, s,
     safe_request, BrokerHandle, Reply,
 };
 use super::order_service::{
@@ -230,16 +230,13 @@ async fn sandbox_place(
     leg: &Value,
     quote: Option<Quote>,
 ) -> Result<String, String> {
-    if let Some(refused) = fractional_refusal_for(leg, true) {
+    if let Some(refused) = fractional_refusal_for(leg) {
         return Err(refused.message());
     }
+    let order = sandbox_order(leg).map_err(|e| e.message)?;
     let r = match quote {
-        Some(q) => {
-            ctx.sandbox
-                .place_order_with_quote(sandbox_order(leg), q)
-                .await
-        }
-        None => ctx.sandbox.place_order(sandbox_order(leg)).await,
+        Some(q) => ctx.sandbox.place_order_with_quote(order, q).await,
+        None => ctx.sandbox.place_order(order).await,
     };
     r.map(|p| p.orderid).map_err(|e| e.message)
 }
@@ -331,7 +328,7 @@ pub async fn basket_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
 /// One live basket leg: its result row, and its label when the broker gave
 /// no definite answer (it may have been placed).
 async fn live_leg(h: &BrokerHandle, ctx: &AppState, leg: &Value) -> (Value, Option<String>) {
-    let r = match fractional_refusal_for(leg, false) {
+    let r = match fractional_refusal_for(leg) {
         Some(r) => r,
         None => place_live(h, ctx, leg).await,
     };
@@ -403,8 +400,8 @@ pub async fn split_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
         Ok(a) => a,
         Err(r) => return r,
     };
-    if let Some(r) = route_to_pending(ctx, "splitorder", req, route)
-        .or_else(|| fractional_refusal_for(req, analyze))
+    if let Some(r) =
+        route_to_pending(ctx, "splitorder", req, route).or_else(|| fractional_refusal_for(req))
     {
         return r;
     }
@@ -425,6 +422,9 @@ pub async fn split_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
             reply
         }
     };
+    if analyze && f(req, "quantity").fract() != 0.0 {
+        return fail("A split order takes a whole quantity");
+    }
     if size <= 0 {
         return fail("Split size must be greater than 0");
     }

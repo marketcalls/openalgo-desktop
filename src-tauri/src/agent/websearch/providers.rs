@@ -22,6 +22,7 @@
 //! up to [`MAX_ANSWER_BYTES`] and refused beyond it, so no provider can
 //! make the app hold an unbounded body (the web reads it whole).
 
+use super::page_reader::Reach;
 use super::{label, PERPLEXITY, TAVILY};
 use crate::security::Secret;
 use serde_json::{json, Value};
@@ -87,6 +88,16 @@ pub fn busy_message(what: &str) -> String {
     )
 }
 
+/// How old the copy of a page may be that a provider answers with. Each keeps
+/// copies, Firecrawl for two days unless it is told otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Age {
+    /// As `web_fetch` asks, the same as the web.
+    Usual,
+    /// The page as it is now: an older copy would hide what changed on it.
+    Now,
+}
+
 /// Where the providers are, and the gate (a test's are its own).
 #[derive(Clone)]
 pub struct Net {
@@ -101,6 +112,8 @@ pub struct Net {
     pub firecrawl_scrape: String,
     pub tinyfish_search: String,
     pub tinyfish_fetch: String,
+    /// Where a page read from this computer may be.
+    pub pages: Reach,
     pub gate: Arc<Semaphore>,
     pub gate_wait: Duration,
 }
@@ -117,6 +130,7 @@ static DEFAULT_NET: LazyLock<Net> = LazyLock::new(|| Net {
     firecrawl_scrape: FIRECRAWL_SCRAPE_URL.into(),
     tinyfish_search: TINYFISH_SEARCH_URL.into(),
     tinyfish_fetch: TINYFISH_FETCH_URL.into(),
+    pages: Reach::internet(),
     gate: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
     gate_wait: GATE_WAIT,
 });
@@ -165,6 +179,47 @@ pub struct Citation {
     pub published: Option<String>,
 }
 
+/// What kind of failure it was, for a caller that says it in words of its
+/// own: [`Outcome::error`] is for a model, and may hold what a provider wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Failure {
+    /// The provider was not reached, had an outage, or was not asked because
+    /// too many searches ran.
+    NoAnswer,
+    /// It refused the request, or its key.
+    Refused,
+    /// Its account is out of credits, or asked too often.
+    UsedUp,
+    TooLarge,
+    /// The page led to an address that is not read: a private or local one.
+    Elsewhere,
+    /// It answered with nothing that can be read.
+    #[default]
+    NotReadable,
+}
+
+/// A failure with its sentence for the model.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    pub kind: Failure,
+    pub said: String,
+}
+
+impl From<String> for Failed {
+    fn from(said: String) -> Failed {
+        Failed {
+            kind: Failure::default(),
+            said,
+        }
+    }
+}
+
+impl From<&str> for Failed {
+    fn from(said: &str) -> Failed {
+        said.to_string().into()
+    }
+}
+
 /// What one provider call produced (the web's `ProviderOutcome`).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Outcome {
@@ -177,6 +232,8 @@ pub struct Outcome {
     pub citations: Vec<Citation>,
     pub cost_usd: Option<f64>,
     pub error: String,
+    /// What kind of failure `error` tells of.
+    pub failure: Failure,
     /// The gate could not take it: the provider was never asked.
     pub busy: bool,
     /// The provider answered, so its key was used.
@@ -190,10 +247,12 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    pub fn failed(provider: &'static str, error: impl Into<String>) -> Outcome {
+    pub fn failed(provider: &'static str, error: impl Into<Failed>) -> Outcome {
+        let Failed { kind, said } = error.into();
         Outcome {
             provider,
-            error: error.into(),
+            error: said,
+            failure: kind,
             ..Default::default()
         }
     }
@@ -205,6 +264,7 @@ impl Outcome {
         );
         Outcome {
             busy: true,
+            failure: Failure::NoAnswer,
             ..Outcome::failed(provider, busy_message(what))
         }
     }
@@ -260,6 +320,14 @@ pub fn status_message(provider: &str, status: u16) -> String {
     }
 }
 
+pub(super) fn status_failure(status: u16) -> Failure {
+    match status {
+        402 | 429 => Failure::UsedUp,
+        status if status >= 500 => Failure::NoAnswer,
+        _ => Failure::Refused,
+    }
+}
+
 /// How a keyed provider is handed its key.
 pub enum Auth<'a> {
     /// `Authorization: Bearer <key>` (Tavily, Perplexity, Firecrawl).
@@ -286,9 +354,12 @@ pub struct Ask<'a> {
 /// than [`MAX_ANSWER_BYTES`]. Logged by kind and status only: the key is in
 /// the request and a transport error can quote it. The caller makes the
 /// sentence its provider's failed outcome.
-pub async fn ask_json(ask: Ask<'_>) -> Result<Value, String> {
+pub async fn ask_json(ask: Ask<'_>) -> Result<Value, Failed> {
     let label = label(ask.provider);
-    let not_reached = || format!("{} could not be reached.", label);
+    let not_reached = || Failed {
+        kind: Failure::NoAnswer,
+        said: format!("{} could not be reached.", label),
+    };
     let client = crate::agent::outbound::client().map_err(|e| {
         tracing::error!("Web search could not build its HTTP client: {}", e);
         not_reached()
@@ -319,14 +390,20 @@ pub async fn ask_json(ask: Ask<'_>) -> Result<Value, String> {
     let status = response.status().as_u16();
     if status != 200 {
         tracing::warn!("{} returned HTTP {}", label, status);
-        return Err(status_message(ask.provider, status));
+        return Err(Failed {
+            kind: status_failure(status),
+            said: status_message(ask.provider, status),
+        });
     }
     let mut body: Vec<u8> = Vec::new();
     loop {
         match response.chunk().await {
             Ok(Some(chunk)) if body.len() + chunk.len() > MAX_ANSWER_BYTES => {
                 tracing::warn!("{} returned more than {} bytes", label, MAX_ANSWER_BYTES);
-                return Err(format!("{} returned an answer too large to read.", label));
+                return Err(Failed {
+                    kind: Failure::TooLarge,
+                    said: format!("{} returned an answer too large to read.", label),
+                });
             }
             Ok(Some(chunk)) => body.extend_from_slice(&chunk),
             Ok(None) => break,
@@ -342,7 +419,7 @@ pub async fn ask_json(ask: Ask<'_>) -> Result<Value, String> {
     }
     serde_json::from_slice(&body).map_err(|_| {
         tracing::warn!("{} returned a body that is not JSON", label);
-        format!("{} returned a body that is not JSON.", label)
+        format!("{} returned a body that is not JSON.", label).into()
     })
 }
 

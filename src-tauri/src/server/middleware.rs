@@ -371,11 +371,15 @@ fn csrf_exempt(path: &str) -> bool {
         // Flow's webhook: its token and secret (the web exempts both views,
         // `app.py` 452-453).
         || path.starts_with("/flow/webhook/")
+        // An automation's address: its token.
+        || path.starts_with(crate::agent::routines::webhooks::PATH)
         // MCP: bearer token, never the browser session.
         || path == "/mcp"
         // Device sign-in's machine endpoints: the device code or refresh
         // token, never the browser session.
         || path.starts_with("/oauth/device/")
+        // The ChatGPT sign-in tool's upload: its one-use import code.
+        || path == crate::server::routes::agent::chatgpt::IMPORT_PATH
         // Broker form-POST redirects (state-verified in the handler).
         || path
             .strip_suffix("/callback")
@@ -680,14 +684,17 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Deferred {
 }
 
 /// Routes that check a credential of their own (API key, MCP token,
-/// webhook address, a device's token) and so decide an overflowed caller
-/// themselves: a valid one passes, an invalid one is refused (G2, G4).
+/// webhook address, import code, a device's token) and so decide an
+/// overflowed caller themselves: a valid one passes, an invalid one is
+/// refused (G2, G4).
 fn credential_route(path: &str, headers: &HeaderMap) -> bool {
     path.starts_with("/api/v1/")
         || path == "/mcp"
         || path.starts_with("/strategy/webhook/")
         || path.starts_with("/chartink/webhook/")
         || path.starts_with("/flow/webhook/")
+        || path.starts_with(crate::agent::routines::webhooks::PATH)
+        || path == crate::server::routes::agent::chatgpt::IMPORT_PATH
         || path == "/oauth/device/token"
         || path == "/oauth/device/revoke"
         || (device_read_route(path)

@@ -64,19 +64,25 @@ fn open_data_folder(
     }
 }
 
-/// Initialize and run the Tauri application
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    startup::init_logging(cfg!(debug_assertions), false);
-    tracing::info!("Starting OpenAlgo Desktop {}", env!("CARGO_PKG_VERSION"));
-
-    let app = tauri::Builder::default()
+/// The app's plugins. Each may put a start script into the window, so the
+/// real-window checks (`examples/window_frame`) have the same ones.
+pub fn with_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
         .plugin(tauri_plugin_shell::init())
         // Rust-side native dialogs only (account reset); no JS permission.
         .plugin(tauri_plugin_dialog::init())
         // In-app updates, driven from Rust only (`updater`): no page is
         // granted the plugin's own commands.
         .plugin(updater::plugin())
+}
+
+/// Initialize and run the Tauri application
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    startup::init_logging(cfg!(debug_assertions), false);
+    tracing::info!("Starting OpenAlgo Desktop {}", env!("CARGO_PKG_VERSION"));
+
+    let app = with_plugins(tauri::Builder::default())
         .setup(setup)
         .invoke_handler(commands::handler())
         .build(tauri::generate_context!());
@@ -146,14 +152,15 @@ fn main_window_url(ctx: &AppState, server_running: bool) -> WebviewUrl {
 fn open_main_window(app: &tauri::App, ctx: &Arc<AppState>, url: WebviewUrl) -> tauri::Result<()> {
     let live = Arc::downgrade(ctx);
     let listening = Arc::downgrade(ctx);
-    let builder = WebviewWindowBuilder::new(app, "main", url);
+    let builder = WebviewWindowBuilder::new(app, "main", url)
+        .initialization_script_for_all_frames(commands::frames::GUARD);
     // CI's Windows native E2E build only (src/e2e.rs).
     #[cfg(all(windows, feature = "e2e-debug-port"))]
     let builder = match crate::e2e::debug_port() {
         Some(port) => builder.additional_browser_args(&crate::e2e::browser_args(port)),
         None => builder,
     };
-    let _window = builder
+    let builder = builder
         .on_navigation(move |to| {
             let port = live.upgrade().map(|c| c.live_port());
             let ok =
@@ -165,7 +172,19 @@ fn open_main_window(app: &tauri::App, ctx: &Arc<AppState>, url: WebviewUrl) -> t
             }
             ok
         })
-        .on_permission_request(move |_, kind| microphone_permission(&listening, kind))
+        .on_permission_request(move |_, kind| microphone_permission(&listening, kind));
+    // Windows and Linux save a page's file by themselves, where the trader's
+    // system puts downloads.
+    #[cfg(target_os = "macos")]
+    let builder = {
+        let saving = Arc::downgrade(ctx);
+        let port = move || saving.upgrade().map_or(0, |c| c.live_port());
+        builder.on_download(commands::downloads::handler(
+            port,
+            commands::downloads::say_not_saved,
+        ))
+    };
+    let _window = builder
         .title("OpenAlgo Desktop")
         .inner_size(1400.0, 900.0)
         .min_inner_size(1024.0, 768.0)

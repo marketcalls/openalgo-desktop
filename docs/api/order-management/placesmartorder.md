@@ -132,7 +132,7 @@ When the position already equals `position_size`, no order is placed and the ans
 | `quantity` is 0 | `No OpenPosition Found. Not placing Exit order.` |
 | `quantity` is not 0 | `Positions Already Matched. No Action needed.` |
 
-`position_size` is read as a whole number: a fraction is dropped (2.5 is read as 2).
+`position_size` and `quantity` may be fractions only on CRYPTO, where the order is for the exact difference: holding 0.2, a target of 0.5 buys 0.3. A fraction on any other exchange is refused, never cut to a whole number.
 
 ## Analyzer Mode
 
@@ -166,7 +166,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 400 | `{'quantity': ['Quantity must be a non-negative number.']}` | Negative quantity |
 | 400 | `{'quantity': ['Fractional quantity (1.5) is not allowed for non-crypto exchanges.']}` | A fractional quantity outside CRYPTO |
 | 400 | `{'quantity': ['Quantity is larger than any exchange accepts.']}` | Quantity above 2147483647 |
-| 400 | `Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.` | A fractional CRYPTO quantity, live or in analyzer mode |
+| 400 | `{'position_size': ['Fractional position size (0.5) is not allowed for non-crypto exchanges.']}` | A fractional position size outside CRYPTO |
 | 400 | The broker's own reason | The broker refused the order, or the position could not be read |
 | 429 | `OpenAlgo is pacing requests to stay within your broker's rate limit, and this one would have had to wait too long for its turn. Try again in a few seconds.` | The order would have waited more than 10 seconds for its turn at the broker; it was not sent |
 | 502 | `The connection to the broker dropped after the order was sent, so it may have been placed. Check the order book before placing it again.` | The order was sent and the broker's answer was lost (a dropped connection or a timeout after sending). Look for it in the order book before sending it again; see [Order outcomes](../README.md#order-outcomes-and-retries) |
@@ -178,6 +178,8 @@ In analyzer mode the sandbox refuses an order for the same reasons as [PlaceOrde
 | HTTP | `message` | When |
 |------|-----------|------|
 | 400 | `Symbol NOTASYMBOL not found on NSE` | The symbol is not in the master contract |
+| 400 | `Quantity must be in multiples of lot size 1` | The difference to trade is no whole number of lots |
+| 400 | `Quantity and position size are numbers of at most 15 digits` | A size that is no usable number |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).
 
@@ -191,7 +193,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## In the desktop
 
 - In the desktop, a live smart order that needs no order always answers 200 success with one of the two messages above, as analyzer mode does, whatever the broker. On the web the live answer depends on the broker's adapter: Zerodha, for example, answers `Positions Already Matched. No Action needed.` in both cases.
-- In the desktop, a fractional CRYPTO quantity is refused; smart orders carry whole units only.
+- In the desktop, a fractional `position_size` outside CRYPTO is refused; the web cuts it to a whole number, so a target of 0.5 closes the position.
 - In the desktop, an order sent with no definite answer from the broker is never sent again; OpenAlgo settles it from the broker's order book. See [Order placement outcomes](../../port/order-outcomes.md).
 - An order the broker pacer cannot send within 10 seconds is answered 429, as on the web; the desktop always bounds the wait, the web only on a multi-threaded server.
 

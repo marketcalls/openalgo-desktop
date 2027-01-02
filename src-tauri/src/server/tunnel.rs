@@ -13,7 +13,7 @@
 //! - Only the public routes are reachable through it ([`reach`]): `/api/v1`
 //!   (its API key), the strategy and Chartink webhooks (the address is the
 //!   credential), Flow's webhooks (the token, and the secret its auth type
-//!   asks for), `/mcp` (its bearer token, behind the Remote MCP switch),
+//!   asks for), the address of an automation (its token), `/mcp` (its bearer token, behind the Remote MCP switch),
 //!   device sign-in's discovery and machine endpoints (the device code or
 //!   refresh token), and a device's reads of the chart setup and the
 //!   watchlists (GET only, its access token: through a tunnel they have no
@@ -99,6 +99,7 @@ pub(crate) fn reach(method: &Method, path: &str) -> Reach {
         ["api", "v1", ..] => Reach::App,
         ["strategy", "webhook", _] | ["chartink", "webhook", _] => Reach::App,
         ["flow", "webhook", _] | ["flow", "webhook", _, _] => Reach::App,
+        ["agent", "webhook", _] if method == Method::POST => Reach::App,
         ["mcp"] | ["mcp", "healthz"] => Reach::App,
         [broker, "callback"] if catalog::ALL_BROKERS.contains(broker) => Reach::ThisComputer,
         [".well-known", "openalgo-device"] if method == Method::GET => Reach::App,

@@ -129,7 +129,8 @@ With analyzer mode on, the order goes to the sandbox, never to your broker, and 
 - MARKET orders fill at once at the ask (buy) or bid (sell), or at the last traded price when there is no bid or ask.
 - LIMIT, SL and SL-M orders rest (`open` or `trigger pending`) and fill from live prices.
 - Margin is blocked when the order is placed, netted against an opposite position.
-- F&O quantities must be a multiple of the lot size.
+- F&O and CRYPTO quantities must be a multiple of the lot size, which can be a fraction of a coin (0.001 BTC).
+- An SL order whose trigger was touched is a limit order from then on and fills at its limit, whatever the price does to the trigger next.
 - MIS orders that do not reduce an open MIS position are refused from the exchange's square-off time until 09:00 IST.
 - A price older than 30 seconds is not filled at; the order waits for a fresh one.
 
@@ -157,7 +158,6 @@ Validation errors on this endpoint carry `message` as a string that spells out a
 | 400 | `{'price': ['Price must be a non-negative number.']}` | Negative price |
 | 400 | The broker's own reason | The broker refused the order |
 | 429 | `OpenAlgo is pacing requests to stay within your broker's rate limit, and this one would have had to wait too long for its turn. Try again in a few seconds.` | The order would have waited more than 10 seconds for its turn at the broker; it was not sent (see [Rate limiting](../rate-limiting.md)) |
-| 400 | `Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.` | A fractional CRYPTO quantity in analyzer mode |
 | 502 | `The connection to the broker dropped after the order was sent, so it may have been placed. Check the order book before placing it again.` | The order was sent and the broker's answer was lost (a dropped connection or a timeout after sending). Look for it in the order book before sending it again; see [Order outcomes](../README.md#order-outcomes-and-retries) |
 | 500 | `Failed to place order due to internal error` | The order was sent and the broker's answer could not be read |
 | 500 | `OpenAlgo could not read whether analyzer mode is on, so nothing was sent. Restart OpenAlgo, then try again.` | The analyzer setting could not be read; nothing was sent |
@@ -170,7 +170,7 @@ In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
 | 400 | `Symbol NOTASYMBOL not found on NSE` | The symbol is not in the master contract |
 | 400 | `LIMIT orders require price` | LIMIT or SL with no price |
 | 400 | `SL orders require trigger_price` | SL or SL-M with no trigger price |
-| 400 | `Quantity must be in multiples of lot size 65` | F&O quantity not a lot multiple |
+| 400 | `Quantity must be in multiples of lot size 65` | F&O or CRYPTO quantity not a multiple of the lot (`... lot size 0.001` for a coin traded in thousandths) |
 | 400 | `NRML product not allowed for NSE equity segment. Use CNC for delivery or MIS for intraday.` | NRML on NSE or BSE |
 | 400 | `CNC product not allowed for NFO derivatives segment. Use NRML for carryforward or MIS for intraday.` | CNC on a derivatives exchange |
 | 400 | `MIS orders cannot be placed after square-off time (15:15 IST). Trading resumes at 09:00 AM IST.` | A new MIS position outside trading hours |
@@ -192,7 +192,6 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 - In the desktop, an order sent with no definite answer from the broker (a timeout or a dropped connection after sending) is never sent again: OpenAlgo looks for it in the broker's order book and settles it there. The answer keeps the web's shape. See [Order placement outcomes](../../port/order-outcomes.md).
 - In the desktop, a quantity above 2147483647 is refused before anything is sent; the web passed it on.
-- In the desktop, a fractional CRYPTO quantity in analyzer mode is refused; the web's sandbox truncates it to a whole number.
 - An order the broker pacer cannot send within 10 seconds is answered 429, as on the web; the desktop always bounds the wait, the web only on a multi-threaded server.
 - If the order mode (Auto or Semi-Auto) cannot be read, the order is refused with 503 and nothing is sent or queued, as on the web (openalgo#2702).
 

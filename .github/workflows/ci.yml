@@ -2,8 +2,8 @@ name: CI
 
 # Job graph
 #
-#   rust-lint --> rust-test (ubuntu x64, ubuntu arm64, macos, windows) --+
-#             \-> rust-test (windows-11-arm)  (ci-ok needs it; tauri-build does not)
+#   rust-lint --> rust-test (ubuntu x64, ubuntu arm64, macos, windows x2) --+
+#             \-> rust-test (windows-11-arm x2)  (ci-ok needs it; tauri-build does not)
 #             \-> rust-coverage (line-coverage ratchet, a gate)           |
 #   frontend (biome, tsc, vite build) -----------------------------------+--> tauri-build (6 targets)
 #   frontend-test (node 20/22/24, coverage thresholds) ------------------+
@@ -94,7 +94,7 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
 
   rust-test:
-    name: rust-test (${{ matrix.os }})
+    name: rust-test (${{ matrix.os }}${{ matrix.parts > 1 && format(', part {0} of {1}', matrix.part, matrix.parts) || '' }})
     needs: rust-lint
     runs-on: ${{ matrix.os }}
     # Cold DuckDB (bundled C++) + SQLite builds take 20-40 minutes, longest on
@@ -109,7 +109,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+        # Windows runs the tests on two machines, half each: every test
+        # starts a process and opens a data folder of its own, about three
+        # times as slow there as on Linux. 9,358 tests took 107 minutes
+        # (run 53091612886), 9,745 took 139 and did not fit in the job (run
+        # 53096613268). test_release_workflow.py checks that the parts of a
+        # system are all there.
+        include:
+          - { os: ubuntu-22.04, part: 1, parts: 1 }
+          - { os: ubuntu-22.04-arm, part: 1, parts: 1 }
+          - { os: macos-latest, part: 1, parts: 1 }
+          - { os: windows-latest, part: 1, parts: 2 }
+          - { os: windows-latest, part: 2, parts: 2 }
     env:
       # RUSTFLAGS replaces .cargo/config.toml's rustflags, so Windows repeats
       # its static C runtime and the tests run the build that ships. ARM64
@@ -124,6 +135,8 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-tauri-deps
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/build-swap
       # The linker for the ARM64 debug test binaries (RUSTFLAGS above),
       # through apt-cached like the other packages: the deps step may
       # install from cached files without updating apt's lists, so a bare
@@ -150,11 +163,13 @@ jobs:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
         working-directory: src-tauri
-        run: cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci
+        run: cargo nextest run --locked --all-targets --partition count:${{ matrix.part }}/${{ matrix.parts }} --config-file ../.github/nextest.toml --profile ci
       - name: Doc tests (nextest does not run them)
+        if: matrix.part != 2
         working-directory: src-tauri
         run: cargo test --locked --doc
       - name: KEY-01 keys without the OS keychain, on this system
+        if: matrix.part != 2
         # Maintainer decision 2026-10-13: no OS keychain on any platform
         # (macOS Keychain, Windows Credential Manager, Linux Secret Service
         # alike). The key vault's acceptance tests by name,
@@ -179,17 +194,36 @@ jobs:
         # reason. Windows has no /dev/fd or ps, so there it checks the
         # registrations and tasks only. It runs even when the full suite
         # failed, so the measurement is always in the log.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != 2 }}
         working-directory: src-tauri
         run: >-
           cargo nextest run --locked --lib --config-file ../.github/nextest.toml
           --run-ignored only --no-tests=fail --no-capture
           -E 'test(=server::tests::flow_triggers::triggers_do_not_leak)'
+      - if: matrix.os == 'ubuntu-22.04' && !cancelled()
+        name: A screen for the window check
+        uses: ./.github/actions/apt-cached
+        with:
+          name: xvfb
+          packages: xvfb
+          minutes: "10"
+      - name: A page's file reaches the Downloads folder
+        # The web view on macOS asks the app about each download and drops
+        # it unanswered, so up to 1.0.16 no export was saved there. A real
+        # web view, on the systems where a test build can open one.
+        if: (matrix.os == 'macos-latest' || matrix.os == 'ubuntu-22.04') && !cancelled()
+        run: scripts/ci/window_downloads.sh
+      - name: A connector's page reaches nothing of the app
+        # A hostile page in the frame, in each system's own web view
+        # (examples/window_frame): what Tauri gives a frame differs by system
+        # and can change with a new version of either.
+        if: matrix.os != 'ubuntu-22.04-arm' && matrix.part == 1 && !cancelled()
+        run: scripts/ci/window_frame.sh
       - name: Upload JUnit report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rust-test-junit-${{ matrix.os }}
+          name: rust-test-junit-${{ matrix.os }}-${{ matrix.part }}
           path: |
             src-tauri/target/nextest/ci/junit.xml
             src-tauri/target/nextest/key01/junit.xml
@@ -203,14 +237,22 @@ jobs:
     # processor and which rust-test runs. Its own job, so tauri-build does
     # not wait for it; ci-ok needs it. test_release_workflow.py checks that
     # its cargo steps are rust-test's, word for word.
-    name: rust-test (windows-11-arm)
+    name: rust-test (windows-11-arm, part ${{ matrix.part }} of ${{ matrix.parts }})
     needs: rust-lint
     runs-on: windows-11-arm
     # No Rust cache (the repository's 10 GB cache budget is already full),
-    # so every run is a cold build. x64 Windows took 121 minutes cold, doc
-    # tests and a cache save included (run 44056867081); this job's own
-    # cold time is not measured yet, so it gets the 240-minute ceiling.
+    # so every run is a cold build, about 45 minutes of the job.
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two machines, half the tests each, as on x64 Windows: the speed of
+        # these runners differs a lot from run to run. All 10,352 tests on
+        # one machine took 172 minutes, and the job met its 240-minute
+        # ceiling during the leak test (run 53152429529).
+        include:
+          - { part: 1, parts: 2 }
+          - { part: 2, parts: 2 }
     env:
       # RUSTFLAGS replaces .cargo/config.toml's rustflags, so the static C
       # runtime is repeated and the tests run the build that ships.
@@ -231,8 +273,9 @@ jobs:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
         working-directory: src-tauri
-        run: cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci
+        run: cargo nextest run --locked --all-targets --partition count:${{ matrix.part }}/${{ matrix.parts }} --config-file ../.github/nextest.toml --profile ci
       - name: KEY-01 keys without the OS keychain, on this system
+        if: matrix.part != 2
         # Maintainer decision 2026-10-13: no OS keychain on any platform
         # (macOS Keychain, Windows Credential Manager, Linux Secret Service
         # alike). The key vault's acceptance tests by name,
@@ -257,7 +300,7 @@ jobs:
         # reason. Windows has no /dev/fd or ps, so there it checks the
         # registrations and tasks only. It runs even when the full suite
         # failed, so the measurement is always in the log.
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part != 2 }}
         working-directory: src-tauri
         run: >-
           cargo nextest run --locked --lib --config-file ../.github/nextest.toml
@@ -267,7 +310,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rust-test-junit-windows-11-arm
+          name: rust-test-junit-windows-11-arm-${{ matrix.part }}
           path: |
             src-tauri/target/nextest/ci/junit.xml
             src-tauri/target/nextest/key01/junit.xml
@@ -283,6 +326,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Make room for the instrumented build and its profiles
+        # Filled the disk on 2 January 2027. Nothing here uses these toolkits.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
+          df -h /
+      - uses: ./.github/actions/build-swap
       - uses: ./.github/actions/linux-tauri-deps
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -301,6 +351,9 @@ jobs:
       - name: Run tests with coverage instrumentation
         working-directory: src-tauri
         run: cargo llvm-cov nextest --locked --all-targets --no-fail-fast --no-report
+      - name: Room left on the disk
+        if: always()
+        run: df -h /
       - name: Build coverage reports
         id: report
         working-directory: src-tauri
@@ -380,6 +433,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/build-swap
       - if: matrix.os == 'ubuntu-22.04-arm'
         name: lld for the ARM64 test binaries
         uses: ./.github/actions/apt-cached
@@ -393,30 +447,10 @@ jobs:
           components: clippy
       - name: Frontend dist placeholder
         run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
-      # The OpenScript engine the server runs live strategies on
-      # (docs/server-build.md, W4): the runner bundle the binary embeds,
-      # and, for its tests, the compiler and the openscript conformance
-      # cases at the tag of the engine version the lockfile pins.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - name: The OpenScript engine the server embeds
+        uses: ./.github/actions/openscript-engine
         with:
           node-version: ${{ env.NODE_VERSION }}
-          check-latest: true
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-      - name: OpenScript runner bundle
-        run: npm run build:runner-embedded
-      - name: Pinned OpenScript engine version
-        id: openscript
-        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/openalgo-script'].version")" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: marketcalls/openscript
-          ref: v${{ steps.openscript.outputs.version }}
-          path: build/openscript-checkout
-          persist-credentials: false
-      - name: OpenScript test bundles
-        run: node scripts/openscript-embedded/build-test-bundles.mjs build/openscript-checkout
       - if: matrix.os == 'ubuntu-22.04'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -484,7 +518,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Release and install-smoke gate tests
         # scripts/ci/smoke_gate.py decides which install smoke runs a
         # release may rely on, and release_bundles.py which CI bundles it
@@ -523,6 +557,10 @@ jobs:
         # Every action pinned to a commit with its version beside it, and no
         # checkout but download-stats.yml's leaves its token in the job.
         run: python3 scripts/ci/test_action_pins.py
+      - name: npm install script tests
+        # Every npm install in a workflow and the Dockerfile runs no
+        # package's own install script.
+        run: python3 scripts/ci/test_npm_scripts.py
       - name: CI runner retry and apt retry tests
         # .github/workflows/ci-runner-retry.yml holds a write token: it runs
         # nothing from the branch and re-runs only jobs no runner took; and
@@ -604,7 +642,7 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             tools/react-doctor/package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - run: npm ci --prefix tools/react-doctor --ignore-scripts
       - name: React Doctor (errors, Bugs and Security block)
         run: npm run doctor -- --blocking warning --verbose
@@ -628,7 +666,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Vitest with coverage
         # Fails below the coverage thresholds in vitest.config.ts, measured
         # over every file in src/ (not only the ones tests import).
@@ -673,7 +711,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Bound apt network waits
         # A stalled Ubuntu mirror otherwise holds apt-get (run by
         # --with-deps) until the job timeout; fail the request and retry.
@@ -882,7 +920,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
       - name: Tauri environment report
         # Informational: prints Rust/JS Tauri versions so a mismatch between
         # the tauri crate and @tauri-apps/api is visible in the log.

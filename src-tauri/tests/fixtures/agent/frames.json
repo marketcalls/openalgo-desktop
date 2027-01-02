@@ -1,5 +1,5 @@
 {
-  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file.",
+  "_comment": "Captured from the web's services/agent/frames.py by scripts/agent/capture_web_frames.py. Regenerate only from the web; the desktop's frames must match this file. tool_start, tool_end, media, mcp_app, status and quick_model were brought to 59a10bb48 by hand with that commit's frames.py: writes and failed are worked out there when not given, and tool_end is without misnamed and declined, which only an engine sets, and the desktop leaves out loaded while it is false.",
   "frame_types": [
     "start",
     "token",
@@ -8,10 +8,17 @@
     "reasoning",
     "ui",
     "viz",
+    "media",
+    "mcp_app",
     "chart_command",
     "confirm",
     "notice",
+    "status",
     "usage",
+    "compaction",
+    "steered",
+    "question",
+    "quick_model",
     "error",
     "done"
   ],
@@ -64,6 +71,10 @@
       {
         "name": "args",
         "default": {}
+      },
+      {
+        "name": "writes",
+        "default": false
       }
     ],
     "tool_end": [
@@ -92,6 +103,14 @@
       {
         "name": "duration",
         "default": null
+      },
+      {
+        "name": "failed",
+        "default": false
+      },
+      {
+        "name": "reason",
+        "default": null
       }
     ],
     "reasoning": [
@@ -108,6 +127,14 @@
         "default": {
           "required": true
         }
+      },
+      {
+        "name": "view",
+        "default": ""
+      },
+      {
+        "name": "pages",
+        "default": []
       }
     ],
     "viz": [
@@ -125,6 +152,46 @@
       },
       {
         "name": "source",
+        "default": ""
+      }
+    ],
+    "media": [
+      {
+        "name": "tool_id",
+        "default": ""
+      },
+      {
+        "name": "items",
+        "default": []
+      }
+    ],
+    "mcp_app": [
+      {
+        "name": "tool_id",
+        "default": ""
+      },
+      {
+        "name": "server",
+        "default": ""
+      },
+      {
+        "name": "server_title",
+        "default": ""
+      },
+      {
+        "name": "tool",
+        "default": ""
+      },
+      {
+        "name": "tool_title",
+        "default": ""
+      },
+      {
+        "name": "page",
+        "default": ""
+      },
+      {
+        "name": "call",
         "default": ""
       }
     ],
@@ -166,6 +233,20 @@
         }
       }
     ],
+    "status": [
+      {
+        "name": "phrase",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "step",
+        "default": {
+          "required": true
+        }
+      }
+    ],
     "usage": [
       {
         "name": "input_tokens",
@@ -202,6 +283,68 @@
       {
         "name": "ttft_ms",
         "default": null
+      },
+      {
+        "name": "context_tokens",
+        "default": null
+      },
+      {
+        "name": "context_window",
+        "default": null
+      }
+    ],
+    "compaction": [
+      {
+        "name": "by",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "message_id",
+        "default": ""
+      },
+      {
+        "name": "summary",
+        "default": ""
+      }
+    ],
+    "steered": [
+      {
+        "name": "content",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "message_id",
+        "default": ""
+      },
+      {
+        "name": "answer_id",
+        "default": ""
+      }
+    ],
+    "question": [
+      {
+        "name": "id",
+        "default": {
+          "required": true
+        }
+      },
+      {
+        "name": "questions",
+        "default": {
+          "required": true
+        }
+      }
+    ],
+    "quick_model": [
+      {
+        "name": "model",
+        "default": {
+          "required": true
+        }
       }
     ],
     "error": [
@@ -223,6 +366,26 @@
       }
     ]
   },
+  "status_steps": [
+    "account",
+    "analysis",
+    "asking",
+    "building",
+    "charts",
+    "connector",
+    "memory",
+    "options",
+    "orders",
+    "planning",
+    "prices",
+    "reading",
+    "symbols",
+    "thinking",
+    "waiting",
+    "web",
+    "working",
+    "writing"
+  ],
   "done_reasons": [
     "stop",
     "cancelled",
@@ -282,18 +445,32 @@
         "args": {
           "symbol": "INFY",
           "exchange": "NSE"
-        }
+        },
+        "writes": false
       },
-      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_1\",\"name\":\"get_quote\",\"args\":{\"symbol\":\"INFY\",\"exchange\":\"NSE\"}}\n\n"
+      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_1\",\"name\":\"get_quote\",\"args\":{\"symbol\":\"INFY\",\"exchange\":\"NSE\"},\"writes\":false}\n\n"
     },
     {
       "dict": {
         "type": "tool_start",
         "id": "call_2",
         "name": "get_funds",
-        "args": {}
+        "args": {},
+        "writes": false
       },
-      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_2\",\"name\":\"get_funds\",\"args\":{}}\n\n"
+      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_2\",\"name\":\"get_funds\",\"args\":{},\"writes\":false}\n\n"
+    },
+    {
+      "dict": {
+        "type": "tool_start",
+        "id": "call_5",
+        "name": "cancel_order",
+        "args": {
+          "order_id": "1"
+        },
+        "writes": true
+      },
+      "sse": "data: {\"type\":\"tool_start\",\"id\":\"call_5\",\"name\":\"cancel_order\",\"args\":{\"order_id\":\"1\"},\"writes\":true}\n\n"
     },
     {
       "dict": {
@@ -302,9 +479,11 @@
         "name": "get_quote",
         "ok": true,
         "result": "{\"ltp\":1520.5,\"symbol\":\"INFY\"}",
-        "duration": 0.25
+        "duration": 0.25,
+        "failed": false,
+        "reason": null
       },
-      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_1\",\"name\":\"get_quote\",\"ok\":true,\"result\":\"{\\\"ltp\\\":1520.5,\\\"symbol\\\":\\\"INFY\\\"}\",\"duration\":0.25}\n\n"
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_1\",\"name\":\"get_quote\",\"ok\":true,\"result\":\"{\\\"ltp\\\":1520.5,\\\"symbol\\\":\\\"INFY\\\"}\",\"duration\":0.25,\"failed\":false,\"reason\":null}\n\n"
     },
     {
       "dict": {
@@ -313,9 +492,11 @@
         "name": "get_history",
         "ok": false,
         "result": "refused",
-        "duration": null
+        "duration": null,
+        "failed": true,
+        "reason": null
       },
-      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_3\",\"name\":\"get_history\",\"ok\":false,\"result\":\"refused\",\"duration\":null}\n\n"
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_3\",\"name\":\"get_history\",\"ok\":false,\"result\":\"refused\",\"duration\":null,\"failed\":true,\"reason\":null}\n\n"
     },
     {
       "dict": {
@@ -331,9 +512,40 @@
             null
           ]
         },
-        "duration": null
+        "duration": null,
+        "failed": false,
+        "reason": null
       },
-      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_4\",\"name\":\"x\",\"ok\":true,\"result\":{\"z\":1,\"a\":[1,2.5,null]},\"duration\":null}\n\n"
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_4\",\"name\":\"x\",\"ok\":true,\"result\":{\"z\":1,\"a\":[1,2.5,null]},\"duration\":null,\"failed\":false,\"reason\":null}\n\n"
+    },
+    {
+      "dict": {
+        "type": "tool_end",
+        "id": "call_5",
+        "name": "cancel_order",
+        "ok": true,
+        "result": "r",
+        "duration": 1.5,
+        "failed": true,
+        "reason": "RMS: blocked"
+      },
+      "sse": "data: {\"type\":\"tool_end\",\"id\":\"call_5\",\"name\":\"cancel_order\",\"ok\":true,\"result\":\"r\",\"duration\":1.5,\"failed\":true,\"reason\":\"RMS: blocked\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "status",
+        "phrase": "Checking the NIFTY price",
+        "step": "prices"
+      },
+      "sse": "data: {\"type\":\"status\",\"phrase\":\"Checking the NIFTY price\",\"step\":\"prices\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "status",
+        "phrase": "",
+        "step": "thinking"
+      },
+      "sse": "data: {\"type\":\"status\",\"phrase\":\"\",\"step\":\"thinking\"}\n\n"
     },
     {
       "dict": {
@@ -345,9 +557,22 @@
     {
       "dict": {
         "type": "ui",
-        "delta": "root = Card()"
+        "delta": "root = Card()",
+        "view": "",
+        "pages": []
       },
-      "sse": "data: {\"type\":\"ui\",\"delta\":\"root = Card()\"}\n\n"
+      "sse": "data: {\"type\":\"ui\",\"delta\":\"root = Card()\",\"view\":\"\",\"pages\":[]}\n\n"
+    },
+    {
+      "dict": {
+        "type": "ui",
+        "delta": "root = Dashboard([])",
+        "view": "0123456789ab",
+        "pages": [
+          "https://www.nseindia.com/a"
+        ]
+      },
+      "sse": "data: {\"type\":\"ui\",\"delta\":\"root = Dashboard([])\",\"view\":\"0123456789ab\",\"pages\":[\"https://www.nseindia.com/a\"]}\n\n"
     },
     {
       "dict": {
@@ -381,6 +606,58 @@
         "source": "history_service"
       },
       "sse": "data: {\"type\":\"viz\",\"kind\":\"candles\",\"spec\":{\"symbol\":\"INFY\",\"candles\":[[1,2.0,3,1.5,2.5,100]],\"a\":true},\"title\":\"INFY daily\",\"source\":\"history_service\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "media",
+        "tool_id": "",
+        "items": []
+      },
+      "sse": "data: {\"type\":\"media\",\"tool_id\":\"\",\"items\":[]}\n\n"
+    },
+    {
+      "dict": {
+        "type": "media",
+        "tool_id": "call_1",
+        "items": [
+          {
+            "id": "0123456789abcdef0123456789abcdef",
+            "kind": "image",
+            "mime": "image/png",
+            "alt": "A chart",
+            "state": "ready",
+            "url": "/agent/api/media/7/0123456789abcdef0123456789abcdef",
+            "bytes": 70
+          }
+        ]
+      },
+      "sse": "data: {\"type\":\"media\",\"tool_id\":\"call_1\",\"items\":[{\"id\":\"0123456789abcdef0123456789abcdef\",\"kind\":\"image\",\"mime\":\"image/png\",\"alt\":\"A chart\",\"state\":\"ready\",\"url\":\"/agent/api/media/7/0123456789abcdef0123456789abcdef\",\"bytes\":70}]}\n\n"
+    },
+    {
+      "dict": {
+        "type": "mcp_app",
+        "tool_id": "",
+        "server": "",
+        "server_title": "",
+        "tool": "",
+        "tool_title": "",
+        "page": "",
+        "call": ""
+      },
+      "sse": "data: {\"type\":\"mcp_app\",\"tool_id\":\"\",\"server\":\"\",\"server_title\":\"\",\"tool\":\"\",\"tool_title\":\"\",\"page\":\"\",\"call\":\"\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "mcp_app",
+        "tool_id": "call_1",
+        "server": "drawings",
+        "server_title": "Drawings",
+        "tool": "draw",
+        "tool_title": "Draw a diagram",
+        "page": "000000000000000000000000000000000000000000000000000000000000000a",
+        "call": "000000000000000000000000000000000000000000000000000000000000000b"
+      },
+      "sse": "data: {\"type\":\"mcp_app\",\"tool_id\":\"call_1\",\"server\":\"drawings\",\"server_title\":\"Drawings\",\"tool\":\"draw\",\"tool_title\":\"Draw a diagram\",\"page\":\"000000000000000000000000000000000000000000000000000000000000000a\",\"call\":\"000000000000000000000000000000000000000000000000000000000000000b\"}\n\n"
     },
     {
       "dict": {
@@ -444,9 +721,11 @@
         "cost_usd": null,
         "billing": "metered",
         "model": null,
-        "ttft_ms": null
+        "ttft_ms": null,
+        "context_tokens": null,
+        "context_window": null
       },
-      "sse": "data: {\"type\":\"usage\",\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"metered\",\"model\":null,\"ttft_ms\":null}\n\n"
+      "sse": "data: {\"type\":\"usage\",\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"metered\",\"model\":null,\"ttft_ms\":null,\"context_tokens\":null,\"context_window\":null}\n\n"
     },
     {
       "dict": {
@@ -459,9 +738,11 @@
         "cost_usd": 0.0042,
         "billing": "metered",
         "model": "openai/gpt-4o-mini",
-        "ttft_ms": 812.5
+        "ttft_ms": 812.5,
+        "context_tokens": 1280,
+        "context_window": 128000
       },
-      "sse": "data: {\"type\":\"usage\",\"input_tokens\":1200,\"output_tokens\":80,\"total_tokens\":1280,\"cached_tokens\":1000,\"reasoning_tokens\":12,\"cost_usd\":0.0042,\"billing\":\"metered\",\"model\":\"openai/gpt-4o-mini\",\"ttft_ms\":812.5}\n\n"
+      "sse": "data: {\"type\":\"usage\",\"input_tokens\":1200,\"output_tokens\":80,\"total_tokens\":1280,\"cached_tokens\":1000,\"reasoning_tokens\":12,\"cost_usd\":0.0042,\"billing\":\"metered\",\"model\":\"openai/gpt-4o-mini\",\"ttft_ms\":812.5,\"context_tokens\":1280,\"context_window\":128000}\n\n"
     },
     {
       "dict": {
@@ -474,9 +755,81 @@
         "cost_usd": null,
         "billing": "subscription",
         "model": "chatgpt/gpt-5.4",
-        "ttft_ms": null
+        "ttft_ms": null,
+        "context_tokens": null,
+        "context_window": null
       },
-      "sse": "data: {\"type\":\"usage\",\"input_tokens\":5,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"subscription\",\"model\":\"chatgpt/gpt-5.4\",\"ttft_ms\":null}\n\n"
+      "sse": "data: {\"type\":\"usage\",\"input_tokens\":5,\"output_tokens\":0,\"total_tokens\":0,\"cached_tokens\":0,\"reasoning_tokens\":0,\"cost_usd\":null,\"billing\":\"subscription\",\"model\":\"chatgpt/gpt-5.4\",\"ttft_ms\":null,\"context_tokens\":null,\"context_window\":null}\n\n"
+    },
+    {
+      "dict": {
+        "type": "compaction",
+        "by": "auto",
+        "message_id": "",
+        "summary": ""
+      },
+      "sse": "data: {\"type\":\"compaction\",\"by\":\"auto\",\"message_id\":\"\",\"summary\":\"\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "compaction",
+        "by": "manual",
+        "message_id": 31,
+        "summary": "The operator watches NIFTY."
+      },
+      "sse": "data: {\"type\":\"compaction\",\"by\":\"manual\",\"message_id\":31,\"summary\":\"The operator watches NIFTY.\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "steered",
+        "content": "",
+        "message_id": "",
+        "answer_id": ""
+      },
+      "sse": "data: {\"type\":\"steered\",\"content\":\"\",\"message_id\":\"\",\"answer_id\":\"\"}\n\n"
+    },
+    {
+      "dict": {
+        "type": "steered",
+        "content": "only the June expiry",
+        "message_id": 12,
+        "answer_id": 11
+      },
+      "sse": "data: {\"type\":\"steered\",\"content\":\"only the June expiry\",\"message_id\":12,\"answer_id\":11}\n\n"
+    },
+    {
+      "dict": {
+        "type": "question",
+        "id": "q_0123456789abcdef",
+        "questions": [
+          {
+            "question": "Which expiry?",
+            "header": "Expiry",
+            "multiSelect": true,
+            "options": [
+              {
+                "label": "Weekly",
+                "description": "This Tuesday"
+              },
+              {
+                "label": "Monthly"
+              }
+            ]
+          },
+          {
+            "question": "How many lots?",
+            "options": []
+          }
+        ]
+      },
+      "sse": "data: {\"type\":\"question\",\"id\":\"q_0123456789abcdef\",\"questions\":[{\"question\":\"Which expiry?\",\"header\":\"Expiry\",\"multiSelect\":true,\"options\":[{\"label\":\"Weekly\",\"description\":\"This Tuesday\"},{\"label\":\"Monthly\"}]},{\"question\":\"How many lots?\",\"options\":[]}]}\n\n"
+    },
+    {
+      "dict": {
+        "type": "quick_model",
+        "model": "Haiku 5.5"
+      },
+      "sse": "data: {\"type\":\"quick_model\",\"model\":\"Haiku 5.5\"}\n\n"
     },
     {
       "dict": {

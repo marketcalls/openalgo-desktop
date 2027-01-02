@@ -251,7 +251,20 @@ async fn deleting_a_model_takes_its_own_key_and_hands_the_default_on() {
         "sk-shared-key-1234",
     )
     .unwrap();
+    use crate::agent::conversations::store as chats;
+    let chat_on = |model: i64| {
+        let chat = chats::create_conversation(&conn, "trader", None, "chat", now).unwrap();
+        chats::set_model(&conn, chat.id, "trader", Some(model)).unwrap();
+        chat.id
+    };
+    let model_of = |chat: i64| {
+        let row = chats::get_conversation(&conn, chat, "trader").unwrap();
+        row.unwrap().model_id
+    };
+    let (gone, kept) = (chat_on(a.id), chat_on(b.id));
     store::delete(&conn, a.id).unwrap();
+    assert_eq!(model_of(gone), None, "a chat of a deleted model follows");
+    assert_eq!(model_of(kept), Some(b.id));
     assert!(secrets::get(&conn, &t.ctx.security, &format!("model:{}", a.id)).is_none());
     assert!(secrets::get(&conn, &t.ctx.security, "provider:openai").is_some());
     assert!(store::get(&conn, b.id).unwrap().unwrap().is_default);
@@ -363,6 +376,7 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
         "supports_reasoning",
         "default_reasoning_effort",
         "supports_vision",
+        "supports_pdf",
         "tools_unreliable",
         "last_tested_at",
         "last_test_ok",
@@ -370,11 +384,16 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
         "has_api_key",
         "api_key_fingerprint",
         "api_key_source",
+        "api_key_request",
+        "context_window",
         "created_at",
         "updated_at",
     ];
     want.sort_unstable();
-    assert_eq!(keys, want, "the web's fields, whatever their order");
+    assert_eq!(
+        keys, want,
+        "the web's fields and `api_key_request`, whatever their order"
+    );
     assert_eq!(
         made["data"]["supports_reasoning"],
         json!(false),
@@ -386,6 +405,39 @@ async fn the_model_json_is_the_webs_shape_with_reasoning_resolved() {
         .ends_with("+00:00"));
     let listed = service::list(&t.ctx).unwrap();
     assert_eq!(listed["data"][0]["supports_reasoning"], json!(false));
+    // The web's `test_a_listed_api_model_carries_the_window_its_turns_are_measured_against`.
+    let known = crate::agent::catalog::current().input_window("openai/gpt-3.5-turbo");
+    assert!(known.is_some());
+    assert_eq!(listed["data"][0]["context_window"], json!(known));
+}
+
+/// The web's `test_the_model_list_says_which_models_read_a_pdf` and
+/// `test_a_model_litellm_has_never_heard_of_reads_no_pdf`.
+#[tokio::test]
+async fn the_list_says_which_models_read_a_pdf() {
+    let t = ctx();
+    for (kind, model) in [
+        ("openai", "gpt-4o-mini"),
+        ("anthropic", "claude-haiku-4-5"),
+        ("litellm", "deepseek/deepseek-chat"),
+        ("openai", "a-model-nobody-has-heard-of"),
+    ] {
+        service::create(
+            &t.ctx,
+            &body(json!({"provider_kind": kind, "model_name": model, "supports_vision": true})),
+        )
+        .unwrap();
+    }
+    let listed = service::list(&t.ctx).unwrap();
+    let reads = |name: &str| {
+        let rows = listed["data"].as_array().unwrap();
+        let row = rows.iter().find(|m| m["model_name"] == name).unwrap();
+        row["supports_pdf"].clone()
+    };
+    assert_eq!(reads("gpt-4o-mini"), json!(true));
+    assert_eq!(reads("claude-haiku-4-5"), json!(true));
+    assert_eq!(reads("deepseek/deepseek-chat"), json!(false));
+    assert_eq!(reads("a-model-nobody-has-heard-of"), json!(false));
 }
 
 #[tokio::test]
@@ -552,4 +604,138 @@ async fn a_test_refused_before_sending_or_unanswered_is_recorded_failed() {
         super::probe::test(&t.ctx, 999).await.unwrap_err().status,
         404
     );
+}
+
+fn key_of(t: &crate::state::testing::TestCtx, name: &str) -> Option<String> {
+    let conn = t.ctx.sqlite.conn().unwrap();
+    secrets::get(&conn, &t.ctx.security, name).map(|k| k.expose().to_string())
+}
+
+/// A model of a server of the trader's own, with a key of its own.
+fn keyed_server(t: &crate::state::testing::TestCtx, url: &str) -> i64 {
+    let made = service::create(
+        &t.ctx,
+        &body(
+            json!({"provider_kind": "openai_compatible", "model_name": "qwen", "base_url": url,
+                     "api_key": "sk-first-server-01", "api_key_scope": "model"}),
+        ),
+    )
+    .unwrap();
+    made["data"]["id"].as_i64().unwrap()
+}
+
+#[tokio::test]
+async fn a_models_own_key_is_not_kept_for_another_server() {
+    let t = ctx();
+    let id = keyed_server(&t, "https://one.example/v1");
+    let own = format!("model:{}", id);
+    let address = || {
+        let conn = t.ctx.sqlite.conn().unwrap();
+        store::get(&conn, id).unwrap().unwrap().base_url
+    };
+    // Another host, port or scheme is another server, and a key given for
+    // every model does not replace the model's own, which is the one sent.
+    for refused in [
+        json!({"base_url": "https://two.example/v1"}),
+        json!({"base_url": "https://one.example:8443/v1"}),
+        json!({"base_url": "http://one.example/v1"}),
+        json!({"base_url": "https://two.example/v1", "api_key": "  ", "api_key_scope": "model"}),
+        json!({"base_url": "https://two.example/v1", "api_key": "sk-shared-key-1234"}),
+    ] {
+        let r = service::update(&t.ctx, id, &body(refused.clone())).unwrap_err();
+        assert_eq!(
+            (r.status, r.message()),
+            (400, service::KEY_STAYS),
+            "{}",
+            refused
+        );
+        assert_eq!(address().as_deref(), Some("https://one.example/v1"));
+        assert_eq!(key_of(&t, &own).as_deref(), Some("sk-first-server-01"));
+        assert_eq!(key_of(&t, "provider:openai_compatible"), None);
+    }
+    // Another path of the same server keeps it.
+    service::update(
+        &t.ctx,
+        id,
+        &body(json!({"base_url": "https://one.example/v2"})),
+    )
+    .unwrap();
+    assert_eq!(key_of(&t, &own).as_deref(), Some("sk-first-server-01"));
+    // A key given for the new server moves with the address.
+    service::update(
+        &t.ctx,
+        id,
+        &body(
+            json!({"base_url": "https://two.example/v1", "api_key": "sk-second-server-2",
+                     "api_key_scope": "model"}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(address().as_deref(), Some("https://two.example/v1"));
+    assert_eq!(key_of(&t, &own).as_deref(), Some("sk-second-server-2"));
+}
+
+/// A model without a key of its own moves freely, and a provider whose
+/// address is fixed never reads the one on its row.
+#[tokio::test]
+async fn a_model_that_keeps_no_key_moves_without_one() {
+    let t = ctx();
+    let local = service::create(
+        &t.ctx,
+        &body(json!({"provider_kind": "ollama", "model_name": "llama3", "base_url": "http://127.0.0.1:11434"})),
+    )
+    .unwrap();
+    let id = local["data"]["id"].as_i64().unwrap();
+    service::update(
+        &t.ctx,
+        id,
+        &body(json!({"base_url": "http://192.168.1.5:11434"})),
+    )
+    .unwrap();
+    let fixed = service::create(
+        &t.ctx,
+        &body(json!({"provider_kind": "openai", "model_name": "gpt-4o",
+                     "api_key": "sk-own-key-123456", "api_key_scope": "model"})),
+    )
+    .unwrap();
+    let id = fixed["data"]["id"].as_i64().unwrap();
+    service::update(
+        &t.ctx,
+        id,
+        &body(json!({"base_url": "https://two.example/v1"})),
+    )
+    .unwrap();
+}
+
+/// The model and its key are saved together or not at all.
+#[tokio::test]
+async fn a_key_that_cannot_be_stored_leaves_the_model_as_it_was() {
+    let t = ctx();
+    let id = keyed_server(&t, "https://one.example/v1");
+    // A registration that is refused stores no key either.
+    let twice = service::create(
+        &t.ctx,
+        &body(
+            json!({"provider_kind": "openai_compatible", "model_name": "qwen",
+                     "base_url": "https://one.example/v1", "api_key": "sk-shared-key-1234"}),
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(twice.status, 409);
+    assert_eq!(key_of(&t, "provider:openai_compatible"), None);
+    // With the keys locked no key can be sealed.
+    t.ctx.security.lock();
+    let edit = json!({"base_url": "https://two.example/v1", "api_key": "sk-second-server-2",
+                      "api_key_scope": "model"});
+    assert_eq!(
+        service::update(&t.ctx, id, &body(edit)).unwrap_err().status,
+        500
+    );
+    let add = json!({"provider_kind": "openai", "model_name": "gpt-4o",
+                     "api_key": "sk-own-key-123456", "api_key_scope": "model"});
+    assert_eq!(service::create(&t.ctx, &body(add)).unwrap_err().status, 500);
+    let conn = t.ctx.sqlite.conn().unwrap();
+    let rows = store::list(&conn, false).unwrap();
+    assert_eq!(rows.len(), 1, "the new model was not registered");
+    assert_eq!(rows[0].base_url.as_deref(), Some("https://one.example/v1"));
 }

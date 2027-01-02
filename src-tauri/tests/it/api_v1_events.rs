@@ -77,7 +77,7 @@ async fn live_order_endpoints_publish_web_events() {
                     (symbol.as_str(), exchange.as_str(), orderid.as_str()),
                     ("SBIN", "NSE", "MOCK-1")
                 );
-                assert_eq!((action.as_str(), *quantity), ("BUY", 1));
+                assert_eq!((action.as_str(), *quantity), ("BUY", 1.into()));
             }
             other => panic!("unexpected {:?}", other.topic()),
         }

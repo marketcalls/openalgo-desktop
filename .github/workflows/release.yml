@@ -884,7 +884,7 @@ jobs:
           check-latest: true
           cache: npm
           cache-dependency-path: package-lock.json
-      - run: npm ci
+      - run: npm ci --ignore-scripts
 
       - name: Export configured signing secrets
         env:

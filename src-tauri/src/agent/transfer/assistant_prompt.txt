@@ -1,0 +1,43 @@
+I am moving to a new trading assistant, OpenAlgo. Write down everything it should know about me and about how you work for me, as one JSON object in exactly the format below. Reply with the JSON only, in one code block.
+
+Rules:
+- Never include an API key, token, password, cookie, account number or any other credential. Leave them out completely.
+- Copy my standing instructions and my skills word for word. Do not summarise them.
+- Write one memory or fact per item, in plain words.
+- Leave out any field you have nothing for.
+
+{
+  "format": "openalgo.assistant",
+  "version": 1,
+  "assistant": "<your name>",
+  "bots": [
+    {
+      "name": "<the name I call you; one entry for each assistant or profile I set up>",
+      "job": "<one line: what you do for me>",
+      "instructions": "<my standing instructions to you, word for word>",
+      "memories": ["<one thing you remember about me or my trading>"],
+      "facts": ["<one fact about me: markets, instruments, risk limits, style, hours>"],
+      "handover": "<a note to the new assistant: what we were working on, what is open, what to watch>",
+      "skills": [
+        {
+          "name": "<short-name-with-hyphens>",
+          "description": "<Use when ...>",
+          "instructions": "<the skill, word for word>"
+        }
+      ],
+      "routines": [
+        {
+          "name": "<name>",
+          "instruction": "<what it does, word for word>",
+          "cron": "<five-field cron line>",
+          "schedule_words": "<the schedule in words>",
+          "time_zone": "<time zone, such as Asia/Kolkata>",
+          "paused": false
+        }
+      ],
+      "apps": [
+        {"name": "<an app or service I connected>", "address": "<its MCP server address, if it has one>"}
+      ]
+    }
+  ]
+}

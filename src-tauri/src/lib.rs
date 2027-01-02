@@ -73,6 +73,7 @@ pub mod headless;
 pub mod historify;
 pub mod mcp;
 pub mod messaging;
+pub mod quantity;
 pub mod risk;
 pub mod sandbox;
 pub mod scalping;
@@ -90,6 +91,7 @@ pub mod trading;
 #[cfg(feature = "desktop")]
 pub mod updater;
 pub mod websocket;
+pub mod zip;
 
 #[cfg(feature = "desktop")]
-pub use desktop::run;
+pub use desktop::{run, with_plugins};

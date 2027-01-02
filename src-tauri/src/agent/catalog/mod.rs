@@ -56,6 +56,7 @@ pub struct Entry {
     pub cache_read_cost: Option<f64>,
     pub supports_function_calling: Option<bool>,
     pub supports_vision: Option<bool>,
+    pub supports_pdf_input: Option<bool>,
     pub supports_reasoning: Option<bool>,
 }
 
@@ -271,6 +272,15 @@ impl Catalog {
         })
     }
 
+    /// How many tokens of a chat a model reads (the web's `input_window`);
+    /// none for one the table does not know.
+    pub fn input_window(&self, model_name: &str) -> Option<u32> {
+        self.model_meta(model_name, None)
+            .and_then(|m| m.entry)
+            .and_then(|e| e.max_input_tokens)
+            .and_then(|n| u32::try_from(n).ok())
+    }
+
     /// A turn's cost in US dollars from the table's per-token prices (the
     /// web's `estimate_cost`). Cached prompt tokens are part of the input
     /// and charged at the cache price (or the input price when none is
@@ -390,10 +400,24 @@ pub fn providers_answer() -> Value {
     }))
 }
 
-/// `GET /agent/api/catalog/models?provider=&chat_only=`: an unknown
-/// provider answers with no models, not an error; only the word `false`
-/// turns `chat_only` off.
-pub fn models_answer(
+/// `GET /agent/api/catalog/models?provider=&chat_only=`: the ChatGPT plan's
+/// models are OpenAI's own list for the signed-in plan, every other
+/// provider's are the catalogue's.
+pub async fn provider_models(
+    app: &Arc<crate::state::AppState>,
+    provider: Option<&str>,
+    chat_only: Option<&str>,
+) -> Result<Value, crate::agent::reply::Refusal> {
+    use crate::agent::chatgpt::models::{catalog_answer, PROVIDER};
+    if provider.is_some_and(|p| p.trim().eq_ignore_ascii_case(PROVIDER)) {
+        return Ok(catalog_answer(app).await);
+    }
+    models_answer(provider, chat_only)
+}
+
+/// The catalogue's models of one provider: an unknown provider answers with
+/// no models, not an error; only the word `false` turns `chat_only` off.
+fn models_answer(
     provider: Option<&str>,
     chat_only: Option<&str>,
 ) -> Result<Value, crate::agent::reply::Refusal> {

@@ -22,14 +22,14 @@
 //! [`ScriptStore::save`]: crate::trading::scripts::ScriptStore::save
 
 use super::specs::web_or_log;
-use crate::agent::contract::json::{dumps_capped_ordered, strip_code_fence};
+use crate::agent::contract::json::strip_code_fence;
 use crate::agent::contract::tool::{
-    AgentTool, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
-use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::reordering;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::tool_guard;
+use crate::agent::tools::answer::wrapped;
 use crate::agent::tools::save_card::SaveCard;
 use crate::agent::tools::service::py_repr;
 use crate::trading::names::is_script_name;
@@ -134,11 +134,7 @@ struct SavedAnswer {
 /// A payload as the model reads it: ordered JSON within the shared cap,
 /// labelled as data.
 fn result<T: Serialize>(tool: &str, payload: &T) -> ToolOutcome {
-    ToolOutcome::Ok(wrap_tool_result(
-        tool,
-        &dumps_capped_ordered(payload, MAX_RESULT_CHARS),
-        &[],
-    ))
+    wrapped(tool, payload, &[])
 }
 
 /// ISO 8601 in IST, as the web's `datetime.fromtimestamp(..., IST)`.
@@ -345,10 +341,7 @@ fn taken(name: &str, compiled: bool) -> ToolOutcome {
 /// and result): the file name, the size and the replace flag, never the
 /// source text.
 fn audit_entry(ctx: &ToolCtx, phase: Phase) -> Entry {
-    let mut e = Entry::new(phase, "save_openscript");
-    e.conversation_id = ctx.conversation_id;
-    e.run_id = Some(ctx.run_id.clone());
-    e
+    Entry::of_run(phase, "save_openscript", ctx)
 }
 
 /// The attempt row, before the store is touched; its id for the result row.
@@ -460,6 +453,16 @@ async fn save(ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
 impl AgentTool for ScriptTool {
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+
+    /// A save under a free name writes a source without a program, which
+    /// nothing can run. One that may replace a script is not only a save: it
+    /// writes over what the trader wrote, and one `.bak` is all that is kept
+    /// of it. Whether the name is free is the store's check, under the lock
+    /// it writes with ([`Replace::source`]).
+    fn only_saves(&self, args: &Map<String, Value>) -> bool {
+        let keeps = matches!(args.get("replace"), None | Some(Value::Bool(false)));
+        matches!(self.kind, Kind::Save) && keeps
     }
 
     fn card(&self, args: &Map<String, Value>) -> Card {

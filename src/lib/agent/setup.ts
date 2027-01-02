@@ -1,0 +1,23 @@
+import type { AnyBot, Bot } from '@/api/agent'
+
+/** The jobs a new bot offers to set itself up for, in the order shown. */
+export const SETUP_JOBS: readonly string[] = [
+  'Watching the market and my watchlist',
+  'Options: chains, Greeks and strategies',
+  'My positions, orders and P&L',
+  'Research on stocks and sectors',
+  'Writing and testing strategies',
+]
+
+/**
+ * Whether a bot opens its first chat on the setup card: one of the trader's
+ * own bots, with no description and no instructions yet. The built-in bot is
+ * told what to do in a chat instead. The server checks the same.
+ *
+ * The web asks for the bot's memory tools too, which write its profile there.
+ * Here the bot only proposes, with a tool every new bot has.
+ */
+export function offersSetup(bot: AnyBot | null): bot is Bot {
+  if (bot === null || bot.id === null) return false
+  return !bot.description?.trim() && !bot.instructions?.trim()
+}

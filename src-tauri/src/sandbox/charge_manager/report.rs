@@ -8,6 +8,7 @@
 
 use crate::sandbox::charges::{classify_segment, paisa, Charges, CHARGE_COLUMNS, SEGMENTS};
 use crate::sandbox::clock::display_seconds;
+use crate::sandbox::contract_size::traded_size;
 use crate::sandbox::db::TradeRow;
 use crate::sandbox::types::float;
 use chrono::{Duration, NaiveDate};
@@ -78,10 +79,10 @@ pub(crate) fn trades_in(
     rows.collect()
 }
 
-/// Price times quantity, to the paisa (the report's turnover carries no
-/// contract value, as the web's does not).
-fn turnover(t: &TradeRow) -> Decimal {
-    t.price * Decimal::from(t.quantity.abs())
+/// Price times quantity times contract size, or `None` when the size of its
+/// crypto contract is not known.
+fn turnover(t: &TradeRow) -> Option<Decimal> {
+    Some(t.price * Decimal::from(t.quantity.abs()) * traded_size(t)?)
 }
 
 /// `(key, label)` of the segment a trade was charged under.
@@ -105,7 +106,7 @@ pub(crate) fn trade_row(t: &TradeRow) -> Value {
         "action": t.action,
         "quantity": t.quantity,
         "price": float(t.price),
-        "turnover": float(paisa(turnover(t))),
+        "turnover": turnover(t).map(|value| float(paisa(value))),
         "segment": key,
         "segment_label": label,
         "strategy": t.strategy.clone().unwrap_or_default(),
@@ -144,7 +145,9 @@ impl Bucket {
     }
 }
 
-/// The report (web `cost_report`). Grouped as the web groups it (day,
+/// The report (web `cost_report`). A crypto trade whose contract size is not
+/// known adds nothing to a turnover; `trades_without_turnover` says how many
+/// there are. Grouped as the web groups it (day,
 /// exchange, product, option or not), each group's turnover to the paisa,
 /// then added into the totals, the day and the segment.
 pub(crate) fn cost_report(
@@ -167,7 +170,7 @@ pub(crate) fn cost_report(
         let entry = groups
             .entry(key)
             .or_insert_with(|| (Bucket::default(), segment_of(t)));
-        entry.0.add(1, turnover(t), &t.charges);
+        entry.0.add(1, turnover(t).unwrap_or_default(), &t.charges);
     }
     let mut totals = Bucket::default();
     let mut by_day: BTreeMap<String, Bucket> = BTreeMap::new();
@@ -211,5 +214,6 @@ pub(crate) fn cost_report(
         "trades": listed,
         "trades_listed": trades_listed,
         "trades_total": totals.trades,
+        "trades_without_turnover": trades.iter().filter(|t| turnover(t).is_none()).count(),
     }))
 }

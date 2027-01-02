@@ -149,6 +149,7 @@ fn traffic_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<i64> {
 #[tokio::test]
 async fn traffic_is_logged_while_latency_reports_run() {
     let (h, c, _) = signed_in();
+    agent_started(&h).await;
     seed_latency(&h);
     let app = app(&h);
     let stop = Arc::new(AtomicBool::new(false));
@@ -239,6 +240,34 @@ fn logs_in_use_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<u3
     })
 }
 
+/// Wait until the Agent's own reads of the logs database are over, which the
+/// app begins when it opens: on a busy runner one overlapped the reports and
+/// was counted as one of theirs. The last of them gives the orders logged
+/// before the trail kept whose they are the owner of their chat, so one such
+/// order is put in and its owner waited for. Called before the test's first
+/// await, so the reads have not begun.
+async fn agent_started(h: &H) {
+    let chat = "INSERT INTO ag_conversation (id, user_id, created_at, updated_at)
+         VALUES (1, 'trader', 't', 't')";
+    h.ctx.sqlite.conn().unwrap().execute(chat, []).unwrap();
+    let order = "INSERT INTO ag_audit (ts, phase, tool, conversation_id)
+         VALUES ('t', 'attempt', 'place_order', 1)";
+    h.ctx.logs.conn().unwrap().execute(order, []).unwrap();
+    let owned = || {
+        let conn = h.ctx.logs.conn().unwrap();
+        let sql = "SELECT user_id IS NOT NULL FROM ag_audit";
+        conn.query_row(sql, [], |r| r.get::<_, bool>(0)).unwrap()
+    };
+    let wait = async {
+        while !owned() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), wait)
+        .await
+        .expect("the Agent's reads at the start");
+}
+
 /// Four Traffic page refreshes at once share one computation of the
 /// statistics (single flight), which holds one logs connection. Computed
 /// apiece on the blocking pool, the four held all four of the logs pool's
@@ -247,6 +276,7 @@ fn logs_in_use_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<u3
 #[tokio::test]
 async fn traffic_stats_refreshes_share_one_computation() {
     let (h, c, _) = signed_in();
+    agent_started(&h).await;
     seed_traffic(&h);
     let app = app(&h);
     let stop = Arc::new(AtomicBool::new(false));

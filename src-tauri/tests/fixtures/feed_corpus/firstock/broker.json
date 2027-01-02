@@ -6,16 +6,17 @@
     "depth": [
       5
     ],
-    "orders": false
+    "orders": "a dedicated order-update socket on the V2 address, no login or subscribe frame (firstock_order_adapter.py)"
   },
   "sources": [
     "broker/firstock/streaming/firstock_adapter.py",
     "broker/firstock/streaming/firstock_websocket.py",
-    "services/order_update_service.py:36-98"
+    "broker/firstock/streaming/firstock_order_adapter.py",
+    "services/order_update_service.py"
   ],
   "notes": [
     "One Firstock subscription carries every mode; the web publishes each subscribed mode from the same snapshot and answers every subscribe with five levels (firstock_adapter.py:300-307).",
-    "The web streams no Firstock order updates: Firstock is in neither the order-update adapter factories nor the polling brokers, and the adapter's order handler only logs (firstock_adapter.py:917-920).",
+    "Order updates come on a socket of their own beside the market data one (openalgo#3009); a completed order whose update has no price is priced from the REST order book.",
     "Firstock has no book-clear signal the web acts on: a side left with no valid level keeps the previous side (firstock_adapter.py:683-744)."
   ]
 }

@@ -3,8 +3,8 @@
 //! used to be truncated (a target of 0.5 became 0 and closed the position;
 //! a 0.5 GTT became a GTT for 0); they are refused wherever they cannot be
 //! carried exactly. Through `/api/v1` with the mock broker, live and in
-//! analyzer mode. The live CRYPTO side, where a fraction is carried, is in
-//! `broker_deltaexchange`.
+//! analyzer mode. The CRYPTO side, where a fraction is carried, is in
+//! `broker_deltaexchange` (live) and `sandbox_fractional_orders`.
 
 use crate::api_v1_support::H;
 use openalgo_desktop_lib::brokers::mock::MockCall;

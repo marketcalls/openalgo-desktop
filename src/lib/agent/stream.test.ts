@@ -103,6 +103,23 @@ describe('streamAgentFrames', () => {
     expect(frames.map((frame) => frame.type)).toEqual(['done'])
   })
 
+  it('delivers nothing for a 204, which says there is no answer to follow', async () => {
+    mockFetch().mockResolvedValue(new Response(null, { status: 204 }))
+
+    expect(await collect()).toEqual([])
+  })
+
+  it('says when the server kept the question waiting instead of starting it', async () => {
+    const ask = () =>
+      streamAgentFrames({ path: '/chat/stream', body: {}, onFrame: (frame) => seen.push(frame) })
+    const seen: unknown[] = []
+    mockFetch().mockResolvedValue(new Response('{"status":"success","queue":[]}', { status: 202 }))
+    expect(await ask()).toBe(true)
+    respondWith('data: {"type":"token","delta":"Up."}\n\n')
+    expect(await ask()).toBe(false)
+    expect(seen).toEqual([{ type: 'token', delta: 'Up.' }])
+  })
+
   it('delivers a final frame that arrived with no trailing newline', async () => {
     respondWith('data: {"type":"done","reason":"stop"}')
     const frames = await collect()
@@ -204,7 +221,7 @@ describe('useAgentStream', () => {
     const { useAgentStream } = await import('./useAgentStream')
     const { result } = renderHook(() => useAgentStream())
 
-    let pending: Promise<void> | undefined
+    let pending: Promise<unknown> | undefined
     await act(async () => {
       pending = result.current.send('hold the line')
       await Promise.resolve()

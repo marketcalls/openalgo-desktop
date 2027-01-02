@@ -1,9 +1,9 @@
 //! Firstock mapping, master and feed tests against recorded payloads
 //! (`src-tauri/tests/fixtures/brokers/firstock/`).
 
-use super::data::{chunk_days, parse_candle, to_depth, to_quote};
+use super::data::{to_depth, to_quote};
 use super::mapping::*;
-use super::master_contract::{carried_index_rows, index_symbol, parse_file, parse_index_list};
+use super::master_contract::{index_symbol, parse_file, parse_index_list};
 use super::streaming::FirstockFeed;
 use super::*;
 use crate::brokers::common::mapping::{Action, PriceType};
@@ -41,7 +41,10 @@ fn master_csvs_and_index_list() {
     let r = master();
     let sbin = r.by_symbol("NSE", "SBIN").unwrap();
     assert_eq!((sbin.brsymbol.as_str(), sbin.tick_size), ("SBIN-EQ", 0.05));
-    assert_eq!(r.by_symbol("NSE", "YESBANK").unwrap().instrument_type, "BE");
+    assert_eq!(
+        r.by_symbol("NSE", "YESBANK").unwrap().brsymbol,
+        "YESBANK-BE"
+    );
     let nifty = r.by_symbol("NSE_INDEX", "NIFTY").unwrap();
     assert_eq!(
         (nifty.brexchange.as_str(), nifty.token.as_str()),
@@ -64,32 +67,6 @@ fn master_csvs_and_index_list() {
         "NIFTYMIDCAP150"
     );
     assert_eq!(index_symbol("Some New Index", "", "NSE"), "SOMENEWINDEX");
-}
-
-/// Web #2198 `get_existing_index_rows`: only INDEX rows are carried, and
-/// one the fresh rows already hold under the same exchange and token is
-/// not repeated.
-#[test]
-fn carried_index_rows_skip_what_the_fresh_files_hold() {
-    let mut current = parse_file("NSE", fixture!("NSE.csv"));
-    current.extend(parse_index_list(&resp("index_list")));
-    let fresh = parse_file("BSE", fixture!("BSE.csv"));
-    let kept = carried_index_rows(&current, &fresh);
-    assert!(kept.iter().all(|r| r.instrument_type == "INDEX"));
-    assert!(!kept
-        .iter()
-        .any(|r| r.exchange == "NSE" || r.symbol == "SBIN"));
-    // SENSEX (BSE_INDEX, token 1) is in the fresh BSE file.
-    assert!(!kept
-        .iter()
-        .any(|r| r.exchange == "BSE_INDEX" && r.token == "1"));
-    let tokens: Vec<&str> = kept.iter().map(|r| r.token.as_str()).collect();
-    assert!(tokens.contains(&"26009"));
-    assert!(tokens.contains(&"26037"));
-    // NIFTY is stored twice (file and index list): carried once, first wins.
-    assert_eq!(tokens.iter().filter(|t| **t == "26000").count(), 1);
-    assert_eq!(tokens.len(), 3);
-    assert!(carried_index_rows(&[], &fresh).is_empty());
 }
 
 #[test]
@@ -254,7 +231,7 @@ fn order_payloads_and_mpp() {
 }
 
 #[test]
-fn quotes_depth_and_candles() {
+fn quotes_and_depth() {
     let k = QuoteKey::new("NSE", "SBIN");
     let q = to_quote(&k, &resp("quote")["data"]);
     assert_eq!(
@@ -267,16 +244,6 @@ fn quotes_depth_and_candles() {
         (812.3, 210, 0.0)
     );
     assert_eq!((d.total_buy_qty, d.total_sell_qty), (345678, 456789));
-    let m = list("history_minute");
-    assert_eq!(parse_candle(&m[0], false).unwrap().timestamp, 1790826360);
-    assert_eq!(parse_candle(&m[1], false).unwrap().timestamp, 1790826300);
-    // Daily bars land on 09:15 of their date.
-    let day = parse_candle(&list("history_day")[0], true).unwrap();
-    assert_eq!(day.timestamp, 1790812800 + 33300);
-    assert_eq!(
-        (chunk_days("1m"), chunk_days("4h"), chunk_days("D")),
-        (1, 15, 30)
-    );
 }
 
 fn sub(symbol: &str, exchange: &str, token: &str, mode: FeedMode) -> FeedSubscription {
@@ -401,6 +368,64 @@ fn unsubscribe_retires_only_its_instrument_from_a_batch() {
     assert_eq!(f.cached(), 1);
     assert!(f.on_connected().is_empty());
     assert_eq!(f.cached(), 0);
+}
+
+/// web test_a_closed_option_chain_is_dropped_in_one_message
+/// (openalgo#3009): a run of releases is one frame. The manager hands a run
+/// over whole (`subscription_bursts_reach_the_feed_as_one_run`).
+#[test]
+fn a_closed_option_chain_is_dropped_in_one_message() {
+    use crate::brokers::common::streaming::BrokerFeed;
+    let mut f = FirstockFeed::new(WS_URL, "AB1234", "jk");
+    let chain: Vec<FeedSubscription> = (0..100)
+        .map(|n| sub(&format!("S{n}"), "NFO", &n.to_string(), FeedMode::Quote))
+        .collect();
+    f.subscribe_frames(&chain);
+    let tokens: Vec<String> = (0..100).map(|n| format!("NFO:{n}")).collect();
+    match &f.unsubscribe_frames(&chain)[..] {
+        [Message::Text(t)] => assert_eq!(
+            serde_json::from_str::<Value>(t).unwrap(),
+            json!({"action": "unsubscribe", "tokens": tokens.join("|")})
+        ),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// web test_a_tick_goes_to_every_mode_of_its_own_scrip_only: the same token
+/// on another exchange is another instrument.
+#[test]
+fn a_tick_goes_to_its_own_scrip_only() {
+    use crate::brokers::common::streaming::BrokerFeed;
+    let mut f = FirstockFeed::new(WS_URL, "AB1234", "jk");
+    f.subscribe_frames(&[
+        sub("S1", "NFO", "1", FeedMode::Quote),
+        sub("S2", "NFO", "2", FeedMode::Quote),
+        sub("S1", "BFO", "1", FeedMode::Quote),
+    ]);
+    let frame = json!({
+        "NFO:1": {"i_last_traded_price": 12345}, "NFO:9": {"i_last_traded_price": 1},
+    });
+    match &f.parse_text(&frame.to_string())[..] {
+        [FeedEvent::Tick(t)] => {
+            assert_eq!(
+                (t.exchange.as_str(), t.symbol.as_str(), t.ltp),
+                ("NFO", "S1", 123.45)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// web test_a_refused_login_is_not_retried: only a 401 asks for a new
+/// login. Any other refused upgrade passes, so the feed connects again.
+#[test]
+fn only_a_refused_login_ends_the_reconnecting() {
+    use crate::brokers::common::streaming::BrokerFeed;
+    let f = FirstockFeed::new(WS_URL, "AB1234", "jk");
+    assert!(f.is_auth_failure(Some(401)));
+    for passing in [Some(403), Some(429), Some(502), None] {
+        assert!(!f.is_auth_failure(passing), "{passing:?}");
+    }
 }
 
 /// Audit FB-01 (web `firstock_websocket.py::_on_message`, which queues every

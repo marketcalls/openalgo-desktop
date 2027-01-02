@@ -37,7 +37,7 @@ fn book_of(endpoint: &str) -> Book {
 
 /// A book; a failed answer that says "no data" is an empty book. Every
 /// position row must carry `netQuantity` (BR-03).
-async fn book(b: &FirstockBroker, s: &Session, endpoint: &str) -> Result<Vec<Value>> {
+pub(super) async fn book(b: &FirstockBroker, s: &Session, endpoint: &str) -> Result<Vec<Value>> {
     book_with(b, s, endpoint, || {
         book_read::unreadable("firstock", book_of(endpoint))
     })
@@ -340,3 +340,6 @@ pub async fn calculate_margin(
         total_charges: None,
     })
 }
+
+#[cfg(test)]
+mod tests;

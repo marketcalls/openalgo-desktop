@@ -146,7 +146,7 @@ impl ModelClient {
         }
         let options = adjust(options);
         // A ChatGPT plan's request, as the web's LiteLLM sends it.
-        let (request, options) = crate::agent::chatgpt::codex::shape(model, request, options);
+        let (request, options) = crate::agent::chatgpt::request::shape(model, request, options);
         self.genai
             .exec_chat_stream(target, request, Some(&options))
             .await

@@ -28,12 +28,18 @@ use crate::error::{AppError, Result};
 use crate::state::AppState;
 use std::sync::Arc;
 
-/// Move the saved rows on the blocking pool (`AppState::off_runtime`, so a
+/// Move the saved rows, and keep the size of each crypto contract the sandbox
+/// holds, on the blocking pool (`AppState::off_runtime`, so a
 /// shutdown waits for a move a logout's abort left running). Never fails
 /// the install: a store that could not be moved is logged and tried again
 /// next time.
 pub(super) async fn carry_over(ctx: &Arc<AppState>) {
-    if let Err(e) = ctx.off_runtime(move_saved_rows).await {
+    let moved = ctx.off_runtime(|ctx| {
+        move_saved_rows(ctx);
+        // Under their current names, with analyzer mode on or off.
+        ctx.sandbox.keep_contract_sizes();
+    });
+    if let Err(e) = moved.await {
         tracing::warn!("Moving rows saved under renamed symbols stopped: {}", e);
     }
 }

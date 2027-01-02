@@ -17,7 +17,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 
 /// One scripted answer.
 #[derive(Debug, Clone)]
@@ -31,8 +31,15 @@ pub enum Reply {
     Fail(u16, &'static str),
     /// A raw SSE body (the Responses stream).
     Raw(String),
+    /// A raw SSE body whose connection drops before its end.
+    Dropped(String),
     /// Hold the stream open, sending nothing, until the client closes it.
     Hang,
+    /// Say this, wait until the test lets it go on, then answer the rest.
+    Held(&'static str, Arc<Notify>, Box<Reply>),
+    /// Read the request, then answer: for arguments only it holds, such as
+    /// a result's label.
+    Reading(fn(&Value) -> Reply),
 }
 
 pub struct FakeProvider {
@@ -172,13 +179,16 @@ async fn serve(
         buf.extend_from_slice(&chunk[..n]);
     }
     let body: Value = serde_json::from_slice(&buf[body_start..]).unwrap_or(Value::Null);
-    requests.lock().push(body);
+    requests.lock().push(body.clone());
     paths.lock().push(path);
-    let reply = script
-        .lock()
-        .pop_front()
-        .unwrap_or(Reply::Text(vec!["(no script)"]));
+    let scripted = script.lock().pop_front();
+    let reply = match scripted.unwrap_or(Reply::Text(vec!["(no script)"])) {
+        Reply::Reading(answer) => answer(&body),
+        reply => reply,
+    };
     open.0.seen.send_modify(|c| *c += 1);
+    // What the head promises beyond the body that is sent.
+    let missing = usize::from(matches!(reply, Reply::Dropped(_)));
     let (status, payload) = match reply {
         Reply::Fail(status, body) => (status, body.to_string()),
         Reply::Hang => {
@@ -189,7 +199,21 @@ async fn serve(
             while matches!(sock.read(&mut chunk).await, Ok(n) if n > 0) {}
             return;
         }
-        Reply::Raw(sse) => (200, sse),
+        Reply::Held(first, go_on, rest) => {
+            let head =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(said(first).as_bytes()).await;
+            tokio::select! {
+                () = go_on.notified() => {}
+                // The client hung up.
+                _ = sock.read(&mut chunk) => return,
+            }
+            let _ = sock.write_all(chat_completions(&rest).as_bytes()).await;
+            let _ = sock.shutdown().await;
+            return;
+        }
+        Reply::Raw(sse) | Reply::Dropped(sse) => (200, sse),
         other => (200, chat_completions(&other)),
     };
     let kind = if status == 200 {
@@ -201,14 +225,15 @@ async fn serve(
         "HTTP/1.1 {} X\r\nContent-Type: {}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
         status,
         kind,
-        payload.len()
+        payload.len() + missing
     );
     let _ = sock.write_all(head.as_bytes()).await;
     let _ = sock.write_all(payload.as_bytes()).await;
     let _ = sock.shutdown().await;
 }
 
-fn chunk(delta: Value, finish: Option<&str>) -> String {
+/// One chat-completions event.
+pub(crate) fn chunk(delta: Value, finish: Option<&str>) -> String {
     let v = json!({
         "id": "chatcmpl-1", "object": "chat.completion.chunk", "created": 1, "model": "gpt-fake",
         "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]
@@ -216,12 +241,17 @@ fn chunk(delta: Value, finish: Option<&str>) -> String {
     format!("data: {}\n\n", v)
 }
 
+/// A piece of prose.
+fn said(text: &str) -> String {
+    chunk(json!({"role": "assistant", "content": text}), None)
+}
+
 fn chat_completions(reply: &Reply) -> String {
     let mut out = String::new();
     let finish = match reply {
         Reply::Text(parts) => {
             for p in parts {
-                out.push_str(&chunk(json!({"role": "assistant", "content": p}), None));
+                out.push_str(&said(p));
             }
             "stop"
         }
@@ -272,6 +302,31 @@ pub fn fake_model(endpoint: &str, adapter: genai::adapter::AdapterKind) -> Resol
             output: Some(0.000_002),
             cache_read: Some(0.000_000_5),
         })),
+    }
+}
+
+/// A resolver that knows these models; the first is the default.
+pub struct FakeModels(pub Vec<ResolvedModel>);
+
+#[async_trait]
+impl ModelResolver for FakeModels {
+    fn is_configured(&self, _app: &AppState) -> bool {
+        true
+    }
+
+    async fn resolve(
+        &self,
+        _app: &Arc<AppState>,
+        requested: Option<i64>,
+    ) -> Result<ResolvedModel, ModelError> {
+        let id = requested.unwrap_or(self.0[0].id);
+        let known = self.0.iter().find(|m| m.id == id);
+        known.cloned().ok_or_else(|| {
+            ModelError::NotFound(format!(
+                "Model {} is not registered. Choose one of the configured models.",
+                id
+            ))
+        })
     }
 }
 

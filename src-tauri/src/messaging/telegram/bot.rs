@@ -23,6 +23,7 @@ use super::texts::{
     format_pnl_funds, format_positions_full, format_quote, format_short, format_tradebook_full,
     HELP_TEXT, RULE,
 };
+use crate::agent::chat_apps::telegram::Press;
 use crate::messaging::openalgo::{is_success, OpenAlgoClient};
 use crate::messaging::ReplyClass;
 use crate::state::AppState;
@@ -30,6 +31,7 @@ use chrono::Duration;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+mod agent_chat;
 mod closeall;
 
 const LINK_FIRST: &str = "Please link your account first using /link";
@@ -128,7 +130,9 @@ pub enum Gate {
     Ignore,
 }
 
-/// The one authorization gate every command and button passes. Only
+/// The one authorization gate of every command and button that acts through
+/// a linked API key (the chat with the Agent's bots asks for a pairing
+/// instead: `agent_chat`). Only
 /// `/start`, `/help` and `/link` run before linking; everything else needs
 /// the sender to be a linked user writing in a private chat with the bot
 /// (the chat id is the sender's id), so nobody else in a group can press a
@@ -272,6 +276,7 @@ impl Bot {
             return;
         };
         let Some(rest) = text.strip_prefix('/') else {
+            self.on_words(ctx, msg, text, chat, &from).await;
             return;
         };
         let mut parts = rest.split_whitespace();
@@ -283,6 +288,11 @@ impl Bot {
             .unwrap_or("")
             .to_lowercase();
         let args: Vec<String> = parts.map(String::from).collect();
+        if let Some(command) = agent_chat::command(&cmd, &args) {
+            self.on_agent_command(ctx, &cmd, command, msg, chat, &from)
+                .await;
+            return;
+        }
         let linked = Self::user(ctx, from.id).is_some();
         // Linked users get members' caps; before linking each open command
         // is answered once an hour (link attempts have their own throttle).
@@ -815,6 +825,14 @@ impl Bot {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        if let Some(command) = agent_chat::pressed(&data) {
+            self.on_agent_button(ctx, command, mid, chat, &from).await;
+            return;
+        }
+        if let Some(press) = Press::of(&data, &q["message"]) {
+            self.on_agent_answer(ctx, press, chat, &from).await;
+            return;
+        }
         let linked = Self::user(ctx, from.id).is_some();
         let who = format!("tg:{}", from.id);
         let replies = &ctx.messaging.telegram_replies;

@@ -183,7 +183,7 @@ fn exit_frame(exit: &str, status: &str, filled: i64) -> OrderUpdate {
     OrderUpdate {
         orderid: exit.into(),
         order_status: status.into(),
-        filled_quantity: filled,
+        filled_quantity: filled.into(),
         average_price: 95.0,
         ..Default::default()
     }

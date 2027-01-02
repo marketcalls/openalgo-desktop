@@ -11,8 +11,8 @@
 //! - [`counters`]: the session books, persisted (migration
 //!   `099_agent_safety`), checked and claimed in one write transaction.
 //! - [`guard`]: the guard as the order tools call it.
-//! - [`audit`]: the audit trail in `logs.db` (logs migration
-//!   `014_agent_audit`) and its read.
+//! - [`audit`]: the audit trail in `logs.db` (logs migrations
+//!   `014_agent_audit` and `015_agent_audit_owner`) and its read.
 //! - [`approval`]: the approval hook, each decision in the audit trail.
 //! - [`previews`]: the position a smart order's approval card showed, so a
 //!   position that moved since is never traded on (migration

@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import type { ChatMessage } from '@/api/agent'
+import type { ChatMessage, InboxItem, MessageOrigin } from '@/api/agent'
 import { sumUsage } from '@/components/agent/UsageBadge'
 import { hydrateMessages } from './hydrate'
 import { OPENUI_VIZ } from './viz'
@@ -42,6 +42,16 @@ const USAGE = {
 }
 
 describe('hydrateMessages', () => {
+  it('names the quick model that answered a stored turn', () => {
+    const [quick] = hydrateMessages([
+      storedMessage({ notices: [{ type: 'quick_model', model: 'Claude Haiku 5.5' }] }),
+    ])
+    const [chosen] = hydrateMessages([storedMessage({ id: 2 })])
+
+    expect(quick.quickModel).toBe('Claude Haiku 5.5')
+    expect(chosen.quickModel).toBeNull()
+  })
+
   it('carries a stored turn usage onto the message and into the total', () => {
     const [message] = hydrateMessages([storedMessage({ notices: [USAGE] })])
 
@@ -161,6 +171,27 @@ describe('hydrateMessages', () => {
     expect(message.streaming).toBe(false)
   })
 
+  it('restores each stored view in the order it was drawn, with the values picked in it', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        content: 'Two views.',
+        notices: [
+          { type: 'ui', content: 'root = Col([a])', view: 'aaaaaaaaaaaa', state: { $tf: '5m' } },
+          { type: 'viz', kind: 'plotly', spec: {}, title: '', source: '' },
+          { type: 'ui', content: 'root = Col([b])', view: 'bbbbbbbbbbbb' },
+        ],
+      }),
+    ])
+
+    expect(message.viz.map((entry) => entry.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])
+    expect(message.viz[0].spec).toEqual({
+      markup: 'root = Col([a])',
+      view: 'aaaaaaaaaaaa',
+      state: { $tf: '5m' },
+    })
+    expect(message.viz[2].spec).toEqual({ markup: 'root = Col([b])', view: 'bbbbbbbbbbbb' })
+  })
+
   it('restores a stored chart as the same item the live frame produced', () => {
     // `_TurnRecorder` stores the frame dict verbatim, which is what lets one
     // renderer branch serve a chart that is streaming and the same chart after
@@ -241,7 +272,139 @@ describe('hydrateMessages', () => {
       runId: 'run-1',
       sessionId: 'session-1',
       requirements: confirm.requirements,
+      paper: false,
     })
+  })
+
+  it('remembers the approval level it was asked at', () => {
+    const confirm = {
+      type: 'confirm' as const,
+      run_id: 'run-1',
+      session_id: 'session-1',
+      requirements: [],
+      level: 'Full access',
+    }
+    expect(hydrateMessages([storedMessage({ id: 1, notices: [confirm] })])[0].pending?.level).toBe(
+      'Full access'
+    )
+  })
+
+  it('remembers that the waiting orders go to the sandbox', () => {
+    const confirm = {
+      type: 'confirm' as const,
+      run_id: 'run-1',
+      session_id: 'session-1',
+      requirements: [],
+      paper: true,
+    }
+    expect(hydrateMessages([storedMessage({ id: 1, notices: [confirm] })])[0].pending?.paper).toBe(
+      true
+    )
+  })
+
+  it('offers a confirmation again only while its approval is open, wherever it sits', () => {
+    const confirm = {
+      type: 'confirm' as const,
+      run_id: 'run-1',
+      session_id: 'session-1',
+      requirements: [],
+    }
+    const open = { kind: 'approval', run_id: 'run-1' } as InboxItem
+    const rows = [
+      storedMessage({ id: 1, notices: [confirm] }),
+      storedMessage({ id: 2, content: 'A report.' }),
+    ]
+
+    expect(hydrateMessages(rows, [open])[0].pending?.runId).toBe('run-1')
+    expect(hydrateMessages(rows, [{ ...open, run_id: 'run-2' }])[0].pending).toBeNull()
+    // Expired, or ended at a restart: it is the newest message, and over.
+    expect(hydrateMessages(rows.slice(0, 1), [])[0].pending).toBeNull()
+  })
+
+  it('says which messages OpenAlgo wrote, and reads no other word as one', () => {
+    const origins = ['check_back', 'watch', 'routine', null, undefined, 'somebody']
+    const rows = origins.map((origin, index) =>
+      storedMessage({ id: index + 1, role: 'user', origin: origin as MessageOrigin })
+    )
+
+    expect(hydrateMessages(rows).map((message) => message.origin)).toEqual([
+      'check_back',
+      'watch',
+      'routine',
+      null,
+      null,
+      null,
+    ])
+  })
+
+  it('keeps where a stored step stands in the answer and what became of it', () => {
+    const [{ tools }] = hydrateMessages([
+      storedMessage({
+        tools: [
+          { id: 'a', name: 'get_funds', ok: true, at: 0 },
+          {
+            id: 'b',
+            name: 'place_order',
+            ok: true,
+            at: 9,
+            writes: true,
+            failed: true,
+            reason: 'x',
+          },
+          { id: 'c', name: 'place_order', ok: true, at: 9, writes: true, unclear: true },
+          { id: 'd', name: 'get_quotes', ok: false },
+          { id: 'e', name: 'get_depth', ok: false, loaded: true },
+        ],
+      }),
+    ])
+
+    expect(tools[0]).toMatchObject({ at: 0, ok: true })
+    expect(tools[1]).toMatchObject({ at: 9, writes: true, failed: true, reason: 'x' })
+    expect(tools[2]).toMatchObject({ writes: true, unclear: true })
+    expect(tools[4]).toMatchObject({ ok: false, loaded: true })
+    // A row of an earlier version says none of it.
+    for (const field of ['at', 'writes', 'loaded', 'failed', 'reason', 'unclear']) {
+      expect(tools[3]).not.toHaveProperty(field)
+    }
+  })
+
+  it('keeps the questions a stored answer ended with', () => {
+    const asked = { question: 'Which expiry?', options: [{ label: 'Weekly' }] }
+    const [message] = hydrateMessages([
+      storedMessage({
+        content: '',
+        notices: [
+          { type: 'question', id: 'q_1', questions: [asked] },
+          { type: 'question', id: 'q_2', questions: [] },
+        ],
+      }),
+    ])
+    expect(message.questions).toEqual([{ id: 'q_1', questions: [asked] }])
+  })
+
+  it("reads a routine's report: its routine, time and run, and the question it asked", () => {
+    const [report] = hydrateMessages([
+      storedMessage({
+        content: 'NIFTY gapped up 1.2%.',
+        notices: [
+          {
+            type: 'report',
+            routine_id: 4,
+            routine: 'Gap scan',
+            run_id: 9,
+            run_chat: 31,
+            at: '2026-12-07T03:51:10+00:00',
+            question: 'Widen the band to 3%?',
+            item: 'run-9',
+          },
+        ],
+      }),
+    ])
+
+    expect(report.report).toMatchObject({ routine: 'Gap scan', runId: 9, runChat: 31 })
+    expect(report.questions).toEqual([
+      { id: 'run-9', questions: [{ question: 'Widen the band to 3%?', options: [] }] },
+    ])
   })
 
   it('survives a row whose sidecar is missing fields', () => {
@@ -274,6 +437,7 @@ describe('hydrateMessages', () => {
             items: [
               { name: 'chart.png', kind: 'image', mime: 'image/png', size: 2584, digest: 'bd42' },
               { name: 'book.csv', kind: 'text', mime: 'text/plain', size: 30, digest: 'cb01' },
+              { name: 'q3.pdf', kind: 'pdf', mime: 'application/pdf', size: 900, digest: 'aa01' },
             ],
           },
         ],
@@ -285,6 +449,7 @@ describe('hydrateMessages', () => {
     expect(message.attachments).toEqual([
       { name: 'chart.png', kind: 'image', mime: 'image/png', size: 2584 },
       { name: 'book.csv', kind: 'text', mime: 'text/plain', size: 30 },
+      { name: 'q3.pdf', kind: 'pdf', mime: 'application/pdf', size: 900 },
     ])
     expect(message.content).toBe('What is wrong with this chart?')
   })

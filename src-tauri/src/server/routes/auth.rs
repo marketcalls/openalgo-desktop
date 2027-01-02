@@ -745,6 +745,7 @@ async fn change_password_common(
             // forgets every proven source (`sign_in_proofs`) but the
             // browser that made the change.
             let _ = attempt.succeeded();
+            ctx.agent.stopped().await;
             let known = keep_browser(ctx, generation).await;
             ctx.bus.publish(Event::ForceLogout {
                 message: "Your password was changed. Please log in again with the new password."

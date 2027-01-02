@@ -46,6 +46,7 @@ ignore = [
   { id = "RUSTSEC-2026-0724", reason = "zbus 4.4.0 is in Cargo.lock and in no build: keyring 3 reaches it only through secret-service, whose feature is off (cargo tree --target all --all-features -e all -i zbus prints nothing). The Linux keychain move uses dbus-secret-service over libdbus. Remove when keyring goes or no longer names it. Accepted 2026-12-29; review by 2027-01-31" },
   { id = "RUSTSEC-2026-0740", reason = "zbus 4.4.0 is in Cargo.lock and in no build, for the reason above: only secret-service, which keyring 3 names behind a feature that is off, needs it (cargo tree --target all --all-features -e all -i zbus prints nothing). Remove with RUSTSEC-2026-0724. Accepted 2026-12-30; review by 2027-01-31" },
   { id = "RUSTSEC-2026-0741", reason = "zvariant 4.2.0 is in Cargo.lock and in no build, for the reason above: only secret-service, which keyring 3 names behind a feature that is off, needs it (cargo tree --target all --all-features -e all -i zvariant prints nothing). Remove with RUSTSEC-2026-0724. Accepted 2026-12-30; review by 2027-01-31" },
+  { id = "RUSTSEC-2026-0752", reason = "zbus 4.4.0 is in Cargo.lock and in no build, for the reason above: only secret-service, which keyring 3 names behind a feature that is off, needs it (cargo tree --target all --all-features -e all -i zbus prints nothing). It also concerns only programs that offer a D-Bus service, which the app does not. Remove with RUSTSEC-2026-0724. Accepted 2027-01-01; review by 2027-01-31" },
 ]
 
 [licenses]

@@ -13,7 +13,7 @@ use crate::sandbox::locks::PositionKey;
 use crate::sandbox::orders::OrderRequest;
 use crate::sandbox::placement;
 use crate::sandbox::quotes::{quote_is_old, Quote};
-use crate::sandbox::types::{dec_to_db, money, SandboxError, SbResult, SymbolKey};
+use crate::sandbox::types::{dec_to_db, shown_price, SandboxError, SbResult, SymbolKey};
 use chrono::NaiveDateTime;
 use rusqlite::{params, Connection};
 use rust_decimal::Decimal;
@@ -162,7 +162,7 @@ async fn record_fired(
             }
             let prices: Vec<f64> = legs_of(tx, &gtt_id)?
                 .iter()
-                .map(|l| money(l.trigger_price))
+                .map(|l| shown_price(l.trigger_price, &g2.exchange))
                 .collect();
             outbox.push(gtt_triggered(
                 &g2.gtt_id,

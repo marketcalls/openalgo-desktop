@@ -5,9 +5,10 @@
 
 use crate::api_v1_support::H;
 use openalgo_desktop_lib::agent::contract::tool::{
-    AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome,
+    AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome, TurnResults,
 };
 use openalgo_desktop_lib::agent::contract::viz::VizSink;
+use openalgo_desktop_lib::agent::run::failures;
 use openalgo_desktop_lib::agent::safety::audit::{self, Filter, Listing};
 use openalgo_desktop_lib::agent::safety::kill_switch;
 use openalgo_desktop_lib::agent::tools::orders;
@@ -20,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 /// The trader's Agent settings, as rows (the config part owns the table;
 /// it is created here when that part is not in this build).
-fn settings(h: &H, pairs: &[(&str, &str)]) {
+pub(crate) fn settings(h: &H, pairs: &[(&str, &str)]) {
     let c = h.ctx.sqlite.conn().unwrap();
     c.execute_batch("CREATE TABLE IF NOT EXISTS ag_setting (key TEXT PRIMARY KEY, value TEXT)")
         .unwrap();
@@ -39,10 +40,12 @@ fn trading(h: &H) {
 }
 
 /// A run of the chat `session`, whose calls the trader approves now.
-fn run(h: &H, session: &str) -> ToolCtx {
+pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
     ToolCtx {
         app: h.ctx.clone(),
         surface: Surface::Chat,
+        chat_app: false,
+        among_others: false,
         conversation_id: Some(1),
         run_id: format!("run-{}", session),
         session_id: session.into(),
@@ -53,11 +56,17 @@ fn run(h: &H, session: &str) -> ToolCtx {
             trading_enabled: true,
             ..Default::default()
         },
+        scope: Default::default(),
+        switches_off: Vec::new(),
         analyzer_mode: false,
-        operator_message: String::new(),
+        operator_message: Default::default(),
         operator_history: String::new(),
         chart_context: None,
         viz: VizSink::new(),
+        results: TurnResults::new(),
+        pages: Default::default(),
+        outside: Default::default(),
+        unattended: None,
         cancel: CancellationToken::new(),
     }
 }
@@ -69,22 +78,35 @@ fn tool(ctx: &ToolCtx, name: &str) -> Arc<dyn AgentTool> {
         .unwrap()
 }
 
-/// What the model reads: the JSON inside the `<tool_result>` block.
-async fn call(ctx: &ToolCtx, name: &str, args: Value) -> Value {
-    match tool(ctx, name)
-        .call(ctx, args.as_object().cloned().unwrap())
-        .await
-    {
+async fn answer(ctx: &ToolCtx, name: &str, args: Value) -> ToolOutcome {
+    let args = args.as_object().cloned().unwrap();
+    tool(ctx, name).call(ctx, args).await
+}
+
+/// What the model reads: the JSON inside the `<tool_result>` block. What the
+/// trader reads of it, the step's mark, says the same.
+pub(crate) async fn call(ctx: &ToolCtx, name: &str, args: Value) -> Value {
+    let outcome = answer(ctx, name, args).await;
+    let ended = failures::ended(&outcome);
+    match outcome {
         ToolOutcome::Ok(text) => {
             let start = text.find('\n').unwrap();
             let end = text.rfind('\n').unwrap();
-            serde_json::from_str(&text[start + 1..end]).unwrap()
+            let out: Value = serde_json::from_str(&text[start + 1..end]).unwrap();
+            let unclear = out["status"] == "unknown";
+            assert_eq!(
+                (ended.failed, ended.unclear),
+                (out["ok"] == false && !unclear, unclear),
+                "{}",
+                text
+            );
+            out
         }
         ToolOutcome::Retry(text) => json!({"retry": text}),
     }
 }
 
-fn buy(symbol: &str) -> Value {
+pub(crate) fn buy(symbol: &str) -> Value {
     json!({"symbol": symbol, "exchange": "NSE", "action": "BUY", "quantity": 1, "product": "MIS"})
 }
 
@@ -96,7 +118,7 @@ fn placed(h: &H) -> usize {
         .count()
 }
 
-async fn trail(h: &H) -> Vec<Value> {
+pub(crate) async fn trail(h: &H) -> Vec<Value> {
     let f = Filter {
         limit: 500,
         ..Filter::default()
@@ -136,7 +158,18 @@ async fn an_approved_order_in_analyzer_mode_goes_to_the_sandbox() {
     assert_eq!(result["order_ids"], json!(ids));
     assert_eq!(attempt["args"]["symbol"], "SBIN");
     assert!(!serde_json::to_string(&rows).unwrap().contains(&h.key));
+    assert_eq!(ran_in_the_sandbox(&h), [Some(true), Some(true)]);
     h.shutdown().await;
+}
+
+/// What each row of the trail says of where its call ran, oldest first.
+pub(crate) fn ran_in_the_sandbox(h: &H) -> Vec<Option<bool>> {
+    let logs = h.ctx.logs.conn().unwrap();
+    let mut rows = logs
+        .prepare("SELECT paper FROM ag_audit ORDER BY id")
+        .unwrap();
+    let said = rows.query_map([], |r| r.get(0)).unwrap();
+    said.collect::<Result<_, _>>().unwrap()
 }
 
 /// X-035, X-036 (decision 14): in Semi-Auto an approved new order waits in
@@ -221,6 +254,13 @@ async fn a_broker_refusal_gives_the_claim_back_and_says_why() {
     );
     let again = call(&ctx, "place_order", buy("SBIN")).await;
     assert_eq!(again["ok"], true, "the claim was given back: {}", again);
+    // The chat tells the trader in the broker's own words.
+    h.mock
+        .order_ids
+        .lock()
+        .push_back(Err("Invalid quantity".into()));
+    let told = failures::ended(&answer(&ctx, "place_order", buy("INFY")).await);
+    assert!(told.reason.unwrap().contains("Invalid quantity"));
     h.shutdown().await;
 }
 
@@ -344,6 +384,8 @@ async fn a_sandbox_order_does_not_hold_back_a_live_one_from_another_chat() {
     h.analyze(false);
     let live = call(&run(&h, "b"), "place_order", buy("SBIN")).await;
     assert_eq!(live["ok"], true, "{}", live);
+    let (sandbox, live) = (Some(true), Some(false));
+    assert_eq!(ran_in_the_sandbox(&h), [sandbox, sandbox, live, live]);
     h.analyze(true);
     let from_a_third = call(&run(&h, "c"), "place_order", buy("SBIN")).await;
     refused_from_another_chat(&from_a_third);
@@ -739,7 +781,7 @@ async fn closing_a_position_reads_it_first() {
     h.shutdown().await;
 }
 
-fn held(h: &H, quantity: i32) {
+pub(crate) fn held(h: &H, quantity: i32) {
     h.mock
         .positions
         .lock()
@@ -762,11 +804,11 @@ fn held(h: &H, quantity: i32) {
         }]));
 }
 
-fn sbin_ltp(h: &H) -> f64 {
+pub(crate) fn sbin_ltp(h: &H) -> f64 {
     h.mock.quotes.lock().get("NSE:SBIN").map(|q| q.ltp).unwrap()
 }
 
-fn target(position_size: i64) -> Value {
+pub(crate) fn target(position_size: i64) -> Value {
     json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 0,
         "position_size": position_size, "product": "MIS"})
 }
@@ -935,7 +977,7 @@ fn working_order(h: &H, id: &str) {
         }]));
 }
 
-fn modify(symbol: &str, quantity: i64, price: f64) -> Value {
+pub(crate) fn modify(symbol: &str, quantity: i64, price: f64) -> Value {
     json!({"order_id": "A1", "symbol": symbol, "exchange": "NSE", "action": "BUY",
         "quantity": quantity, "product": "MIS", "price_type": "LIMIT", "price": price})
 }

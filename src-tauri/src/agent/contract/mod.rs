@@ -16,6 +16,7 @@ pub mod approval;
 pub mod frames;
 pub mod json;
 pub mod model;
+pub mod outside;
 pub mod policy;
 pub mod tool;
 pub mod viz;

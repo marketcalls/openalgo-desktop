@@ -10,12 +10,16 @@
 //! failure, and the broker runs its own checks. The analyzer read answers
 //! `None` when it cannot be read, which the guard refuses when the trader
 //! requires analyzer mode.
+//!
+//! They are made for a bot whose account tools are off too
+//! ([`ToolCtx::order_check`]).
 
 use super::AGENT_STRATEGY;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::safety::risk::num::{py_decimal, py_str};
 use crate::agent::safety::risk::ExistingOrder;
 use crate::agent::tools::service::{unwrap, SERVICE_TIMEOUT};
+use crate::quantity::{sandbox_size, Quantity};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde_json::{json, Map, Value};
@@ -45,7 +49,7 @@ async fn read(ctx: &ToolCtx, label: &str, endpoint: &str, payload: Value) -> Opt
     let payload: Map<String, Value> = payload.as_object().cloned().unwrap_or_default();
     match unwrap(
         label,
-        ctx.api_post(endpoint, payload, SERVICE_TIMEOUT).await,
+        ctx.order_check(endpoint, payload, SERVICE_TIMEOUT).await,
     ) {
         Ok(body) if body.is_object() => Some(body),
         Ok(_) | Err(_) => None,
@@ -106,10 +110,10 @@ pub(super) async fn available_funds(ctx: &ToolCtx) -> Option<Value> {
     found
 }
 
-/// The platform's analyzer toggle now (the trader may have moved it since
-/// the run started), or `None` when it cannot be read.
+/// Whether the order goes to the sandbox ([`ToolCtx::sandbox_now`]), or
+/// `None` when it cannot be read.
 pub(super) fn analyzer_mode(ctx: &ToolCtx) -> Option<bool> {
-    match ctx.app.sqlite.get_analyze_mode() {
+    match ctx.sandbox_now() {
         Ok(on) => Some(on),
         Err(e) => {
             tracing::error!(
@@ -130,7 +134,7 @@ pub(super) async fn open_position_quantity(
     symbol: &str,
     exchange: &str,
     product: &str,
-) -> Option<i64> {
+) -> Option<Quantity> {
     let body = read(
         ctx,
         "openposition_service.get_open_position",
@@ -138,7 +142,9 @@ pub(super) async fn open_position_quantity(
         json!({"strategy": AGENT_STRATEGY, "symbol": symbol, "exchange": exchange, "product": product}),
     )
     .await?;
-    py_decimal(body.get("quantity")?)?.trunc().to_i64()
+    let held = body.get("quantity")?;
+    let live = || py_decimal(held)?.trunc().to_i64().map(Quantity::from);
+    sandbox_size(held, &body).or_else(live)
 }
 
 /// What the order book says about one order.

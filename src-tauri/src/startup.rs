@@ -12,12 +12,15 @@ use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 /// development. The socket libraries are pinned at info whatever the
 /// catch-all says: tungstenite traces the whole handshake request, path and
 /// query included, and some brokers (mStock, Kite) carry their API key and
-/// session token on the socket address.
+/// session token on the socket address. The model client (genai) is off: it
+/// logs a refused request with the provider's whole answer, which may quote
+/// the API key it was sent. A run logs the refusal itself, without the key
+/// (`agent::run::sent_key`).
 pub(crate) fn log_filter(development: bool) -> &'static str {
     if development {
-        "openalgo_desktop_lib=debug,openalgo_desktop=debug,tauri=info,tungstenite=info,tokio_tungstenite=info,warn"
+        "openalgo_desktop_lib=debug,openalgo_desktop=debug,tauri=info,tungstenite=info,tokio_tungstenite=info,genai=off,warn"
     } else {
-        "openalgo_desktop_lib=info,openalgo_desktop=info,tauri=warn,tungstenite=info,tokio_tungstenite=info,warn"
+        "openalgo_desktop_lib=info,openalgo_desktop=info,tauri=warn,tungstenite=info,tokio_tungstenite=info,genai=off,warn"
     }
 }
 

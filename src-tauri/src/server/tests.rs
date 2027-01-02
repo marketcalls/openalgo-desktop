@@ -275,8 +275,20 @@ mod agent_config;
 mod agent_chatgpt_search;
 // D-006: the Agent's audit trail, read.
 mod agent_audit;
+// What the Agent's pages update on (services/agent/events.py).
+mod agent_events;
 // The Agent's external data routes (the MCP part of blueprints/agent.py).
 mod agent_external;
+// Signing in to a connector (the sign-in part of blueprints/agent.py).
+mod agent_connector_sign_in;
+// What a card in an answer reads (blueprints/agent_views.py).
+mod agent_views;
+// The address a service calls to start an automation.
+mod agent_webhook;
+// The images, videos and sound of a chat (blueprints/agent_media.py).
+mod agent_media;
+// A connector's own page in the chat (blueprints/agent_apps.py).
+mod agent_apps;
 // Flow's workflow routes (blueprints/flow.py).
 mod flow;
 // Flow's editor lookups (blueprints/flow.py index-symbols, symbol-lotsizes, option-strikes).
@@ -624,10 +636,14 @@ async fn every_user_route_rejects_without_a_signed_in_session() {
     h.connect_broker();
     let (anon_cookie, anon_csrf) = h.session(false);
     let mut checked = 0;
+    let limiter = &h.ctx().limiter;
     for spec in routes::table() {
         if !matches!(spec.access, Access::User | Access::UserJson) {
             continue;
         }
+        // Two requests a second: all routes in one go are more than one
+        // caller may send in a second.
+        limiter.freeze(Some(limiter.now() + std::time::Duration::from_secs(1)));
         let path = concrete(spec.path);
         let build = || {
             Request::builder()
@@ -696,16 +712,49 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         "GET /agent/api/conversations/{id}",
         "DELETE /agent/api/conversations/{id}",
         "DELETE /agent/api/conversations/{id}/messages/{message_id}",
+        "PUT /agent/api/conversations/{id}/model",
+        "POST /agent/api/conversations/{id}/live",
+        "GET /agent/api/conversations/{id}/queue",
+        "POST /agent/api/conversations/{id}/queue",
+        "DELETE /agent/api/conversations/{id}/queue/{message_id}",
+        "POST /agent/api/conversations/{id}/queue/{message_id}/steer",
+        "POST /agent/api/conversations/{id}/queue/{message_id}/restart",
+        "POST /agent/api/conversations/{id}/compact",
+        "POST /agent/api/conversations/{id}/fresh-start",
+        "POST /agent/api/conversations/{id}/fresh-start/undo",
         "POST /agent/api/chat/stream",
         "POST /agent/api/chat/confirm",
         "POST /agent/api/chat/{run_id}/cancel",
+        "GET /agent/api/channels",
+        "PATCH /agent/api/channels/{kind}",
+        "DELETE /agent/api/channels/{kind}",
+        "POST /agent/api/channels/{kind}",
+        "POST /agent/api/channels/{kind}/code",
+        "PUT /agent/api/chat-apps/{kind}",
+        "PATCH /agent/api/chat-apps/{kind}",
+        "DELETE /agent/api/chat-apps/{kind}",
     ] {
         assert!(agent.iter().any(|r| r == route), "{} is not routed", route);
     }
-    assert!(table
+    let mut open: Vec<String> = table
         .iter()
-        .filter(|r| r.path.starts_with("/agent"))
-        .all(|r| r.access == Access::User));
+        .filter(|r| r.path.starts_with("/agent") && r.access != Access::User)
+        .map(|r| format!("{} {}", r.method, r.path))
+        .collect();
+    take_sign_in_upload(&mut open);
+    open.sort();
+    // The two exceptions. A browser that comes back from a connector's sign-in
+    // has no session here: the sign-in's state is its credential, for one use,
+    // five minutes, and the computer or the session it began in. A forged and a
+    // used one are refused in
+    // `agent_connector_sign_in::a_connector_is_signed_in_to_over_http`, another
+    // session in `proxy::a_connector_sign_in_from_elsewhere_comes_back_with_its_session`.
+    // And whoever has the address of an automation may call it (`agent_webhook`).
+    let public = [
+        "GET /agent/mcp/oauth/callback",
+        "POST /agent/webhook/{token}",
+    ];
+    assert_eq!(open, public);
     for (method, path) in [
         (Method::GET, "/agent/api/x"),
         (Method::GET, "/agent/api"),
@@ -776,6 +825,7 @@ fn api_namespaces_are_told_apart_from_pages() {
         "/scalping/api/nope",
         "/flow/api/workflows/abc",
         "/flow/webhook/token/a/b",
+        "/agent/webhook/token/a",
     ] {
         assert!(super::is_api_path(path), "{}", path);
     }
@@ -880,13 +930,28 @@ async fn a_completed_sign_in_stamps_the_password_check() {
     assert_eq!(stamp(&cookie_from(&headers).unwrap()), Some(h.ctx().now()));
 }
 
+/// Take the ChatGPT sign-in tool's upload out of a list of routes. The server
+/// build alone has it, and a list without it there, or with it in the desktop
+/// build, fails: its one-use import code, which the signed-in trader made, is
+/// its credential.
+fn take_sign_in_upload(routes: &mut Vec<String>) {
+    let upload = format!(
+        "POST {}",
+        crate::server::routes::agent::chatgpt::IMPORT_PATH
+    );
+    let listed = routes.contains(&upload);
+    assert_eq!(listed, crate::edition::SERVER, "{}", upload);
+    routes.retain(|r| *r != upload);
+}
+
 #[tokio::test]
 async fn public_route_list_is_exactly_the_reviewed_one() {
-    let public: Vec<String> = routes::table()
+    let mut public: Vec<String> = routes::table()
         .into_iter()
         .filter(|s| !matches!(s.access, Access::User | Access::UserJson))
         .map(|s| format!("{} {}", s.method, s.path))
         .collect();
+    take_sign_in_upload(&mut public);
     assert_eq!(
         public,
         vec![
@@ -927,6 +992,13 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /chart-sync/api/instrument",
             // Secret-verified Chartink webhook (the URL id is the credential).
             "POST /chartink/webhook/{webhook_id}",
+            // The browser comes back from a connector's sign-in: the
+            // sign-in's state, the computer or session it began in, one use
+            // (agent::mcp::oauth::flow).
+            "GET /agent/mcp/oauth/callback",
+            // The address of an automation (the URL token is the credential;
+            // only its digest is kept).
+            "POST /agent/webhook/{token}",
             // Secret-verified Flow webhook (the URL token is the credential,
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",
@@ -2022,7 +2094,7 @@ async fn order_events_reach_the_log_subscriber_without_the_api_key() {
         symbol: "SBIN".into(),
         exchange: "NSE".into(),
         action: "BUY".into(),
-        quantity: 1,
+        quantity: 1.into(),
         pricetype: "MARKET".into(),
         product: "MIS".into(),
         orderid: "1".into(),

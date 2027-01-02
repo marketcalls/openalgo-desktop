@@ -19,6 +19,7 @@ use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::safety::risk::{modify_args, ExistingOrder, Verdict};
 use crate::agent::safety::{guard, previews};
 use crate::agent::tools::order_vocab::split_exchange_prefix;
+use crate::quantity::Quantity;
 use crate::services::order_service::SmartDecision;
 use serde_json::{json, Map, Value};
 use std::time::Instant;
@@ -57,7 +58,7 @@ pub(super) struct CheckedOrder {
     /// Symbol, exchange and product.
     pub names: (String, String, String),
     /// The position the check sized the order from.
-    pub held: i64,
+    pub held: Quantity,
     /// The target position and the quantity asked for.
     pub sizes: (i64, i64),
     /// The side the model asked for (used only for a new position).
@@ -134,7 +135,7 @@ async fn price_and_funds(
 /// The guard's view of a new order of `quantity` units.
 fn guard_args(
     order: &Map<String, Value>,
-    quantity: i64,
+    quantity: Quantity,
     ltp: Value,
     funds: Value,
 ) -> Map<String, Value> {
@@ -162,7 +163,7 @@ pub(super) async fn place_order(
     let verdict = guard::check_order(
         &ctx.app,
         &session(ctx),
-        guard_args(&order, quantity, ltp, funds),
+        guard_args(&order, quantity.into(), ltp, funds),
         reads::analyzer_mode(ctx),
         ctx.approved_at,
     )
@@ -201,13 +202,13 @@ pub(super) fn smart_order(args: &Map<String, Value>) -> Check<(Map<String, Value
     Ok((order, target, quantity))
 }
 
-fn text(order: &Map<String, Value>, key: &str) -> String {
+pub(super) fn text(order: &Map<String, Value>, key: &str) -> String {
     arg(order, key).as_str().unwrap_or_default().to_string()
 }
 
 /// The position the approval card showed for this order in this run, if
 /// it showed one.
-async fn shown_on_card(ctx: &ToolCtx, key: String) -> Result<Option<i64>, Unplanned> {
+async fn shown_on_card(ctx: &ToolCtx, key: String) -> Result<Option<Quantity>, Unplanned> {
     let (user, run) = (ctx.user_id.clone(), ctx.run_id.clone());
     ctx.app
         .blocking(move |c| previews::shown(&*c.sqlite.conn()?, &user, &run, &key, c.now()))
@@ -242,7 +243,7 @@ pub(super) async fn place_smart_order(
         if shown != held {
             return Err(Unplanned::Unverified {
                 stage: "position",
-                message: smart::position_changed(symbol, shown, held),
+                message: smart::position_changed(&ctx.scope, symbol, [shown, held]),
             });
         }
     }
@@ -404,10 +405,8 @@ pub(super) async fn cancel_all_orders(
     })
 }
 
-pub(super) async fn close_position(
-    ctx: &ToolCtx,
-    args: &Map<String, Value>,
-) -> Result<Plan, Unplanned> {
+/// The one position a close names: its symbol, exchange and product.
+pub(super) fn to_close(args: &Map<String, Value>) -> Check<(String, String, String)> {
     let text = |k: &str| {
         (!arg(args, k).is_null()).then(|| crate::agent::safety::risk::num::py_str(arg(args, k)))
     };
@@ -416,6 +415,14 @@ pub(super) async fn close_position(
     let symbol = validate::required_text("symbol", &json!(bare))?.to_uppercase();
     let exchange = validate::exchange(&json!(venue))?;
     let product = validate::product(arg(args, "product"))?;
+    Ok((symbol, exchange, product))
+}
+
+pub(super) async fn close_position(
+    ctx: &ToolCtx,
+    args: &Map<String, Value>,
+) -> Result<Plan, Unplanned> {
+    let (symbol, exchange, product) = to_close(args)?;
     let details = extra(&[
         ("symbol", json!(symbol)),
         ("exchange", json!(exchange)),
@@ -472,12 +479,15 @@ async fn send_checked(ctx: &ToolCtx, c: &CheckedOrder) -> Sent {
     let started = Instant::now();
     let (symbol, exchange, product) = (&c.names.0, &c.names.1, &c.names.2);
     let now = reads::open_position_quantity(ctx, symbol, exchange, product).await;
-    let names = (symbol.as_str(), exchange.as_str(), product.as_str());
-    match smart::at_dispatch(names, c.held, now, c.sizes, &c.action) {
-        AtDispatch::Refuse(message) => Sent::NotPlaced {
-            stage: "position",
-            message,
-        },
+    let refused = |message| Sent::NotPlaced {
+        stage: "position",
+        message,
+    };
+    match smart::at_dispatch(c.held, now, c.sizes, &c.action) {
+        AtDispatch::Unreadable => refused(smart::position_unreadable(symbol, exchange, product)),
+        AtDispatch::Moved(now) => {
+            refused(smart::position_changed(&ctx.scope, symbol, [c.held, now]))
+        }
         AtDispatch::Nothing(message) => Sent::NothingPlaced(message.to_string()),
         AtDispatch::Send { .. } => Sent::of(
             ctx.api_post(
@@ -506,7 +516,7 @@ pub(super) async fn dispatch(ctx: &ToolCtx, d: &Dispatch) -> Sent {
             product,
         } => {
             let held = reads::open_position_quantity(ctx, symbol, exchange, product).await;
-            if held == Some(0) {
+            if held == Some(Quantity::ZERO) {
                 return Sent::NothingToClose {
                     symbol: symbol.clone(),
                     exchange: exchange.clone(),
@@ -519,7 +529,11 @@ pub(super) async fn dispatch(ctx: &ToolCtx, d: &Dispatch) -> Sent {
                 ("exchange", json!(exchange)),
                 (
                     "action",
-                    json!(if held.unwrap_or(0) > 0 { "SELL" } else { "BUY" }),
+                    json!(if held.unwrap_or_default() > 0 {
+                        "SELL"
+                    } else {
+                        "BUY"
+                    }),
                 ),
                 ("quantity", json!(0)),
                 ("position_size", json!(0)),

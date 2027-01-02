@@ -6,7 +6,7 @@ use super::*;
 use crate::agent::contract::frames::Frame;
 use crate::agent::contract::tool::Surface;
 use crate::agent::contract::viz::VizSink;
-use crate::agent::tools::testkit::{map, Kit};
+use crate::agent::tools::testkit::{future_rows, map, Kit};
 use crate::brokers::types::{Candle, DepthLevel, MarketDepth, Position, Quote};
 use serde_json::json;
 
@@ -126,6 +126,10 @@ async fn the_card_carries_every_section_and_the_model_reads_two_lines() {
     );
     assert_eq!(spec["intraday"]["bar_count"], 7);
     assert_eq!(spec["intraday"]["has_volume"], true);
+    // The 8th's last close, as the price chart colours the same bars.
+    assert_eq!(spec["intraday"]["reference_close"], 1504.0);
+    assert_eq!(spec["intraday"]["reference_source"], "previous_close");
+    assert_eq!(spec["resolved"], json!([]));
     assert_eq!(
         spec["depth"]["bids"],
         json!([{"price": 1520.0, "quantity": 10.0}])
@@ -182,6 +186,25 @@ async fn a_missing_section_is_named_not_drawn() {
     );
 }
 
+/// The card of a bot whose account tools are off has every part but the
+/// position, which is neither drawn nor told to the model.
+#[tokio::test]
+async fn a_bot_without_the_account_tools_draws_no_position() {
+    let kit = Kit::new();
+    kit.mock.set_quote(infy_quote(1520.5));
+    let ctx = kit.ctx_without_account();
+    let asked = json!({"symbol": "INFY", "exchange": "NSE"});
+    let out = kit.call_in(&GROUP, &ctx, "show_instrument", asked).await;
+    let spec = drawn(&ctx.viz);
+    assert!(spec.get("position").is_none());
+    assert_eq!(
+        spec["unavailable"]["position"],
+        "This bot has its account tools off, so the account is not read."
+    );
+    assert!(!out.text().contains("The operator is"), "{}", out.text());
+    assert!(kit.account_calls().is_empty());
+}
+
 #[tokio::test]
 async fn no_price_no_card_and_no_sink_no_claim() {
     let kit = Kit::new();
@@ -219,6 +242,37 @@ async fn no_price_no_card_and_no_sink_no_claim() {
     assert_eq!(
         refused,
         ToolOutcome::Retry("The 'days' argument is invalid: 9 is not a whole number between 1 and 5. Pass an integer in that range; the default days is 1.".into())
+    );
+}
+
+/// The card of a bare commodity is headed by its contract, and the model is
+/// told before anything else that it is not a spot price.
+#[tokio::test]
+async fn a_bare_commodity_is_headed_by_its_contract() {
+    let kit = Kit::new();
+    kit.app().symbols.load(future_rows());
+    kit.mock.set_quote(Quote {
+        symbol: "CRUDEOIL19OCT26FUT".into(),
+        exchange: "MCX".into(),
+        ltp: 5421.0,
+        close: 5400.0,
+        ..Default::default()
+    });
+    let ctx = kit.ctx(Surface::Chat);
+    let asked = json!({"symbol": "CRUDEOIL", "exchange": "MCX"});
+    let out = kit.call_in(&GROUP, &ctx, "show_instrument", asked).await;
+    let frames = ctx.viz.drain();
+    let Some(Frame::Viz { spec, title, .. }) = frames.first() else {
+        panic!("{:?}", frames)
+    };
+    assert_eq!(title, "CRUDEOIL, near month: CRUDEOIL19OCT26FUT MCX");
+    assert_eq!(spec["symbol"], "CRUDEOIL19OCT26FUT");
+    assert_eq!(spec["resolved"][0]["from"], "CRUDEOIL");
+    let (_, said) = out.text().split_once('\n').unwrap_or_default();
+    assert!(
+        said.starts_with("CRUDEOIL on MCX is an underlying, not a contract:"),
+        "{}",
+        said
     );
 }
 

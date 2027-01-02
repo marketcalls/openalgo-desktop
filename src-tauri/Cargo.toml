@@ -38,7 +38,7 @@ semver = "1"
 # cache and `fallible_uint` the u64/usize conversions 0.32 always had (0.38
 # made both optional); without the other default (`ffi-sqlite-wasm-rs`), which
 # only a wasm32 build uses.
-rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache", "fallible_uint"] }
+rusqlite = { version = "0.41", default-features = false, features = ["bundled", "cache", "fallible_uint", "hooks", "limits"] }
 duckdb = { version = "1.0", features = ["bundled", "parquet"] }
 # Connections come from db::sqlite::manager (r2d2_sqlite has no release for
 # rusqlite 0.41).
@@ -105,8 +105,18 @@ byteorder = "1.5"
 prost = "0.14"
 # Gzip master contracts (Upstox).
 flate2 = "1"
+# Word, Excel and zip files attached to a chat (agent::documents): read in
+# memory, never extracted. Only stored and deflated parts, so no other
+# decompressor sees a stranger's bytes. Both were in the lock file already
+# (DuckDB's build, Tauri).
+zip = { version = "9.0.5", default-features = false, features = ["deflate-flate2"] }
+quick-xml = "0.42"
 # NATS nkey signatures for the Groww feed.
 ed25519-dalek = "3"
+# The signature on OpenAI's ID token (agent::chatgpt::identity). Already in the
+# build as rustls's provider; no JWT crate, which would add a second crypto
+# library for one check.
+ring = "0.17"
 # MQTT 3.1.1 market and order feeds (IIFL Capital). Pure Rust; built with
 # no bundled crypto provider and handed a ring-backed rustls config, so it
 # adds no C toolchain needs beyond what reqwest already has (Linux aarch64).
@@ -151,6 +161,9 @@ anyhow = "1.0"
 # Logging
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# How wide a character is in a fixed-width font: the tables the Agent sends
+# to the alert channels are aligned with it.
+unicode-width = "0.2"
 
 # Exact decimal money (sandbox engine)
 rust_decimal = { version = "1", default-features = false, features = ["std"] }
@@ -165,9 +178,15 @@ async-trait = "0.1"
 
 # URL parsing
 url = "2.5"
+# The public suffix list: whether the two addresses of a connector's sign-in
+# are one service's (agent::mcp::oauth::party). Generated code, no build step.
+psl = "2.1"
 # Secret-shaped text in Agent tool results and service messages
 # (agent::redact, agent::tools::service), as the web's patterns.
 regex = "1"
+# A tag written in full-width letters, read as the ASCII it stands for
+# (agent::prompts::untrusted). In the tree already, through rmcp.
+unicode-normalization = "0.1"
 urlencoding = "2.1"
 
 # UUID generation. `fast-rng` (v4 ids from `rand`) came through r2d2_sqlite
@@ -299,6 +318,16 @@ required-features = ["server"]
 [[example]]
 name = "e2e_server"
 required-features = ["e2e-broker"]
+
+# The app window's downloads in a real web view (examples/window_downloads.rs).
+[[example]]
+name = "window_downloads"
+required-features = ["desktop"]
+
+# A connector's page in a real window of the app's (examples/window_frame).
+[[example]]
+name = "window_frame"
+required-features = ["desktop"]
 
 [profile.release]
 panic = "abort"

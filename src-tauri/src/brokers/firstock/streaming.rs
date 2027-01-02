@@ -57,6 +57,49 @@ pub struct FirstockFeed {
     snapshots: HashMap<String, Map<String, Value>>,
 }
 
+/// The address of a V2 socket, which carries the credentials.
+pub(super) fn address(base: &str, uid: &str, jkey: &str) -> String {
+    format!(
+        "{}?userId={}&jKey={}&source=developer-api",
+        base,
+        urlencoding::encode(uid),
+        urlencoding::encode(jkey)
+    )
+}
+
+pub(super) fn request(address: &str) -> Result<WsRequest> {
+    address
+        .into_client_request()
+        .map_err(|_| AppError::Internal("Firstock feed address is invalid".into()))
+}
+
+/// Whether the upgrade was refused for its login. As on the web only 401 is:
+/// Firstock takes no other token until the next login. Any other refusal
+/// passes, and the feed connects again.
+pub(super) fn login_refused(http_status: Option<u16>) -> bool {
+    http_status == Some(401)
+}
+
+/// Firstock's answer to the credentials of the address; `None` for any other
+/// frame. `feed` says what the connection is for.
+pub(super) fn sign_in_answer(frame: &Map<String, Value>, feed: &str) -> Option<FeedEvent> {
+    let word = |k: &str| {
+        let said = frame.get(k).and_then(Value::as_str).unwrap_or_default();
+        said.trim().to_ascii_lowercase()
+    };
+    let (status, message) = (word("status"), word("message"));
+    if status == "failed" || message == "unauthenticated" {
+        tracing::warn!(
+            broker = "firstock",
+            "The {feed} feed was refused: {status} {message}"
+        );
+        return Some(FeedEvent::AuthFailed(format!(
+            "Firstock refused the {feed} connection. Log in to Firstock again."
+        )));
+    }
+    (status == "success").then_some(FeedEvent::AuthOk)
+}
+
 /// `EX:TOKEN` key.
 pub fn key(s: &FeedSubscription) -> String {
     format!("{}:{}", noren_exchange(&s.exchange), s.token)
@@ -134,12 +177,7 @@ pub fn merge(snapshot: &mut Map<String, Value>, data: &Map<String, Value>) {
 impl FirstockFeed {
     pub fn new(base: &str, uid: &str, jkey: &str) -> Self {
         Self {
-            url: format!(
-                "{}?userId={}&jKey={}&source=developer-api",
-                base,
-                urlencoding::encode(uid),
-                urlencoding::encode(jkey)
-            ),
+            url: address(base, uid, jkey),
             subs: HashMap::new(),
             snapshots: HashMap::new(),
         }
@@ -295,13 +333,9 @@ impl FirstockFeed {
         let Ok(Value::Object(m)) = serde_json::from_str::<Value>(frame) else {
             return Vec::new();
         };
-        let status = m.get("status").and_then(Value::as_str).unwrap_or("");
-        let message = m.get("message").and_then(Value::as_str).unwrap_or("");
-        if status == "failed" || message.eq_ignore_ascii_case("unauthenticated") {
-            tracing::warn!(broker = "firstock", "Feed refused: {} {}", status, message);
-            return vec![FeedEvent::AuthFailed(
-                "Firstock refused the market data connection. Log in to Firstock again.".into(),
-            )];
+        let answer = sign_in_answer(&m, "market data");
+        if let Some(refused @ FeedEvent::AuthFailed(_)) = answer {
+            return vec![refused];
         }
         if m.contains_key("c_symbol") {
             return self.tick(&m);
@@ -315,8 +349,8 @@ impl FirstockFeed {
                 out.extend(self.tick(&tick));
             }
         }
-        if out.is_empty() && status == "success" {
-            return vec![FeedEvent::AuthOk];
+        if out.is_empty() {
+            out.extend(answer);
         }
         out
     }
@@ -343,15 +377,16 @@ impl BrokerFeed for FirstockFeed {
     }
 
     fn ws_request(&self) -> Result<WsRequest> {
-        self.url
-            .as_str()
-            .into_client_request()
-            .map_err(|_| AppError::Internal("Firstock feed address is invalid".into()))
+        request(&self.url)
     }
 
     fn on_connected(&mut self) -> Vec<Message> {
         self.snapshots.clear();
         Vec::new()
+    }
+
+    fn is_auth_failure(&self, http_status: Option<u16>) -> bool {
+        login_refused(http_status)
     }
 
     /// Firstock ignores a subscribe sent before it has accepted the

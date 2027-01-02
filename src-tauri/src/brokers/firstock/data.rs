@@ -1,20 +1,17 @@
-//! Quotes, multiquotes, depth and history (web `api/data.py`).
+//! Quotes, multiquotes and depth (web `api/data.py`).
 
-use super::{session, FirstockBroker, Session, TIMEFRAME_MAP};
-use crate::brokers::common::history::chunks;
+use super::{session, FirstockBroker, Session};
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::families::noren::mapping::{f, i, noren_exchange, text};
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
-use chrono::{NaiveDate, NaiveDateTime, TimeZone};
-use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Value};
 
 /// `getMultiQuotes` batch size.
 pub const MULTIQUOTE_BATCH: usize = 50;
 
-fn lookup(b: &FirstockBroker, key: &QuoteKey) -> Result<SymToken> {
+pub(super) fn lookup(b: &FirstockBroker, key: &QuoteKey) -> Result<SymToken> {
     b.resolver().by_symbol(&key.exchange, &key.symbol).ok_or_else(|| {
         AppError::Validation(format!(
             "Symbol {} was not found on {}. Check the symbol, or download the master contract again from the broker page.",
@@ -173,113 +170,4 @@ pub async fn get_multiquotes(
         }
     }
     Ok(out)
-}
-
-/// Calendar days per history request (web `interval_limits`; 1m per day).
-pub fn chunk_days(interval: &str) -> i64 {
-    match interval {
-        "1m" => 1,
-        "3m" => 2,
-        "5m" => 3,
-        "10m" => 5,
-        "15m" => 7,
-        "30m" => 10,
-        "1h" | "2h" | "4h" => 15,
-        _ => 30,
-    }
-}
-
-/// One candle: `epochTime`, else ISO `time` (IST wall clock). Daily bars
-/// are re-stamped to 09:15 of their UTC date, as the web does.
-pub fn parse_candle(c: &Value, daily: bool) -> Option<Candle> {
-    let ts = if c.get("epochTime").is_some() {
-        i(c, "epochTime")
-    } else {
-        let t = text(c, "time").replace('T', " ");
-        let dt = NaiveDateTime::parse_from_str(&t, "%Y-%m-%d %H:%M:%S")
-            .ok()
-            .or_else(|| {
-                let date = t.split(' ').nth(1)?;
-                NaiveDate::parse_from_str(date, "%d-%m-%Y")
-                    .ok()?
-                    .and_hms_opt(0, 0, 0)
-            })?;
-        Kolkata.from_local_datetime(&dt).single()?.timestamp()
-    };
-    let ts = if daily {
-        ts.div_euclid(86400) * 86400 + 9 * 3600 + 15 * 60
-    } else {
-        ts
-    };
-    Some(Candle {
-        timestamp: ts,
-        open: f(c, "open"),
-        high: f(c, "high"),
-        low: f(c, "low"),
-        close: f(c, "close"),
-        volume: i(c, "volume"),
-        oi: 0,
-    })
-}
-
-pub fn interval(code: &str) -> Result<&'static str> {
-    TIMEFRAME_MAP
-        .iter()
-        .find(|(k, _)| *k == code)
-        .map(|(_, v)| *v)
-        .ok_or_else(|| {
-            let list: Vec<&str> = TIMEFRAME_MAP.iter().map(|(k, _)| *k).collect();
-            AppError::Validation(format!(
-                "Interval {} is not supported by Firstock. Use one of: {}.",
-                code,
-                list.join(", ")
-            ))
-        })
-}
-
-pub async fn get_history(
-    b: &FirstockBroker,
-    auth: &AuthToken,
-    req: &HistoryRequest,
-) -> Result<Vec<Candle>> {
-    let api_interval = interval(&req.interval)?;
-    let s = session(auth)?;
-    let row = lookup(b, &req.key)?;
-    let daily = req.interval == "D";
-    let mut out = Vec::new();
-    let (mut tried, mut failed, mut last) = (0, 0, None);
-    for (from, to) in chunks(req.start, req.end, chunk_days(&req.interval)) {
-        tried += 1;
-        let end_time = if daily { "00:00:00" } else { "23:59:59" };
-        let body = json!({
-            "exchange": noren_exchange(&req.key.exchange),
-            "tradingSymbol": row.br_symbol(),
-            "startTime": format!("00:00:00 {}", from.format("%d-%m-%Y")),
-            "endTime": format!("{} {}", end_time, to.format("%d-%m-%Y")),
-            "interval": api_interval,
-        });
-        match b.call_ok("/timePriceSeries", body, &s).await {
-            Ok(v) => out.extend(
-                v.get("data")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|c| parse_candle(c, daily))
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default(),
-            ),
-            Err(e @ AppError::Auth(_)) => return Err(e),
-            Err(e) => {
-                failed += 1;
-                last = Some(e);
-            }
-        }
-    }
-    if tried > 0 && failed == tried {
-        if let Some(e) = last {
-            return Err(e);
-        }
-    }
-    Ok(crate::brokers::common::history::sort_dedupe(out))
 }

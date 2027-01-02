@@ -232,7 +232,6 @@ pub fn parse_file(exchange: &str, text_in: &str) -> Vec<SymToken> {
                     out.push(SymToken {
                         symbol: index_symbol(&br, &base.name, exchange),
                         exchange: format!("{}_INDEX", exchange),
-                        instrument_type: "INDEX".into(),
                         ..base
                     });
                 } else {
@@ -241,12 +240,7 @@ pub fn parse_file(exchange: &str, text_in: &str) -> Vec<SymToken> {
                     } else {
                         br.clone()
                     };
-                    let itype = if br.contains("-BE") { "BE" } else { "EQ" };
-                    out.push(SymToken {
-                        symbol,
-                        instrument_type: itype.into(),
-                        ..base
-                    });
+                    out.push(SymToken { symbol, ..base });
                 }
             }
             _ => {
@@ -302,7 +296,7 @@ pub fn parse_index_list(v: &Value) -> Vec<SymToken> {
                         expiry: String::new(),
                         strike: -1.0,
                         lot_size: 0,
-                        instrument_type: "INDEX".into(),
+                        instrument_type: "EQ".into(),
                         tick_size: 0.0,
                     })
                 })
@@ -312,21 +306,20 @@ pub fn parse_index_list(v: &Value) -> Vec<SymToken> {
 }
 
 /// The index rows of the master in use, to carry forward when the index
-/// list cannot be fetched (web `get_existing_index_rows`, #2198): each
-/// exchange and token once, and none the fresh rows already hold (the web
-/// drops a token already taken).
-pub fn carried_index_rows(current: &[SymToken], fresh: &[SymToken]) -> Vec<SymToken> {
-    let mut have: HashSet<(&str, &str)> = fresh
-        .iter()
-        .map(|r| (r.exchange.as_str(), r.token.as_str()))
-        .collect();
-    current
-        .iter()
-        .filter(|r| {
-            r.instrument_type == "INDEX" && have.insert((r.exchange.as_str(), r.token.as_str()))
-        })
-        .cloned()
-        .collect()
+/// list cannot be fetched (web `get_existing_index_rows`, #2198). They are
+/// told by their exchange: their type is every share's (openalgo#3009).
+fn index_rows(current: &[SymToken]) -> Vec<SymToken> {
+    let is_index = |r: &&SymToken| matches!(r.exchange.as_str(), "NSE_INDEX" | "BSE_INDEX");
+    current.iter().filter(is_index).cloned().collect()
+}
+
+/// `rows` with each instrument once, the first one kept: an index can come in
+/// a symbol file and in the index list. Each Firstock exchange numbers its own
+/// tokens, so 1008 is a share on NSE and an index on BSE (openalgo#3009).
+fn once_each(mut rows: Vec<SymToken>) -> Vec<SymToken> {
+    let mut seen = HashSet::new();
+    rows.retain(|r| seen.insert((r.brexchange.clone(), r.token.clone())));
+    rows
 }
 
 /// One symbol file's text, or `None` when it could not be fetched or came
@@ -426,8 +419,8 @@ pub async fn download(
     };
     if fresh.is_empty() {
         let kept = match &stored {
-            Some(stored) => carried_index_rows(stored, &rows),
-            None => carried_index_rows(b.symbols.snapshot().rows(), &rows),
+            Some(stored) => index_rows(stored),
+            None => index_rows(b.symbols.snapshot().rows()),
         };
         tracing::warn!(
             broker = "firstock",
@@ -438,5 +431,8 @@ pub async fn download(
     } else {
         rows.extend(fresh);
     }
-    Ok(rows)
+    Ok(once_each(rows))
 }
+
+#[cfg(test)]
+mod tests;

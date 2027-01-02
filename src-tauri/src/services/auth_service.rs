@@ -471,7 +471,8 @@ impl AuthService {
     ) -> Result<u64> {
         // Every device is signed out in the password's own transaction
         // (device sign-in design revision R4 M3; the web signs them out
-        // after its commit, best effort).
+        // after its commit, best effort), and a phone paired with the
+        // Agent's bots is one of them (the web keeps it paired).
         let mut devices = Default::default();
         let generation = state.security.change_password(
             &state.sqlite,
@@ -481,7 +482,7 @@ impl AuthService {
             || AppError::Validation(PASSWORD_CHANGED_MEANWHILE.into()),
             |conn| {
                 devices = crate::device_auth::service::sign_out::password_changed_in(state, conn)?;
-                Ok(())
+                crate::agent::chat_apps::store::wipe(conn)
             },
         )?;
         state.sessions.clear();
@@ -505,6 +506,10 @@ impl AuthService {
         state.trading.facts.clear();
         state.trading.chart_sync.clear();
         crate::messaging::channels::settings::clear_cache(state);
+        state.agent.mcp().reload();
+        state.agent.previous_closes().clear();
+        state.agent.told_of_bots().clear();
+        state.agent.chat_apps().forget();
         // Device sign-in's caches and signing key; open device sockets are
         // told to check their standing again.
         state.device_auth.clear();
@@ -573,8 +578,11 @@ impl AuthService {
                     user::set_two_factor(conn, row.id, AUTHENTICATOR_ON)?;
                 }
                 api_keys::upsert_for_user(conn, with, &row.username, &key)?;
+                // A chat stays, but not the programs strangers sent it.
+                crate::agent::apps::store::forget_all(conn)?;
                 Ok(())
             })?;
+        state.agent.apps().forget_all(state);
         // No copy of the old keys and what they protected may outlive them
         // in the data folder's update backups (REL-02 security review).
         crate::db::upgrade::purge_backups(&state.data_dir, "Fresh start");
@@ -611,8 +619,14 @@ impl AuthService {
         confirm: &str,
     ) -> Result<()> {
         Self::check_new_password(new, confirm)?;
+        // First, so nothing begins behind the stops; `start_fresh` ends the
+        // sessions of a sign-in made meanwhile.
+        ctx.sessions.clear();
         ctx.agent.stop_all();
-        ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
+        tokio::join!(
+            ctx.agent.stopped(),
+            ctx.flow.stop_all(crate::flow::STOP_GRACE),
+        );
         if let Err(e) = crate::services::broker_auth_service::BrokerAuthService::revoke(
             ctx,
             crate::events::SessionEndReason::Logout,
@@ -626,6 +640,7 @@ impl AuthService {
         }
         ctx.messaging.telegram.stop(ctx).await;
         ctx.messaging.whatsapp.stop_bot(ctx).await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
@@ -654,8 +669,12 @@ impl AuthService {
         ctx.security.lock_with(|| ctx.sessions.clear());
         Self::void_broker_sign_ins(ctx);
         ctx.agent.stop_all();
-        ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
+        tokio::join!(
+            ctx.agent.stopped(),
+            ctx.flow.stop_all(crate::flow::STOP_GRACE),
+        );
         ctx.messaging.shutdown().await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
@@ -721,8 +740,9 @@ impl AuthService {
     /// outside stops working in the same transaction: MCP tokens are
     /// revoked, strategy, Chartink and Flow webhooks get new secret addresses
     /// (nobody holds them yet; every Flow workflow is stopped), Telegram
-    /// and WhatsApp links are removed, and the Slack and Discord alert
-    /// webhooks are forgotten.
+    /// and WhatsApp links are removed, the accounts paired with the bots in
+    /// the chat apps are forgotten, and so are the Slack and Discord alert
+    /// webhooks.
     /// Strategy, Chartink and log history is kept.
     ///
     /// Only the desktop window calls this (the `reset_account` command,
@@ -741,6 +761,7 @@ impl AuthService {
                 conn.execute("DELETE FROM pending_oauth", [])?;
                 crate::mcp::store::revoke_all(&conn, now)?;
                 Self::rotate_webhook_secrets(&conn)?;
+                crate::agent::routines::webhooks::forget_all(&conn, now)?;
                 crate::flow::store::reset_credentials(&conn)?;
                 conn.execute("DELETE FROM telegram_users", [])?;
                 conn.execute(
@@ -751,6 +772,9 @@ impl AuthService {
                 crate::messaging::whatsapp::db::clear_session(&conn)?;
                 crate::db::sqlite::tunnel::forget_authtoken(&conn)?;
                 crate::agent::models::secrets::wipe(&conn)?;
+                crate::agent::media::store::forget_all(&conn)?;
+                crate::agent::apps::store::forget_all(&conn)?;
+                crate::agent::chat_apps::store::wipe(&conn)?;
                 crate::messaging::channels::store::drop_secrets(&conn)?;
                 // Every device, request and signing key goes; device
                 // sign-in is off again.
@@ -772,6 +796,8 @@ impl AuthService {
         // No copy of the old account may outlive it in the data folder's
         // update backups (REL-02 security review).
         crate::db::upgrade::purge_backups(&state.data_dir, "Account reset");
+        state.agent.media().forget_all(state);
+        state.agent.apps().forget_all(state);
         // The stored broker sessions are gone, so nothing is left to revoke.
         crate::services::broker_auth_service::BrokerAuthService::clear_pending_revoke(state);
         // The account and its keys are gone: the keys are locked, every
@@ -822,8 +848,13 @@ impl AuthService {
     /// cannot be written) and the bots, wipe and rotate (`reset_account`,
     /// which deletes the stored row), then sign every window out.
     pub async fn reset_account_everywhere(ctx: &std::sync::Arc<AppState>) -> Result<()> {
+        // First, as in `start_fresh_everywhere`.
+        ctx.sessions.clear();
         ctx.agent.stop_all();
-        ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
+        tokio::join!(
+            ctx.agent.stopped(),
+            ctx.flow.stop_all(crate::flow::STOP_GRACE),
+        );
         // Every schedule, alert and watch goes, with the workflows' feed
         // subscriptions; the reset below stands every workflow down (D-19).
         ctx.flow.triggers().reset().await;
@@ -840,6 +871,7 @@ impl AuthService {
         }
         ctx.messaging.telegram.stop(ctx).await;
         ctx.messaging.whatsapp.stop_bot(ctx).await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;

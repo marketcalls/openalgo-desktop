@@ -52,7 +52,7 @@ fn placed(mode: Mode, orderid: &str, strategy: &str) -> Event {
         symbol: "SBIN".into(),
         exchange: "NSE".into(),
         action: "BUY".into(),
-        quantity: 1,
+        quantity: 1.into(),
         pricetype: "MARKET".into(),
         product: "MIS".into(),
         orderid: orderid.into(),
@@ -65,8 +65,8 @@ fn filled(mode: Mode, orderid: &str, action: &str, quantity: i64, price: f64) ->
         orderid: orderid.into(),
         action: action.into(),
         order_status: "complete".into(),
-        quantity,
-        filled_quantity: quantity,
+        quantity: quantity.into(),
+        filled_quantity: quantity.into(),
         average_price: price,
         ..Default::default()
     })

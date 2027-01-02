@@ -10,7 +10,8 @@
 //! their own services; Slack and Discord queue the post on their lane.
 //! WhatsApp logging OpenAlgo out travels the same way, as an alert every
 //! channel that is on receives (`notice`), and so does a scalping stop that
-//! did not close its position (`stop_exit`).
+//! did not close its position (`stop_exit`) and what waits on the trader in
+//! the Agent's Inbox (`needs_you`).
 
 use super::{categories, settings, ChannelName};
 use crate::events::{Event, Subscriber, Topic};
@@ -52,6 +53,10 @@ impl Subscriber for ChannelAlerts {
         match &*event {
             Event::WhatsAppLoggedOut { link } => {
                 return super::notice::deliver(&ctx, self.channel, link).await;
+            }
+            Event::AgentNeedsYou(waits) if waits.skip.contains(&self.channel) => return,
+            Event::AgentNeedsYou(waits) => {
+                return super::needs_you::deliver(&ctx, self.channel, waits).await;
             }
             Event::ScalpingStop(notice) if notice.is_quiet() => return,
             Event::ScalpingStop(notice) => {

@@ -29,7 +29,6 @@ mod rest_tests;
 pub mod streaming;
 #[cfg(test)]
 mod tests;
-pub mod zip;
 
 pub use auth::redirect_uri;
 

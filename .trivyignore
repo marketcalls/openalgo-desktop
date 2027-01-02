@@ -33,3 +33,7 @@ GHSA-pw6x-mf6v-82h4
 # and RUSTSEC-2026-0741): in Cargo.lock only, for the reason above. Accepted
 # 2026-12-30; review by 2027-01-31.
 GHSA-v9rf-3vmw-55xv
+
+# zbus 4.4.0 (GHSA-jpqc-cvpm-8cx4 MEDIUM, RUSTSEC-2026-0752): in Cargo.lock
+# only, for the reason above. Accepted 2027-01-01; review by 2027-01-31.
+GHSA-jpqc-cvpm-8cx4

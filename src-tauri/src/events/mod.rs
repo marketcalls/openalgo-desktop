@@ -7,6 +7,8 @@
 pub mod bus;
 pub mod subscribers;
 
+use crate::messaging::channels::ChannelName;
+use crate::quantity::Quantity;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -72,6 +74,9 @@ pub enum Topic {
     /// What the trader has to know about a scalping stop's exit (web
     /// `events/scalping_events.py`).
     ScalpingStopExit,
+    /// Something waits on the trader in the Agent's Inbox (web
+    /// `events/agent_events.py`).
+    AgentNeedsYou,
 }
 
 impl Topic {
@@ -119,6 +124,7 @@ impl Topic {
             Topic::Historify => "historify.update",
             Topic::WhatsAppLoggedOut => "whatsapp.logged_out",
             Topic::ScalpingStopExit => "scalping.stop_exit",
+            Topic::AgentNeedsYou => "agent.needs_you",
         }
     }
 }
@@ -156,14 +162,14 @@ pub struct OrderUpdate {
     pub symbol: String,
     pub exchange: String,
     pub action: String,
-    pub quantity: i64,
+    pub quantity: Quantity,
     pub price: f64,
     pub trigger_price: f64,
     pub pricetype: String,
     pub product: String,
     pub order_status: String,
-    pub filled_quantity: i64,
-    pub pending_quantity: i64,
+    pub filled_quantity: Quantity,
+    pub pending_quantity: Quantity,
     pub average_price: f64,
     pub rejection_reason: String,
     /// The broker refused a cancel or a change of this order, shows that as
@@ -240,7 +246,7 @@ pub enum Event {
         symbol: String,
         exchange: String,
         action: String,
-        quantity: i64,
+        quantity: Quantity,
         pricetype: String,
         product: String,
         orderid: String,
@@ -437,6 +443,28 @@ pub enum Event {
     /// know with or without a page open. Told once per cause, never per
     /// price.
     ScalpingStop(StopNotice),
+    /// An item opened in the Agent's Inbox for an answer nobody asked for.
+    /// Published once per item; the channels the trader ticked "Needs you"
+    /// for deliver it.
+    AgentNeedsYou(NeedsYou),
+}
+
+/// What waits on the trader, as it may leave OpenAlgo.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NeedsYou {
+    /// The bot's name; empty when none is known.
+    pub bot: String,
+    /// The item's kind: `approval`, `question`, `sign_in` or `failed`.
+    pub kind: &'static str,
+    /// What started the answer: `check_back`, `watch` or `routine`.
+    pub origin: &'static str,
+    /// What it is about, on one line.
+    pub subject: String,
+    /// What it asks or says.
+    pub text: String,
+    /// Channels that do not carry it: an automation's report took the question
+    /// there, or the alert went out to them before.
+    pub skip: Vec<ChannelName>,
 }
 
 /// What the trader is told about one leg's stop, or about every stop (then
@@ -517,6 +545,7 @@ impl Event {
             Event::Historify { .. } => Topic::Historify,
             Event::WhatsAppLoggedOut { .. } => Topic::WhatsAppLoggedOut,
             Event::ScalpingStop(_) => Topic::ScalpingStopExit,
+            Event::AgentNeedsYou(_) => Topic::AgentNeedsYou,
         }
     }
 

@@ -117,7 +117,31 @@ pub struct WaConfig {
     pub updated_at: Option<String>,
 }
 
+/// One linking of a phone to OpenAlgo: who linked it, and when. A phone that
+/// is linked again, by anybody, is another one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Linking {
+    pub owner: Option<String>,
+    pub at: Option<String>,
+}
+
+/// The session a bot is started from.
+pub struct StoredSession {
+    pub snapshot: Vec<u8>,
+    /// Its sealed copy in the database.
+    pub sealed: String,
+    pub linking: Linking,
+}
+
 impl WaConfig {
+    /// The linking that stands now; none while no phone is linked.
+    pub fn linking(&self) -> Option<Linking> {
+        self.is_paired.then(|| Linking {
+            owner: self.owner_username.clone(),
+            at: self.paired_at.clone(),
+        })
+    }
+
     /// Web `get_bot_config()` as `jsonify` writes it.
     pub fn to_json(&self) -> Map<String, Value> {
         let v = json!({
@@ -278,15 +302,34 @@ pub fn save_session(
     Ok(sealed)
 }
 
-/// The stored session: (snapshot, ciphertext), or `None` when unpaired.
+/// The stored session and the linking it is of, read together, or `None` when
+/// unpaired.
 pub fn load_session(
     conn: &Connection,
     security: &SecurityManager,
-) -> Result<Option<(Vec<u8>, String)>> {
-    match stored_ciphertext(conn)? {
-        None => Ok(None),
-        Some(s) => Ok(Some((open_snapshot(security, &s)?, s))),
+) -> Result<Option<StoredSession>> {
+    let stored: Option<(Option<String>, Linking)> = conn
+        .query_row(
+            "SELECT CAST(session_blob AS TEXT), owner_username, paired_at
+             FROM whatsapp_config WHERE id = 1 AND is_paired = 1",
+            [],
+            |r| {
+                let (owner, at) = (r.get(1)?, r.get(2)?);
+                Ok((r.get(0)?, Linking { owner, at }))
+            },
+        )
+        .optional()?;
+    let Some((Some(sealed), linking)) = stored else {
+        return Ok(None);
+    };
+    if sealed.is_empty() {
+        return Ok(None);
     }
+    Ok(Some(StoredSession {
+        snapshot: open_snapshot(security, &sealed)?,
+        sealed,
+        linking,
+    }))
 }
 
 /// The sealed session of a paired device, or `None` when unpaired.
@@ -566,7 +609,8 @@ mod tests {
             )
             .unwrap();
         assert!(!raw.contains("SNAPSHOT"));
-        let (snap, stored) = load_session(&c, &sec).unwrap().unwrap();
+        let session = load_session(&c, &sec).unwrap().unwrap();
+        let (snap, stored) = (session.snapshot, session.sealed);
         assert_eq!(snap, b"SNAPSHOT-1");
         assert_eq!(stored, ct);
         let cfg = get_config(&c).unwrap();
@@ -577,7 +621,7 @@ mod tests {
             .unwrap()
             .is_none());
         let ct2 = refresh_session(&c, &sec, b"S2", &ct).unwrap().unwrap();
-        assert_eq!(load_session(&c, &sec).unwrap().unwrap().0, b"S2");
+        assert_eq!(load_session(&c, &sec).unwrap().unwrap().snapshot, b"S2");
         // A logout of the old session does not clear the new one.
         assert!(!clear_rejected(&c, &ct).unwrap());
         assert!(clear_rejected(&c, &ct2).unwrap());

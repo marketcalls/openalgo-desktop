@@ -17,11 +17,11 @@ use super::replies::{
     HoldingRowOut, HoldingsData, HoldingsReply, HoldingsStatistics, ANALYZE, SUCCESS,
 };
 use super::types::{
-    dec_to_db, float, money, pct, SandboxError, SbResult, SymbolKey, AVG_DP, PCT_DP,
+    dec_to_db, float, money, pct, SandboxError, SbResult, SymbolKey, AVG_DP, MARGIN_DP, PCT_DP,
 };
 use chrono::NaiveDateTime;
 use rusqlite::{params, Connection, OptionalExtension};
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -195,7 +195,31 @@ pub fn holdings_reply(rows: &[HoldingRow]) -> HoldingsReply {
     }
 }
 
-/// Settle one CNC position into holdings, in the caller's transaction.
+/// Move the money of a delivery position with it: what the shares cost
+/// becomes the holding, and what a sale brought is credited. The cost is not
+/// always the margin the position held (an order fills away from the price it
+/// reserved at); the difference goes through the available balance.
+fn move_money(
+    conn: &Connection,
+    cfg: &SandboxConfig,
+    p: &PositionRow,
+    now: &str,
+) -> rusqlite::Result<Result<(), funds::FundsRefusal>> {
+    let value = (Decimal::from(p.quantity.abs()) * p.average_price)
+        .round_dp_with_strategy(MARGIN_DP, RoundingStrategy::MidpointAwayFromZero);
+    let moved = funds::apply(conn, &p.user_id, cfg.starting_capital, now, |f| {
+        if p.quantity > 0 {
+            return funds::transfer_to_holdings(f, p.margin_blocked, value);
+        }
+        let held = p.margin_blocked.min(f.used_margin);
+        funds::credit(&funds::release(f, held, Decimal::ZERO, false)?, value)
+    })?;
+    Ok(moved.map(drop))
+}
+
+/// Settle one CNC position into holdings, in the caller's transaction. One
+/// whose money cannot move stays a position: a holding without it would give
+/// the trader the shares and the cash.
 fn settle_one(
     conn: &Connection,
     cfg: &SandboxConfig,
@@ -209,92 +233,69 @@ fn settle_one(
     let Some(p) = positions::get_by_id(conn, p.id)? else {
         return Ok(false);
     };
-    if p.quantity == 0 {
-        conn.execute("DELETE FROM sandbox_positions WHERE id = ?1", params![p.id])?;
-        return Ok(true);
+    if p.quantity != 0 {
+        if let Err(refusal) = move_money(conn, cfg, &p, now)? {
+            tracing::error!(
+                "T+1: {} stays a position until its money can move: {}",
+                p.symbol,
+                refusal.0
+            );
+            return Ok(false);
+        }
+        fold_into_holding(conn, &p, today, now)?;
     }
-    let qty = Decimal::from(p.quantity.abs());
-    let cost = qty * p.average_price;
-    let capital = cfg.starting_capital;
-    match get(conn, &p.user_id, &p.symbol, &p.exchange)? {
-        Some(mut h) => {
-            if p.quantity > 0 {
-                let total = Decimal::from(h.quantity.abs() + p.quantity.abs());
-                let value = Decimal::from(h.quantity.abs()) * h.average_price + cost;
-                h.quantity += p.quantity;
-                if total > Decimal::ZERO {
-                    h.average_price = (value / total).round_dp(AVG_DP);
-                }
-                let margin = p.margin_blocked;
-                let r = funds::apply(conn, &p.user_id, capital, now, |f| {
-                    funds::transfer_to_holdings(f, margin.min(f.used_margin), cost)
-                })?;
-                if let Err(r) = r {
-                    tracing::error!("T+1 transfer for {} refused: {}", p.symbol, r.0);
-                }
-            } else {
-                h.quantity += p.quantity;
-                let margin = p.margin_blocked;
-                let r = funds::apply(conn, &p.user_id, capital, now, |f| {
-                    let f = funds::release(f, margin.min(f.used_margin), Decimal::ZERO, false)?;
-                    funds::credit(&f, cost)
-                })?;
-                if let Err(r) = r {
-                    tracing::error!("T+1 sale credit for {} refused: {}", p.symbol, r.0);
-                }
-            }
-            h.ltp = p.ltp.or(h.ltp);
-            h.updated_at = now.to_string();
-            if h.quantity == 0 {
-                conn.execute("DELETE FROM sandbox_holdings WHERE id = ?1", params![h.id])?;
-            } else {
-                save(conn, &h)?;
-            }
-        }
-        None if p.quantity > 0 => {
-            insert(
-                conn,
-                &HoldingRow {
-                    id: 0,
-                    user_id: p.user_id.clone(),
-                    symbol: p.symbol.clone(),
-                    exchange: p.exchange.clone(),
-                    quantity: p.quantity,
-                    average_price: p.average_price,
-                    ltp: Some(p.ltp.unwrap_or(p.average_price)),
-                    pnl: Decimal::ZERO,
-                    pnl_percent: Decimal::ZERO,
-                    settlement_date: today.to_string(),
-                    created_at: now.to_string(),
-                    updated_at: now.to_string(),
-                },
-            )?;
-            let margin = p.margin_blocked;
-            let r = funds::apply(conn, &p.user_id, capital, now, |f| {
-                funds::transfer_to_holdings(f, margin.min(f.used_margin), cost)
-            })?;
-            if let Err(r) = r {
-                tracing::error!("T+1 transfer for {} refused: {}", p.symbol, r.0);
-            }
-        }
-        None => {
+    conn.execute("DELETE FROM sandbox_positions WHERE id = ?1", params![p.id])?;
+    Ok(true)
+}
+
+/// The holding a settled position leaves: added to, reduced, or opened.
+fn fold_into_holding(
+    conn: &Connection,
+    p: &PositionRow,
+    today: &str,
+    now: &str,
+) -> rusqlite::Result<()> {
+    let Some(mut h) = get(conn, &p.user_id, &p.symbol, &p.exchange)? else {
+        if p.quantity < 0 {
             // A CNC sale with no holding left to reduce (the account was
-            // reset in between): credit the proceeds, keep no negative
-            // holding.
+            // reset in between): keep no negative holding.
             tracing::warn!(
                 "T+1: {} sold {} shares with no holding on record; crediting the proceeds only",
                 p.symbol,
                 p.quantity.abs()
             );
-            let margin = p.margin_blocked;
-            let _ = funds::apply(conn, &p.user_id, capital, now, |f| {
-                let f = funds::release(f, margin.min(f.used_margin), Decimal::ZERO, false)?;
-                funds::credit(&f, cost)
-            })?;
+            return Ok(());
         }
+        let bought = HoldingRow {
+            id: 0,
+            user_id: p.user_id.clone(),
+            symbol: p.symbol.clone(),
+            exchange: p.exchange.clone(),
+            quantity: p.quantity,
+            average_price: p.average_price,
+            ltp: Some(p.ltp.unwrap_or(p.average_price)),
+            pnl: Decimal::ZERO,
+            pnl_percent: Decimal::ZERO,
+            settlement_date: today.to_string(),
+            created_at: now.to_string(),
+            updated_at: now.to_string(),
+        };
+        return insert(conn, &bought).map(|_| ());
+    };
+    if p.quantity > 0 {
+        let had = Decimal::from(h.quantity.abs());
+        let added = Decimal::from(p.quantity);
+        let value = had * h.average_price + added * p.average_price;
+        h.average_price = (value / (had + added)).round_dp(AVG_DP);
     }
-    conn.execute("DELETE FROM sandbox_positions WHERE id = ?1", params![p.id])?;
-    Ok(true)
+    h.quantity += p.quantity;
+    h.ltp = p.ltp.or(h.ltp);
+    h.updated_at = now.to_string();
+    if h.quantity == 0 {
+        conn.execute("DELETE FROM sandbox_holdings WHERE id = ?1", params![h.id])?;
+        return Ok(());
+    }
+    save(conn, &h)
 }
 
 /// Run T+1 settlement for every CNC position created before `now`'s date

@@ -446,7 +446,8 @@ fn skip_traffic(path: &str) -> bool {
 }
 
 /// The path as it may be stored: the strategy webhook token, the Chartink
-/// webhook id and the Flow webhook token replaced (security review S-06).
+/// webhook id, the Flow webhook token and the token of an automation's
+/// address replaced (security review S-06).
 pub fn loggable_path(path: &str) -> String {
     store::redact_secret_paths(path)
 }

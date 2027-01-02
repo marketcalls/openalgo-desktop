@@ -12,6 +12,17 @@ use crate::brokers::types::*;
 use crate::error::Result;
 use serde_json::{json, Value};
 
+/// A number Firstock sent, as one or as text; `None` when it sent none that
+/// can be read, which is not a 0.
+pub(super) fn number(row: &Value, key: &str) -> Option<f64> {
+    match row.get(key)? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|n: &f64| n.is_finite())
+}
+
 fn clamp_i32(v: i64) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }

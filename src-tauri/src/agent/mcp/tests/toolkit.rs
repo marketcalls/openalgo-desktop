@@ -2,28 +2,29 @@
 //! boundary, against the web's two stand-in servers.
 
 use crate::agent::contract::policy::SectionSource;
-use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolCtx, ToolOutcome};
+use crate::agent::contract::tool::{
+    AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolOutcome,
+};
 use crate::agent::mcp::prompt::{mcp_prompt_section, ExternalDataSection, MCP_SECTION_KEY};
-use crate::agent::mcp::registry::{registered, McpServerSpec};
+use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
 use crate::agent::mcp::testing::{
     assert_trader_safe, demo_servers, install, reply_raw, respond, spec, FakeClock, FakeServer,
 };
 use crate::agent::mcp::transport::Failure;
-use crate::agent::mcp::ExternalData;
 use crate::agent::tools::testing::ctx;
 use crate::state::testing::{build, TestCtx};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
-struct Setup {
+pub(super) struct Setup {
     t: TestCtx,
-    server: Arc<FakeServer>,
-    clock: Arc<FakeClock>,
+    pub(super) server: Arc<FakeServer>,
+    pub(super) clock: Arc<FakeClock>,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let t = build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
     let server = Arc::new(FakeServer::default());
     let clock = Arc::new(FakeClock::default());
@@ -46,7 +47,7 @@ impl Setup {
         (crate::agent::tools::mcp::GROUP.build)(c)
     }
 
-    async fn call(&self, tool: &str, args: Value, message: &str) -> ToolOutcome {
+    pub(super) async fn call(&self, tool: &str, args: Value, message: &str) -> ToolOutcome {
         let c = self.ctx(Surface::Chat, message);
         let tools = self.tools(&c);
         let t = tools.iter().find(|t| t.spec().name == tool).unwrap();
@@ -56,12 +57,12 @@ impl Setup {
 }
 
 /// The JSON inside a `<tool_result>` block.
-fn payload(out: &ToolOutcome) -> Value {
+pub(super) fn payload(out: &ToolOutcome) -> Value {
     let lines: Vec<&str> = out.text().trim().lines().collect();
     serde_json::from_str(&lines[1..lines.len() - 1].join("\n")).unwrap()
 }
 
-const ASKED: &str = "SBIN daily history for 3 months please";
+pub(super) const ASKED: &str = "SBIN daily history for 3 months please";
 
 #[tokio::test]
 async fn building_it_does_no_network_work() {
@@ -72,9 +73,26 @@ async fn building_it_does_no_network_work() {
     );
     let tools = s.tools(&s.ctx(Surface::Chat, ""));
     let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
-    assert_eq!(names, ["list_mcp_tools", "call_mcp_tool"]);
+    assert_eq!(names, ["list_mcp_tools", "call_mcp_tool", "show_media"]);
     assert!(s.server.seen.lock().is_empty());
     assert!(tools.iter().all(|t| !t.spec().needs_approval));
+}
+
+/// The web's `test_a_connector_call_names_the_connector`.
+#[tokio::test]
+async fn a_call_says_which_connector_it_works_in() {
+    let s = setup();
+    let tools = s.tools(&s.ctx(Surface::Chat, ""));
+    let doing = |n: usize, server: &str| {
+        let args = json!({"server": server, "tool": "get_market_mood"});
+        tools[n].at_work(args.as_object().unwrap()).phrase
+    };
+    assert_eq!(
+        doing(0, "demo_eod"),
+        "Looking at what Demo end-of-day data can do"
+    );
+    assert_eq!(doing(1, " DEMO_EOD"), "Working in Demo end-of-day data");
+    assert_eq!(doing(1, "gone"), "Working in a connector");
 }
 
 #[tokio::test]
@@ -208,7 +226,7 @@ async fn arguments_may_arrive_as_a_json_string_and_pass_through() {
 }
 
 #[tokio::test]
-async fn arguments_that_are_not_an_object_or_too_long_are_a_correction() {
+async fn arguments_that_are_not_an_object_are_a_correction() {
     let s = setup();
     let call = |a: Value| {
         s.call(
@@ -219,10 +237,6 @@ async fn arguments_that_are_not_an_object_or_too_long_are_a_correction() {
     };
     assert_eq!(call(json!("[1, 2]")).await.text(), "The 'arguments' argument is invalid: it must be a JSON object of argument names to values. For example {\"symbol\": \"SBIN\", \"months\": 3}, or omit it.");
     assert_eq!(call(json!("{not json")).await.text(), "The 'arguments' argument is invalid: it is not valid JSON. Pass a JSON object, for example {\"symbol\": \"SBIN\"}.");
-    assert!(call(json!({"symbol": "x".repeat(4000)}))
-        .await
-        .text()
-        .contains("they exceed 4000 characters."));
     let p = |v: Value| {
         s.call(
             "call_mcp_tool",
@@ -309,10 +323,13 @@ async fn a_long_result_is_paged_and_page_two_needs_no_second_call() {
     assert_eq!(s.server.count("tools/call"), calls + 1);
 }
 
+/// Every row is reached by reading page after page, and a query reads them
+/// all at once. The list goes as a table, which names each key once, so a
+/// second page takes more rows than it did: the web's two years of candles.
 #[tokio::test]
 async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
     let s = setup();
-    let candles: Vec<Value> = (0..168).map(|i| json!({"date": format!("2026-{:03}", i), "open": 812.5, "high": 820.0, "low": 800.25, "close": 815.0, "volume": 1234567})).collect();
+    let candles: Vec<Value> = (0..672).map(|i| json!({"date": format!("2026-{:03}", i), "open": 812.5, "high": 820.0, "low": 800.25, "close": 815.0, "volume": 1234567})).collect();
     let answer = json!({"symbol": "SBIN", "next_end_date": "2026-01-01", "data": candles});
     *s.server.call_result.lock() =
         json!({"content": [{"type": "text", "text": answer.to_string()}]});
@@ -328,7 +345,7 @@ async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
     assert!(pages >= 2);
     assert!(
         first["rows"].as_str().unwrap().starts_with("rows 1-")
-            && first["rows"].as_str().unwrap().ends_with("of 168 in data")
+            && first["rows"].as_str().unwrap().ends_with("of 672 in data")
     );
     let mut joined: Vec<Value> = Vec::new();
     for p in 1..=pages {
@@ -344,7 +361,16 @@ async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
         assert!(page.get("truncated").is_none());
         assert_eq!(page["content"]["symbol"], "SBIN");
         assert_eq!(page["content"]["next_end_date"], "2026-01-01");
-        joined.extend(page["content"]["data"].as_array().unwrap().clone());
+        let table = &page["content"]["data"];
+        for row in table["rows"].as_array().unwrap() {
+            let names = table["columns"].as_array().unwrap().iter();
+            let names = names.map(|name| name.as_str().unwrap().to_string());
+            let values = row.as_array().unwrap().iter().cloned();
+            joined.push(Value::Object(names.zip(values).collect()));
+        }
+        let note = page["note"].as_str().unwrap();
+        assert!(note.starts_with("data is given as columns and rows"));
+        assert!(note.contains("all 672 rows at once"), "{}", note);
     }
     assert_eq!(Value::Array(joined), answer["data"]);
 }
@@ -364,7 +390,7 @@ async fn an_outage_is_reported_in_plain_words_not_raised() {
         )
         .await;
     assert!(out.text().starts_with(
-        "<tool_result tool=\"call_mcp_tool\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
+        "<tool_result tool=\"call_mcp_tool\" outcome=\"failed\" server=\"demo_eod\" mcp_tool=\"get_market_mood\">"
     ));
     let p = payload(&out);
     assert_eq!(
@@ -376,6 +402,22 @@ async fn an_outage_is_reported_in_plain_words_not_raised() {
         .as_str()
         .unwrap()
         .contains("Do not call this server again this turn."));
+}
+
+/// The server may be running it: the model is told not to call it again.
+#[tokio::test]
+async fn a_call_without_an_answer_is_not_to_be_made_again() {
+    let s = setup();
+    s.server.on(
+        "tools/call",
+        respond(|_, _| Err(Failure::TimedOut("slow".into()))),
+    );
+    let args = json!({"server": "demo_eod", "tool": "get_market_mood"});
+    let p = payload(&s.call("call_mcp_tool", args, ASKED).await);
+    assert_eq!(p["error"], json!("no_answer"));
+    let next = p["next_step"].as_str().unwrap();
+    assert!(next.starts_with("Do not call this tool again"), "{}", next);
+    assert_eq!(s.server.count("tools/call"), 1);
 }
 
 #[tokio::test]
@@ -401,7 +443,9 @@ async fn a_tool_error_keeps_the_server_words_inside_the_wrapper() {
 #[tokio::test]
 async fn the_tool_descriptions_name_every_registered_server() {
     let s = setup();
-    for t in s.tools(&s.ctx(Surface::Chat, "")) {
+    let tools = s.tools(&s.ctx(Surface::Chat, ""));
+    // The web's: `show_media` takes an address, never a server.
+    for t in tools.iter().filter(|t| t.spec().name != "show_media") {
         let d = t.spec().description.to_string();
         assert!(
             d.contains("demo_eod (Demo end-of-day data)")
@@ -416,31 +460,8 @@ async fn the_tool_descriptions_name_every_registered_server() {
 // --------------------------------------------- the registry and the switch
 
 #[test]
-fn production_registers_no_server_and_teaches_nothing() {
-    assert!(registered().is_empty());
-    let hub = ExternalData::default();
-    assert!(hub.servers().is_empty());
-    assert!(mcp_prompt_section(&hub.for_surface(Surface::Chat)).is_none());
-}
-
-#[tokio::test]
-async fn the_registered_servers_check_and_keys_match_case_insensitively() {
-    for s in demo_servers().iter().chain(registered().iter()) {
-        assert_eq!(s.check(), Ok(()));
-        assert!(!s.use_for.is_empty() && !s.description.is_empty());
-    }
-    let s = setup();
-    let hub = s.t.ctx.agent.mcp();
-    assert_eq!(
-        hub.server_by_key(" DEMO_EOD ").map(|x| x.key.clone()),
-        Some("demo_eod".into())
-    );
-    assert!(hub.server_by_key("nope").is_none());
-}
-
-#[test]
-fn a_malformed_spec_is_refused_where_the_registry_is_read() {
-    let mut bad: Vec<McpServerSpec> = Vec::new();
+fn a_malformed_spec_is_refused() {
+    assert_eq!(spec("demo_eod").check(), Ok(()));
     for change in 0..6 {
         let mut x = spec("demo_eod");
         match change {
@@ -452,20 +473,27 @@ fn a_malformed_spec_is_refused_where_the_registry_is_read() {
             _ => x.surfaces = crate::agent::contract::tool::Surfaces::of(false, false, false),
         }
         assert!(x.check().is_err(), "{}", change);
-        bad.push(x);
     }
-    assert!(ExternalData::new(bad).servers().is_empty());
 }
 
-/// The run's switch: the trader's setting, ANDed with a server registered
-/// for the surface, travels with the run's capabilities (the web's pinned
+/// The run's switch: the trader's setting, ANDed with a connector on for the
+/// surface, travels with the run's capabilities (the web's pinned
 /// defect: a factory that lost the flag never offered the tools).
 #[tokio::test]
-async fn the_switch_and_a_registered_server_decide_the_toolkit_and_the_section() {
+async fn the_switch_and_a_connector_decide_the_toolkit_and_the_section() {
     use crate::agent::contract::policy::RunPolicy;
     use crate::agent::settings::{policy::SettingsPolicy, update};
+    use crate::agent::switches::Switch;
     let s = setup();
     let app = &s.t.ctx;
+    // The run names the switch only while it keeps a connector off.
+    let named = || {
+        SettingsPolicy
+            .settings(app, Surface::Chat)
+            .switches_off
+            .contains(&Switch::Connectors)
+    };
+    assert!(!named());
     let caps_on = |surface| Capabilities {
         mcp_enabled: SettingsPolicy.settings(app, surface).mcp_enabled,
         ..Default::default()
@@ -478,7 +506,7 @@ async fn the_switch_and_a_registered_server_decide_the_toolkit_and_the_section()
             &ctx(app.clone(), surface, caps),
         );
         assert!(groups.iter().any(|g| g.key == "mcp"));
-        let sections = ExternalDataSection.sections(app, surface, &caps);
+        let sections = ExternalDataSection.sections(app, surface, &caps, &BotScope::default());
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].key, MCP_SECTION_KEY);
     }
@@ -486,20 +514,23 @@ async fn the_switch_and_a_registered_server_decide_the_toolkit_and_the_section()
     update(app, &off).unwrap();
     let caps = caps_on(Surface::Chat);
     assert!(!caps.mcp_enabled);
+    assert!(named());
     let groups = crate::agent::tools::select(
         crate::agent::tools::TOOLKITS,
         &ctx(app.clone(), Surface::Chat, caps),
     );
     assert!(!groups.iter().any(|g| g.key == "mcp"));
     assert!(ExternalDataSection
-        .sections(app, Surface::Chat, &caps)
+        .sections(app, Surface::Chat, &caps, &BotScope::default())
         .is_empty());
-    // Switched on again but with no server registered: still withheld.
+    // Switched on again but with no connector on: still withheld.
     let on = json!({"mcp_enabled": true}).as_object().cloned().unwrap();
     update(app, &on).unwrap();
     let server = Arc::new(FakeServer::default());
     install(app.agent.mcp(), vec![], &server, &s.clock);
     assert!(!SettingsPolicy.settings(app, Surface::Chat).mcp_enabled);
+    update(app, &off).unwrap();
+    assert!(!named(), "there is no connector to turn on");
 }
 
 // --------------------------------------------------------- the prompt
@@ -509,7 +540,12 @@ async fn the_section_is_generated_from_the_registry() {
     let mut servers = demo_servers();
     servers[1].caveats = "Values are 15 minutes late.".into();
     let servers: Vec<Arc<McpServerSpec>> = servers.into_iter().map(Arc::new).collect();
-    let section = mcp_prompt_section(&servers).unwrap();
+    let signed_in = |waits: bool| servers.iter().map(move |s| (s.clone(), waits));
+    let waiting = mcp_prompt_section(&signed_in(true).collect::<Vec<_>>()).unwrap();
+    assert!(waiting.body.contains(
+        "in tests. It needs the operator to sign in first and answers nothing until then;"
+    ));
+    let section = mcp_prompt_section(&signed_in(false).collect::<Vec<_>>()).unwrap();
     assert_eq!(
         (section.key.as_str(), section.title.as_str(), section.order),
         ("mcp", "EXTERNAL DATA (MCP)", 22)
@@ -529,37 +565,14 @@ async fn the_section_is_generated_from_the_registry() {
         x
     };
     let s = setup();
-    install(s.t.ctx.agent.mcp(), vec![chart_only], &s.server, &s.clock);
-    assert!(mcp_prompt_section(&s.t.ctx.agent.mcp().for_surface(Surface::Chat)).is_none());
-    assert!(mcp_prompt_section(&s.t.ctx.agent.mcp().for_surface(Surface::Chart)).is_some());
-}
-
-#[tokio::test]
-async fn the_connection_test_reports_each_server_and_never_fails() {
-    let s = setup();
-    s.server.on(
-        "initialize",
-        respond(
-            |server: &FakeServer, seen: &crate::agent::mcp::testing::Seen| {
-                if seen.url.contains("demo_live") {
-                    return Ok(reply_raw(504, &[], "x"));
-                }
-                server.default_reply(seen)
-            },
-        ),
-    );
-    let results = s.t.ctx.agent.mcp().check_servers(None).await;
-    assert_eq!(results.len(), 2);
-    assert!(results[0].ok && results[0].tool_count == 2 && results[0].server_name == "fake-server");
-    assert!(!results[1].ok);
-    assert_trader_safe(&results[1].message);
-    let one =
-        s.t.ctx
-            .agent
-            .mcp()
-            .check_servers(Some(vec!["demo_eod".into()]))
-            .await;
-    assert_eq!(one.len(), 1);
+    let app = &s.t.ctx;
+    install(app.agent.mcp(), vec![chart_only], &s.server, &s.clock);
+    let offered = |surface| {
+        let on = app.agent.mcp().for_surface(app, surface).into_iter();
+        mcp_prompt_section(&on.map(|s| (s, false)).collect::<Vec<_>>())
+    };
+    assert!(offered(Surface::Chat).is_none());
+    assert!(offered(Surface::Chart).is_some());
 }
 
 // ------------------------------------------------------ the taint boundary
@@ -795,23 +808,24 @@ async fn a_refused_argument_is_a_correction_and_nothing_is_sent() {
 }
 
 /// A real turn (the web's pinned defect: the tools never reached a run):
-/// with a server registered and the switch on, the model is sent both
-/// tools and the EXTERNAL DATA section beside SKILLS; with none
-/// registered, neither.
+/// with a connector on and the switch on, the model is sent both tools and
+/// the EXTERNAL DATA section beside SKILLS; with none, neither.
 #[tokio::test]
 async fn the_toolkit_and_its_section_reach_a_real_run() {
     use crate::agent::chat::tests::harness;
     use crate::agent::testing::Reply;
     for registered in [true, false] {
         let h = harness(vec![Reply::Text(vec!["ok"])]).await;
-        if registered {
-            install(
-                h.ctx().agent.mcp(),
-                demo_servers(),
-                &Arc::new(FakeServer::default()),
-                &Arc::new(FakeClock::default()),
-            );
-        }
+        let on = if registered { demo_servers() } else { vec![] };
+        install(
+            h.ctx().agent.mcp(),
+            on,
+            &Arc::new(FakeServer::default()),
+            &Arc::new(FakeClock::default()),
+        );
+        let skills = json!({"skills": ["openscript"]});
+        h.json("PATCH", "/agent/api/bots/builtin", Some(skills))
+            .await;
         let (_, _, raw) = h
             .chat(
                 "/agent/api/chat/stream",
@@ -842,5 +856,70 @@ async fn the_toolkit_and_its_section_reach_a_real_run() {
         assert!(
             system.contains("\nSKILLS\n") && tools.contains(&"get_skill_instructions".to_string())
         );
+    }
+}
+
+fn reaching(connectors: &[&str]) -> BotScope {
+    BotScope {
+        connectors: Some(connectors.iter().map(|c| c.to_string()).collect()),
+        ..BotScope::default()
+    }
+}
+
+/// A connector the turn's bot was not given is not named to the model, and
+/// a call that names it all the same sends nothing.
+#[tokio::test]
+async fn a_bot_reaches_only_the_connectors_it_was_given() {
+    let s = setup();
+    let mut c = s.ctx(Surface::Chat, ASKED);
+    c.scope = reaching(&["demo_eod"]);
+    let tools = s.tools(&c);
+    for t in &tools {
+        let (name, told) = (t.spec().name, &t.spec().description);
+        assert_eq!(told.contains("demo_eod"), name != "show_media", "{}", name);
+        assert!(!told.contains("demo_live"), "{}", name);
+    }
+    let section = ExternalDataSection.sections(&c.app, c.surface, &c.caps, &c.scope);
+    assert!(section[0].body.contains("demo_eod") && !section[0].body.contains("demo_live"));
+    for (tool, args) in [
+        ("list_mcp_tools", json!({"server": "demo_live"})),
+        (
+            "call_mcp_tool",
+            json!({"server": "demo_live", "tool": "history", "arguments": {}}),
+        ),
+    ] {
+        let t = tools.iter().find(|t| t.spec().name == tool).unwrap();
+        t.call(&c, args.as_object().cloned().unwrap()).await;
+    }
+    assert_eq!(s.server.count("initialize"), 0);
+    let given = tools.iter().find(|t| t.spec().name == "list_mcp_tools");
+    let args = json!({"server": "demo_eod"});
+    let args = args.as_object().cloned().unwrap();
+    given.unwrap().call(&c, args).await;
+    assert_eq!(s.server.count("initialize"), 1);
+}
+
+/// A bot given no connector has no external data at all.
+#[tokio::test]
+async fn a_bot_given_no_connector_has_no_external_data_tools() {
+    use crate::agent::chat::tests::harness;
+    use crate::agent::testing::Reply;
+    let h = harness(vec![Reply::Text(vec!["ok"]), Reply::Text(vec!["ok"])]).await;
+    install(
+        h.ctx().agent.mcp(),
+        demo_servers(),
+        &Arc::new(FakeServer::default()),
+        &Arc::new(FakeClock::default()),
+    );
+    for (n, connectors) in [json!(["demo_eod"]), json!([])].into_iter().enumerate() {
+        let bot = json!({"name": "Desk", "connectors": connectors});
+        let (_, v) = h.json("POST", "/agent/api/bots", Some(bot)).await;
+        let ask = json!({"message": "market breadth today", "bot_id": v["data"]["id"]});
+        let (_, _, raw) = h.chat("/agent/api/chat/stream", ask).await;
+        let sent = h.fake.sent()[n].to_string();
+        let given = connectors != json!([]);
+        assert_eq!(sent.contains("\"call_mcp_tool\""), given, "{}", raw);
+        assert_eq!(sent.contains("EXTERNAL DATA (MCP)"), given);
+        assert!(!sent.contains("demo_live"));
     }
 }

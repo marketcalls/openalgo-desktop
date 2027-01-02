@@ -28,7 +28,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+    "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
     "method": "web-script",
     "sources": [
       "broker/ibulls/streaming/ibulls_websocket.py::IbullsWebSocketClient.subscribe",

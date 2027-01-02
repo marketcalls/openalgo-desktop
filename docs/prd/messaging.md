@@ -18,12 +18,12 @@ their positions or closes them from the phone. Slack and Discord only receive.
 
 ### Order alerts
 
-- **FR-MSG-01** Orders placed, modified and cancelled, positions closed, basket, split and options orders, and GTT orders raise an alert; each of these six groups can be sent to any of the four channels. (`src-tauri/src/messaging/channels/categories.rs`)
+- **FR-MSG-01** Orders placed, modified and cancelled, positions closed, basket, split and options orders, and GTT orders raise an alert; each of these six groups can be sent to any of the four channels. (`src-tauri/src/messaging/channels/categories.rs`) A seventh, "Needs you", is the Agent's (FR-AI-207).
 - **FR-MSG-02** An order that failed, was refused or is unconfirmed raises no alert on any channel. (`src-tauri/src/messaging/channels/categories.rs`)
-- **FR-MSG-03** Without any setting Telegram and WhatsApp receive every group, and Slack and Discord receive nothing until a webhook is saved. (`src-tauri/src/messaging/channels/settings.rs`)
+- **FR-MSG-03** Without any setting Telegram and WhatsApp receive every group of orders, and Slack and Discord receive nothing until a webhook is saved. (`src-tauri/src/messaging/channels/settings.rs`)
 - **FR-MSG-04** An alert says whether the order was real or in analyzer mode, and gives its time in IST. (`src-tauri/src/messaging/channels/formatting.rs`)
 - **FR-MSG-05** A channel that is slow or fails does not hold up the other channels. (`src-tauri/src/messaging/channels/subscriber.rs`)
-- **FR-MSG-06** When WhatsApp logs the app out, every other channel that is switched on is told once, whatever groups it receives. (`src-tauri/src/messaging/channels/notice.rs`)
+- **FR-MSG-06** When WhatsApp logs the app out, every other channel that is switched on is told once, whatever groups it receives, and the Agent's Inbox shows it until the device is paired again or unlinked. (`src-tauri/src/messaging/channels/notice.rs`)
 
 ### Telegram bot
 

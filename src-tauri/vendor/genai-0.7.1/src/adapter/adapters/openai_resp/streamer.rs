@@ -439,20 +439,8 @@ impl futures::Stream for OpenAIRespStreamer {
 					})));
 				}
 				None => {
-					if !self.done {
-						self.done = true;
-						let inter_stream_end = InterStreamEnd {
-							captured_usage: self.captured_data.usage.take(),
-							captured_stop_reason: self.captured_data.stop_reason.take().map(StopReason::from),
-							captured_text_content: self.captured_data.content.take(),
-							captured_reasoning_content: self.captured_data.reasoning_content.take(),
-							captured_tool_calls: self.captured_data.tool_calls.take(),
-							captured_thought_signatures: None,
-							captured_thought_blocks: None,
-							captured_response_id: None,
-						};
-						return Poll::Ready(Some(Ok(InterStreamEvent::End(inter_stream_end))));
-					}
+					// Closed before `response.completed`: the answer was cut off.
+					self.done = true;
 					return Poll::Ready(None);
 				}
 			}

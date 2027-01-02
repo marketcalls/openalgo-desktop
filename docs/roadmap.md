@@ -231,7 +231,7 @@ A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) an
 Decided by the maintainer on 2027-01-01: there is no 1.0.17. What was built for it ships in 2.0.0, together with every web pull request merged up to `59a10bb48` (2026-12-31) that the desktop does not have yet.
 
 - **Built for 1.0.17:** orders for Sensex futures at Shoonya and Zebu (#3001), and NSE's freeze limits of January 2027.
-- **Outside the Agent, three web pull requests are left** of the 288 merged since 1 December 2026:
+- **Outside the Agent, three web pull requests were missing** of the 288 merged since 1 December 2026. They are written ([web-sync/sync-2027-01-01.md](web-sync/sync-2027-01-01.md)):
   - The sandbox's margin, reversals and triggered stop-limit orders (#2891), and its contract sizes, crypto prices and quantities, and settlement (#2908).
   - Firstock: seconds charts, OCO orders, live order updates, and fixes to its history and feed (#3009).
 - **The AI Agent**, below.
@@ -296,7 +296,7 @@ This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4
   - An Inbox for what needs the trader, and reports to the alert channels.
   - Talk to your bots from Telegram, WhatsApp, Slack and Discord (#2887).
   - Usage by source and by bot, with a weekly report (#2885).
-- **More:** export and import everything; a backtesting skill; the /charts panel runs the default agent.
+- **More:** export and import everything (built, [web-sync/move-2027-01-01.md](web-sync/move-2027-01-01.md); automations in a file follow with the automations); a backtesting skill; the /charts panel runs the default agent.
 
 #### Part 3: engines
 

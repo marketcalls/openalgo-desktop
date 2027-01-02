@@ -5,8 +5,9 @@
 //! (`crate::cache::TtlCache`, the web's `LockedTTLCache(16, 300 s)`) and a
 //! write clears its entry once it has committed. A channel nobody has
 //! changed uses its defaults: on for Telegram and WhatsApp with every
-//! group, exactly as they alerted before this page existed, and off for a
-//! webhook channel until its webhook is saved.
+//! group of orders, exactly as they alerted before this page existed, and
+//! off for a webhook channel until its webhook is saved. "Needs you" is on
+//! nowhere until the trader ticks it.
 //!
 //! **Writes are serialised per channel and read the stored row.** A change
 //! reads what is saved, applies one field, and writes the whole row back.
@@ -125,7 +126,7 @@ fn state(ctx: &AppState) -> &SettingsState {
 pub fn defaults(channel: ChannelName) -> ChannelSettings {
     ChannelSettings {
         enabled: channel.enabled_by_default(),
-        categories: categories::all_ids().collect(),
+        categories: categories::on_by_default().collect(),
     }
 }
 
@@ -265,14 +266,14 @@ pub fn save_webhook(
     {
         let _writer = state.hold(channel)?;
         let conn = ctx.sqlite.conn()?;
-        let all: Vec<&str> = categories::all_ids().collect();
+        let groups: Vec<&str> = categories::on_by_default().collect();
         store::save_webhook(
             &conn,
             &ctx.security,
             channel.name(),
             url.expose(),
             true,
-            &all,
+            &groups,
             ctx.now(),
         )?;
         state.cache.invalidate(&channel);

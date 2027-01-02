@@ -127,6 +127,12 @@ impl BrokerRuntime {
         *self.order_source.lock()
     }
 
+    /// Test hook: order updates come from `source`, with no feed started.
+    #[cfg(test)]
+    pub(crate) fn pretend_order_source(&self, source: OrderSource) {
+        *self.order_source.lock() = source;
+    }
+
     /// The broker whose session is running, if any.
     pub fn active_broker(&self) -> Option<String> {
         self.active.lock().as_ref().map(|b| b.id().to_string())
@@ -457,14 +463,14 @@ pub fn order_event(u: &OrderUpdate, broker: &str, generation: u64) -> Event {
         symbol: u.symbol.clone(),
         exchange: u.exchange.clone(),
         action: u.action.clone(),
-        quantity: u.quantity,
+        quantity: u.quantity.into(),
         price: u.price,
         trigger_price: u.trigger_price,
         pricetype: u.pricetype.clone(),
         product: u.product.clone(),
         order_status: u.order_status.clone(),
-        filled_quantity: u.filled_quantity,
-        pending_quantity: u.pending_quantity,
+        filled_quantity: u.filled_quantity.into(),
+        pending_quantity: u.pending_quantity.into(),
         average_price: u.average_price,
         rejection_reason: u.rejection_reason.clone(),
         still_working: u.still_working,

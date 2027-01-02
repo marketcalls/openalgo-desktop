@@ -117,6 +117,7 @@ import { useChartWorkspaceCatalog } from '@/hooks/useChartWorkspaceCatalog'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useWorkspaceAutosave } from '@/hooks/useWorkspaceAutosave'
 import { useWorkspaceGridTransition } from '@/hooks/useWorkspaceGridTransition'
+import { PANEL_CHAT_PARAM, readPanelChat } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { LAYOUTS, type LayoutPreset } from '@/lib/chart/layouts'
@@ -1459,6 +1460,18 @@ function TradingWorkspace({ account }: { account: string | null }) {
     handledChartQuery.current = query
     setSearchParams(withoutChartRequest(searchParams), { replace: true })
   })
+  /** A conversation of the agent panel the Inbox's link asked for, until the panel opens it. */
+  const [panelChat, setPanelChat] = useState<number | null>(null)
+  useEffect(() => {
+    const asked = readPanelChat(searchParams)
+    if (asked === null) return
+    setPanelChat(asked)
+    setPanel('agent')
+    const rest = new URLSearchParams(searchParams)
+    rest.delete(PANEL_CHAT_PARAM)
+    setSearchParams(rest, { replace: true })
+  }, [searchParams, setSearchParams])
+  const panelChatOpened = useCallback(() => setPanelChat(null), [])
   const workspaceMenu = (
     <WorkspaceMenu
       {...workspaceCatalog}
@@ -2092,6 +2105,8 @@ function TradingWorkspace({ account }: { account: string | null }) {
                   getChartContext={readChartContext}
                   onChartCommand={applyChartCommands}
                   onCaptureChart={captureChart}
+                  openConversation={panelChat}
+                  onOpened={panelChatOpened}
                 />
               </Suspense>
             )}

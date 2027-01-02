@@ -1,4 +1,5 @@
 import { Navigate, Outlet, useLocation } from 'react-router'
+import { AgentEvents } from '@/components/agent/AgentEvents'
 import { ModeSync } from '@/components/desktop/ModeSync'
 import { UpdateNotice } from '@/components/desktop/UpdateNotice'
 import { SocketProvider } from '@/components/socket/SocketProvider'
@@ -29,6 +30,7 @@ export function FullWidthLayout() {
         <UpdateNotice />
         {/* Desktop: the Live/Analyze mode follows the server's (UI-01). */}
         <ModeSync />
+        <AgentEvents />
       </div>
     </SocketProvider>
   )

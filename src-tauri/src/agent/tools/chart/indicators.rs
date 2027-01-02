@@ -122,8 +122,52 @@ fn checked_id(args: &Map<String, Value>, fix: &str) -> Result<String, ToolOutcom
     ))
 }
 
-/// An indicator's inputs, a JSON object sent as text included
-/// (`_settings`).
+/// The most inputs the chart takes for one indicator, and the longest text one
+/// of them may be (the web's `MAX_SETTINGS` and `MAX_SETTING_CHARS`).
+const MAX_SETTINGS: usize = 16;
+const MAX_SETTING_CHARS: usize = 40;
+
+const SETTINGS_FIX: &str = "Pass up to 16 named inputs, each a number, true or false, or a short text, for example {\"period\": 20}.";
+
+/// An input's name, as the chart knows them: a letter, then up to 31 letters,
+/// digits and underscores.
+fn is_setting_name(name: &str) -> bool {
+    name.len() <= 32
+        && name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// An indicator's inputs as the chart takes them (the web's
+/// `_checked_indicator`, which drops the indicator without a word; here the
+/// model is told).
+fn checked_settings(value: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
+    let refuse = |why: &str| {
+        Err(ToolOutcome::invalid_argument(
+            "settings",
+            why,
+            Some(SETTINGS_FIX),
+        ))
+    };
+    let mut inputs = settings(value)?;
+    if inputs.len() > MAX_SETTINGS {
+        return refuse(&format!("{} inputs are too many", inputs.len()));
+    }
+    if !inputs.keys().all(|name| is_setting_name(name)) {
+        return refuse("one of its inputs has a name no indicator has");
+    }
+    for input in inputs.values_mut() {
+        match input {
+            Value::Object(_) | Value::Array(_) => {
+                return refuse("one of its inputs is a list or an object");
+            }
+            Value::String(text) => *text = text.chars().take(MAX_SETTING_CHARS).collect(),
+            Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        }
+    }
+    Ok(inputs)
+}
+
+/// The inputs as they were sent, a JSON object as text included (`_settings`).
 fn settings(value: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
     match value {
         Some(Value::Object(map)) => Ok(map.clone()),
@@ -163,7 +207,7 @@ pub(super) fn add_chart_indicator(
         args,
         "Pass an id from list_chart_indicators, such as alphatrend. A number such as a period goes in settings, not in the name.",
     )?;
-    let inputs = settings(args.get("settings"))?;
+    let inputs = checked_settings(args.get("settings"))?;
     let command = Command::Indicator {
         action: IndicatorAction::Add,
         id: id.clone(),

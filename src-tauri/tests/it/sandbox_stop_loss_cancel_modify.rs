@@ -117,7 +117,7 @@ async fn a_trigger_pending_sl_m_order_can_be_modified() {
         .modify_order(
             &target,
             ModifyRequest {
-                quantity: Some(20),
+                quantity: Some(20.into()),
                 trigger_price: Some(d("2750")),
                 ..ModifyRequest::default()
             },

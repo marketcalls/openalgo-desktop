@@ -1351,32 +1351,38 @@
 "1024-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "1024-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "1024-x-1536/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "1024-x-1536/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "1536-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "1536-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "babbage-002": {
 "litellm_provider": "text-completion-openai",
@@ -1483,7 +1489,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "chatgpt-image-latest": {
 "litellm_provider": "openai",
@@ -1685,7 +1692,8 @@
 "cache_read_input_token_cost": 1e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-fable-5-1": {
 "litellm_provider": "anthropic",
@@ -1698,7 +1706,8 @@
 "cache_read_input_token_cost": 2.5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-haiku-4-5": {
 "litellm_provider": "anthropic",
@@ -1711,7 +1720,8 @@
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-haiku-4-5-20251001": {
 "litellm_provider": "anthropic",
@@ -1724,7 +1734,8 @@
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-haiku-5-5": {
 "litellm_provider": "anthropic",
@@ -1737,7 +1748,8 @@
 "cache_read_input_token_cost": 1e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-mythos-5": {
 "litellm_provider": "anthropic",
@@ -1750,7 +1762,8 @@
 "cache_read_input_token_cost": 1e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-mythos-5-1": {
 "litellm_provider": "anthropic",
@@ -1763,7 +1776,8 @@
 "cache_read_input_token_cost": 2.5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-mythos-preview": {
 "litellm_provider": "anthropic",
@@ -1776,7 +1790,8 @@
 "cache_read_input_token_cost": 1e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-4-5": {
 "litellm_provider": "anthropic",
@@ -1789,7 +1804,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-4-5-20251101": {
 "litellm_provider": "anthropic",
@@ -1802,7 +1818,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-4-6": {
 "litellm_provider": "anthropic",
@@ -1815,7 +1832,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-4-6-20260205": {
 "litellm_provider": "anthropic",
@@ -1828,7 +1846,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-4-7": {
 "litellm_provider": "anthropic",
@@ -1841,7 +1860,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-4-7-20260416": {
 "litellm_provider": "anthropic",
@@ -1854,7 +1874,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-4-8": {
 "litellm_provider": "anthropic",
@@ -1867,7 +1888,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-5": {
 "litellm_provider": "anthropic",
@@ -1880,7 +1902,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-opus-5-5": {
 "litellm_provider": "anthropic",
@@ -1893,7 +1916,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-sonnet-4-5": {
 "litellm_provider": "anthropic",
@@ -1906,7 +1930,8 @@
 "cache_read_input_token_cost": 3e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-sonnet-4-5-20250929": {
 "litellm_provider": "anthropic",
@@ -1919,7 +1944,8 @@
 "cache_read_input_token_cost": 3e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-sonnet-4-6": {
 "litellm_provider": "anthropic",
@@ -1932,7 +1958,8 @@
 "cache_read_input_token_cost": 3e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-sonnet-5": {
 "litellm_provider": "anthropic",
@@ -1945,7 +1972,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "claude-sonnet-5-5": {
 "litellm_provider": "anthropic",
@@ -1958,7 +1986,8 @@
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "cohere/embed-v4.0": {
 "litellm_provider": "cohere",
@@ -2059,7 +2088,8 @@
 "output_cost_per_token": 1.2e-05,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "computer-use-preview-2025-03-11": {
 "litellm_provider": "openai",
@@ -2071,7 +2101,8 @@
 "output_cost_per_token": 1.2e-05,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "davinci-002": {
 "litellm_provider": "text-completion-openai",
@@ -2093,7 +2124,8 @@
 "cache_read_input_token_cost": 4e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "daybreak-red-latest": {
 "litellm_provider": "openai",
@@ -2106,7 +2138,8 @@
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "deepseek-chat": {
 "litellm_provider": "deepseek",
@@ -5808,7 +5841,8 @@
 "output_cost_per_token": 1.5e-05,
 "cache_read_input_token_cost": 1.875e-06,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "ft:gpt-4o-2024-11-20": {
 "litellm_provider": "openai",
@@ -5818,7 +5852,8 @@
 "max_output_tokens": 16384,
 "input_cost_per_token": 3.75e-06,
 "output_cost_per_token": 1.5e-05,
-"supports_function_calling": true
+"supports_function_calling": true,
+"supports_pdf_input": true
 },
 "ft:gpt-4o-mini-2024-07-18": {
 "litellm_provider": "openai",
@@ -5829,7 +5864,8 @@
 "input_cost_per_token": 3e-07,
 "output_cost_per_token": 1.2e-06,
 "cache_read_input_token_cost": 1.5e-07,
-"supports_function_calling": true
+"supports_function_calling": true,
+"supports_pdf_input": true
 },
 "ft:o4-mini-2025-04-16": {
 "litellm_provider": "openai",
@@ -5937,7 +5973,8 @@
 "cache_read_input_token_cost": 3e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini-flash-latest": {
 "litellm_provider": "gemini",
@@ -5950,7 +5987,8 @@
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini-flash-lite-latest": {
 "litellm_provider": "gemini",
@@ -5963,7 +6001,8 @@
 "cache_read_input_token_cost": 3e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini-pro-latest": {
 "litellm_provider": "gemini",
@@ -5976,7 +6015,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/deep-research-max-preview-04-2026": {
 "litellm_provider": "gemini",
@@ -6009,7 +6049,8 @@
 "input_cost_per_token": 2e-06,
 "output_cost_per_token": 1.2e-05,
 "supports_function_calling": false,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-2.0-flash-exp-image-generation": {
 "litellm_provider": "gemini",
@@ -6043,7 +6084,8 @@
 "cache_read_input_token_cost": 3e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-2.5-flash-image": {
 "litellm_provider": "gemini",
@@ -6056,7 +6098,8 @@
 "cache_read_input_token_cost": 3e-08,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": false
+"supports_reasoning": false,
+"supports_pdf_input": true
 },
 "gemini/gemini-2.5-flash-lite": {
 "litellm_provider": "gemini",
@@ -6069,7 +6112,8 @@
 "cache_read_input_token_cost": 1e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-2.5-flash-native-audio-latest": {
 "litellm_provider": "gemini",
@@ -6122,7 +6166,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-2.5-pro-preview-tts": {
 "litellm_provider": "gemini",
@@ -6147,7 +6192,8 @@
 "cache_read_input_token_cost": 5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3-pro-image": {
 "litellm_provider": "gemini",
@@ -6183,7 +6229,8 @@
 "output_cost_per_token": 3e-06,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.1-flash-image-preview": {
 "litellm_provider": "gemini",
@@ -6208,7 +6255,8 @@
 "cache_read_input_token_cost": 2.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.1-flash-lite-image": {
 "litellm_provider": "gemini",
@@ -6220,7 +6268,8 @@
 "output_cost_per_token": 1.5e-06,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.1-flash-lite-preview": {
 "litellm_provider": "gemini",
@@ -6233,7 +6282,8 @@
 "cache_read_input_token_cost": 2.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.1-flash-live-preview": {
 "litellm_provider": "gemini",
@@ -6268,7 +6318,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.1-pro-preview-customtools": {
 "litellm_provider": "gemini",
@@ -6281,7 +6332,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.5-flash": {
 "litellm_provider": "gemini",
@@ -6294,7 +6346,8 @@
 "cache_read_input_token_cost": 1.5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.5-flash-lite": {
 "litellm_provider": "gemini",
@@ -6307,7 +6360,8 @@
 "cache_read_input_token_cost": 3e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.5-live-translate-preview": {
 "litellm_provider": "gemini",
@@ -6350,7 +6404,8 @@
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.7-flash": {
 "litellm_provider": "gemini",
@@ -6363,7 +6418,8 @@
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.8-flash": {
 "litellm_provider": "gemini",
@@ -6376,7 +6432,8 @@
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-3.8-flash-lite-tts": {
 "litellm_provider": "gemini",
@@ -6433,7 +6490,8 @@
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-embedding-001": {
 "litellm_provider": "gemini",
@@ -6494,7 +6552,8 @@
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-flash-lite-latest": {
 "litellm_provider": "gemini",
@@ -6507,7 +6566,8 @@
 "cache_read_input_token_cost": 3e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-gemma-2-27b-it": {
 "litellm_provider": "gemini",
@@ -6538,7 +6598,8 @@
 "input_cost_per_token": 5e-07,
 "output_cost_per_token": 2e-06,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-nano-banana-2.1": {
 "litellm_provider": "gemini",
@@ -6550,7 +6611,8 @@
 "output_cost_per_token": 7.5e-06,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-omni-1.1-flash": {
 "litellm_provider": "gemini",
@@ -6585,7 +6647,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-robotics-er-2-preview": {
 "litellm_provider": "gemini",
@@ -6598,7 +6661,8 @@
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gemini/gemini-robotics-er-2-streaming-preview": {
 "litellm_provider": "gemini",
@@ -6870,7 +6934,8 @@
 "input_cost_per_token": 1e-05,
 "output_cost_per_token": 3e-05,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4-turbo-2024-04-09": {
 "litellm_provider": "openai",
@@ -6881,7 +6946,8 @@
 "input_cost_per_token": 1e-05,
 "output_cost_per_token": 3e-05,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4.1": {
 "litellm_provider": "openai",
@@ -6893,7 +6959,8 @@
 "output_cost_per_token": 8e-06,
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4.1-2025-04-14": {
 "litellm_provider": "openai",
@@ -6905,7 +6972,8 @@
 "output_cost_per_token": 8e-06,
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4.1-mini": {
 "litellm_provider": "openai",
@@ -6917,7 +6985,8 @@
 "output_cost_per_token": 1.6e-06,
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4.1-mini-2025-04-14": {
 "litellm_provider": "openai",
@@ -6929,7 +6998,8 @@
 "output_cost_per_token": 1.6e-06,
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4.1-nano": {
 "litellm_provider": "openai",
@@ -6941,7 +7011,8 @@
 "output_cost_per_token": 4e-07,
 "cache_read_input_token_cost": 2.5e-08,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4.1-nano-2025-04-14": {
 "litellm_provider": "openai",
@@ -6953,7 +7024,8 @@
 "output_cost_per_token": 4e-07,
 "cache_read_input_token_cost": 2.5e-08,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o": {
 "litellm_provider": "openai",
@@ -6965,7 +7037,8 @@
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-2024-05-13": {
 "litellm_provider": "openai",
@@ -6976,7 +7049,8 @@
 "input_cost_per_token": 5e-06,
 "output_cost_per_token": 1.5e-05,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-2024-08-06": {
 "litellm_provider": "openai",
@@ -6988,7 +7062,8 @@
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-2024-11-20": {
 "litellm_provider": "openai",
@@ -7000,7 +7075,8 @@
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-audio-preview-2024-12-17": {
 "litellm_provider": "openai",
@@ -7032,7 +7108,8 @@
 "output_cost_per_token": 6e-07,
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-mini-2024-07-18": {
 "litellm_provider": "openai",
@@ -7044,7 +7121,8 @@
 "output_cost_per_token": 6e-07,
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-mini-audio-preview-2024-12-17": {
 "litellm_provider": "openai",
@@ -7077,7 +7155,8 @@
 "output_cost_per_token": 6e-07,
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-mini-search-preview-2025-03-11": {
 "litellm_provider": "openai",
@@ -7089,7 +7168,8 @@
 "output_cost_per_token": 6e-07,
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-mini-transcribe": {
 "litellm_provider": "openai",
@@ -7143,7 +7223,8 @@
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-search-preview-2025-03-11": {
 "litellm_provider": "openai",
@@ -7155,7 +7236,8 @@
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-4o-transcribe": {
 "litellm_provider": "openai",
@@ -7184,7 +7266,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-2025-08-07": {
 "litellm_provider": "openai",
@@ -7197,7 +7280,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-chat": {
 "litellm_provider": "openai",
@@ -7210,7 +7294,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-chat-latest": {
 "litellm_provider": "openai",
@@ -7223,7 +7308,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-codex": {
 "litellm_provider": "openai",
@@ -7236,7 +7322,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-mini": {
 "litellm_provider": "openai",
@@ -7249,7 +7336,8 @@
 "cache_read_input_token_cost": 2.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-mini-2025-08-07": {
 "litellm_provider": "openai",
@@ -7262,7 +7350,8 @@
 "cache_read_input_token_cost": 2.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-nano": {
 "litellm_provider": "openai",
@@ -7275,7 +7364,8 @@
 "cache_read_input_token_cost": 5e-09,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-nano-2025-08-07": {
 "litellm_provider": "openai",
@@ -7288,7 +7378,8 @@
 "cache_read_input_token_cost": 5e-09,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-pro": {
 "litellm_provider": "openai",
@@ -7300,7 +7391,8 @@
 "output_cost_per_token": 0.00012,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-pro-2025-10-06": {
 "litellm_provider": "openai",
@@ -7312,7 +7404,8 @@
 "output_cost_per_token": 0.00012,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5-search-api": {
 "litellm_provider": "openai",
@@ -7324,7 +7417,8 @@
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-5-search-api-2025-10-14": {
 "litellm_provider": "openai",
@@ -7336,7 +7430,8 @@
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-5.1": {
 "litellm_provider": "openai",
@@ -7349,7 +7444,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.1-2025-11-13": {
 "litellm_provider": "openai",
@@ -7362,7 +7458,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.1-chat-latest": {
 "litellm_provider": "openai",
@@ -7375,7 +7472,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.1-codex": {
 "litellm_provider": "openai",
@@ -7388,7 +7486,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.1-codex-max": {
 "litellm_provider": "openai",
@@ -7401,7 +7500,8 @@
 "cache_read_input_token_cost": 1.25e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.1-codex-mini": {
 "litellm_provider": "openai",
@@ -7414,7 +7514,8 @@
 "cache_read_input_token_cost": 2.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.2": {
 "litellm_provider": "openai",
@@ -7427,7 +7528,8 @@
 "cache_read_input_token_cost": 1.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.2-2025-12-11": {
 "litellm_provider": "openai",
@@ -7440,7 +7542,8 @@
 "cache_read_input_token_cost": 1.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.2-chat-latest": {
 "litellm_provider": "openai",
@@ -7453,7 +7556,8 @@
 "cache_read_input_token_cost": 1.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.2-codex": {
 "litellm_provider": "openai",
@@ -7466,7 +7570,8 @@
 "cache_read_input_token_cost": 1.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.2-pro": {
 "litellm_provider": "openai",
@@ -7478,7 +7583,8 @@
 "output_cost_per_token": 0.000168,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.2-pro-2025-12-11": {
 "litellm_provider": "openai",
@@ -7490,7 +7596,8 @@
 "output_cost_per_token": 0.000168,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.3-chat-latest": {
 "litellm_provider": "openai",
@@ -7503,7 +7610,8 @@
 "cache_read_input_token_cost": 1.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.3-codex": {
 "litellm_provider": "openai",
@@ -7516,7 +7624,8 @@
 "cache_read_input_token_cost": 1.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4": {
 "litellm_provider": "openai",
@@ -7529,7 +7638,8 @@
 "cache_read_input_token_cost": 2.5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4-2026-03-05": {
 "litellm_provider": "openai",
@@ -7542,7 +7652,8 @@
 "cache_read_input_token_cost": 2.5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4-mini": {
 "litellm_provider": "openai",
@@ -7555,7 +7666,8 @@
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4-mini-2026-03-17": {
 "litellm_provider": "openai",
@@ -7568,7 +7680,8 @@
 "cache_read_input_token_cost": 7.5e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4-nano": {
 "litellm_provider": "openai",
@@ -7581,7 +7694,8 @@
 "cache_read_input_token_cost": 2e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4-nano-2026-03-17": {
 "litellm_provider": "openai",
@@ -7594,7 +7708,8 @@
 "cache_read_input_token_cost": 2e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4-pro": {
 "litellm_provider": "openai",
@@ -7606,7 +7721,8 @@
 "output_cost_per_token": 0.00018,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.4-pro-2026-03-05": {
 "litellm_provider": "openai",
@@ -7618,7 +7734,8 @@
 "output_cost_per_token": 0.00018,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.5": {
 "litellm_provider": "openai",
@@ -7631,7 +7748,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.5-2026-04-23": {
 "litellm_provider": "openai",
@@ -7644,7 +7762,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.5-cyber": {
 "litellm_provider": "openai",
@@ -7672,7 +7791,8 @@
 "output_cost_per_token": 0.00018,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.5-pro-2026-04-23": {
 "litellm_provider": "openai",
@@ -7684,7 +7804,8 @@
 "output_cost_per_token": 0.00018,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.6": {
 "litellm_provider": "openai",
@@ -7697,7 +7818,8 @@
 "cache_read_input_token_cost": 4e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.6-cyber": {
 "litellm_provider": "openai",
@@ -7710,7 +7832,8 @@
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.6-luna": {
 "litellm_provider": "openai",
@@ -7723,7 +7846,8 @@
 "cache_read_input_token_cost": 2e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.6-sol": {
 "litellm_provider": "openai",
@@ -7736,7 +7860,8 @@
 "cache_read_input_token_cost": 4e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-5.6-terra": {
 "litellm_provider": "openai",
@@ -7749,7 +7874,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-6-astra": {
 "litellm_provider": "openai",
@@ -7762,7 +7888,8 @@
 "cache_read_input_token_cost": 1e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-6-luna": {
 "litellm_provider": "openai",
@@ -7775,7 +7902,8 @@
 "cache_read_input_token_cost": 1e-08,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-6-sol": {
 "litellm_provider": "openai",
@@ -7788,7 +7916,8 @@
 "cache_read_input_token_cost": 2e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-6.1-sol": {
 "litellm_provider": "openai",
@@ -7801,7 +7930,8 @@
 "cache_read_input_token_cost": 1e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-audio": {
 "litellm_provider": "openai",
@@ -7886,7 +8016,8 @@
 "cache_read_input_token_cost": 4e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-daybreak-red-latest": {
 "litellm_provider": "openai",
@@ -7899,7 +8030,8 @@
 "cache_read_input_token_cost": 1.25e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "gpt-image-1": {
 "litellm_provider": "openai",
@@ -7919,7 +8051,8 @@
 "input_cost_per_token": 5e-06,
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
@@ -7927,49 +8060,56 @@
 "input_cost_per_token": 5e-06,
 "output_cost_per_token": 1e-05,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-image-2": {
 "litellm_provider": "openai",
 "mode": "image_generation",
 "input_cost_per_token": 5e-06,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-image-2-2026-04-21": {
 "litellm_provider": "openai",
 "mode": "image_generation",
 "input_cost_per_token": 5e-06,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-image-2.5-flare": {
 "litellm_provider": "openai",
 "mode": "image_generation",
 "input_cost_per_token": 5e-06,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-image-2.5-flare-2026-09-08": {
 "litellm_provider": "openai",
 "mode": "image_generation",
 "input_cost_per_token": 5e-06,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-image-2.5-sunburst": {
 "litellm_provider": "openai",
 "mode": "image_generation",
 "input_cost_per_token": 5e-06,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-image-2.5-sunburst-2026-09-08": {
 "litellm_provider": "openai",
 "mode": "image_generation",
 "input_cost_per_token": 5e-06,
 "cache_read_input_token_cost": 1.25e-06,
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "gpt-live-1": {
 "litellm_provider": "openai",
@@ -8200,12 +8340,14 @@
 "high/1024-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "high/1024-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "high/1024-x-1536/gpt-image-1": {
 "litellm_provider": "openai",
@@ -8214,12 +8356,14 @@
 "high/1024-x-1536/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "high/1024-x-1536/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "high/1536-x-1024/gpt-image-1": {
 "litellm_provider": "openai",
@@ -8228,12 +8372,14 @@
 "high/1536-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "high/1536-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "low/1024-x-1024/gpt-image-1": {
 "litellm_provider": "openai",
@@ -8246,12 +8392,14 @@
 "low/1024-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "low/1024-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "low/1024-x-1024/grok-imagine-image-2.0": {
 "litellm_provider": "xai",
@@ -8268,12 +8416,14 @@
 "low/1024-x-1536/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "low/1024-x-1536/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "low/1536-x-1024/gpt-image-1": {
 "litellm_provider": "openai",
@@ -8286,12 +8436,14 @@
 "low/1536-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "low/1536-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "medium/1024-x-1024/gpt-image-1": {
 "litellm_provider": "openai",
@@ -8304,12 +8456,14 @@
 "medium/1024-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "medium/1024-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "medium/1024-x-1536/gpt-image-1": {
 "litellm_provider": "openai",
@@ -8322,12 +8476,14 @@
 "medium/1024-x-1536/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "medium/1024-x-1536/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "medium/1536-x-1024/gpt-image-1": {
 "litellm_provider": "openai",
@@ -8340,12 +8496,14 @@
 "medium/1536-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "medium/1536-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "mistral/codestral-2508": {
 "litellm_provider": "mistral",
@@ -9035,7 +9193,8 @@
 "cache_read_input_token_cost": 7.5e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o1-2024-12-17": {
 "litellm_provider": "openai",
@@ -9048,7 +9207,8 @@
 "cache_read_input_token_cost": 7.5e-06,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o1-pro": {
 "litellm_provider": "openai",
@@ -9060,7 +9220,8 @@
 "output_cost_per_token": 0.0006,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o1-pro-2025-03-19": {
 "litellm_provider": "openai",
@@ -9072,7 +9233,8 @@
 "output_cost_per_token": 0.0006,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o3": {
 "litellm_provider": "openai",
@@ -9085,7 +9247,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o3-2025-04-16": {
 "litellm_provider": "openai",
@@ -9098,7 +9261,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o3-deep-research": {
 "litellm_provider": "openai",
@@ -9111,7 +9275,8 @@
 "cache_read_input_token_cost": 2.5e-06,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o3-deep-research-2025-06-26": {
 "litellm_provider": "openai",
@@ -9124,7 +9289,8 @@
 "cache_read_input_token_cost": 2.5e-06,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o3-mini": {
 "litellm_provider": "openai",
@@ -9162,7 +9328,8 @@
 "output_cost_per_token": 8e-05,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o3-pro-2025-06-10": {
 "litellm_provider": "openai",
@@ -9174,7 +9341,8 @@
 "output_cost_per_token": 8e-05,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o4-mini": {
 "litellm_provider": "openai",
@@ -9187,7 +9355,8 @@
 "cache_read_input_token_cost": 2.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o4-mini-2025-04-16": {
 "litellm_provider": "openai",
@@ -9200,7 +9369,8 @@
 "cache_read_input_token_cost": 2.75e-07,
 "supports_function_calling": true,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o4-mini-deep-research": {
 "litellm_provider": "openai",
@@ -9213,7 +9383,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "o4-mini-deep-research-2025-06-26": {
 "litellm_provider": "openai",
@@ -9226,7 +9397,8 @@
 "cache_read_input_token_cost": 5e-07,
 "supports_function_calling": false,
 "supports_vision": true,
-"supports_reasoning": true
+"supports_reasoning": true,
+"supports_pdf_input": true
 },
 "ollama/codegeex4": {
 "litellm_provider": "ollama",
@@ -10354,32 +10526,38 @@
 "standard/1024-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "standard/1024-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "standard/1024-x-1536/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "standard/1024-x-1536/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "standard/1536-x-1024/gpt-image-1.5": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "standard/1536-x-1024/gpt-image-1.5-2025-12-16": {
 "litellm_provider": "openai",
 "mode": "image_generation",
-"supports_vision": true
+"supports_vision": true,
+"supports_pdf_input": true
 },
 "text-embedding-3-large": {
 "litellm_provider": "openai",

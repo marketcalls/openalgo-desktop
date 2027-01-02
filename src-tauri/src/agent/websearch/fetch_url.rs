@@ -15,8 +15,10 @@
 //! spellings, a few bits a call. A fetched page returns no links, so a
 //! page cannot add to what is accepted.
 //!
-//! The provider fetches the page from its own network; the desktop
-//! connects only to the provider. Refused even when the trader typed it: a
+//! A provider fetches the page from its own network, and the desktop
+//! connects only to the provider; a page none of them reads is read from this
+//! computer, where the connection has a guard of its own (`page_reader`).
+//! Refused even when the trader typed it: a
 //! scheme other than http and https, an address carrying a login, a port
 //! other than 80 and 443 (the app's own ports among them), and a host that
 //! can only mean a private service (a name with no dot, `localhost`,
@@ -45,6 +47,8 @@
 //!   a leading control character, so a search's URL holding one matched a
 //!   clean request and went out as returned.
 
+use crate::agent::outbound::place::is_local_name;
+use crate::agent::reordering::can_hide;
 use crate::agent::words::{printable, split, strip_edges};
 use crate::flow::nodes::http::guard::{is_refused, same_host};
 use crate::flow::nodes::http::url::{urlsplit, Split};
@@ -138,8 +142,7 @@ fn blocked_host(host: &str) -> Option<&'static str> {
     if host.is_empty() || (!host.contains('.') && !host.contains(':')) {
         return Some(NO_HOST);
     }
-    let local = [".local", ".localhost", ".internal", ".lan"];
-    if host == "localhost" || local.iter().any(|s| host.ends_with(s)) {
+    if is_local_name(host) {
         return Some("it is a local address");
     }
     match host.trim_matches(['[', ']']).parse::<IpAddr>() {
@@ -167,7 +170,7 @@ fn not_fetched(why: &str) -> String {
 /// A character no page address carries as text: white space, a control
 /// character, or one that is invisible when shown.
 fn unseen(c: char) -> bool {
-    c.is_whitespace() || !printable(c)
+    c.is_whitespace() || !printable(c) || can_hide(c)
 }
 
 /// The checks every address passes, the one asked for and the one sent:

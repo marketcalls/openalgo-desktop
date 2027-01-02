@@ -640,9 +640,7 @@ impl AppState {
         crate::services::request_budget_service::start(ctx);
         crate::agent::start(ctx);
         // Analyzer mode survives restarts: resume the sandbox engine.
-        if ctx.sqlite.get_analyze_mode().unwrap_or(false) {
-            crate::services::analyzer_service::AnalyzerService::spawn_resume(ctx);
-        }
+        crate::services::analyzer_service::AnalyzerService::resume(ctx);
     }
 
     /// Open the data folder as version `version` of the app (REL-02):
@@ -703,6 +701,12 @@ impl AppState {
         self.blocking_work.spawn_blocking(move || work(&ctx)).await
     }
 
+    /// How many pieces of work the blocking pool has.
+    #[cfg(test)]
+    pub(crate) fn blocking_count(&self) -> usize {
+        self.blocking_work.len()
+    }
+
     /// The context as an `Arc` (for work that outlives a call).
     pub fn arc(&self) -> Option<Arc<Self>> {
         self.me.upgrade()
@@ -724,6 +728,7 @@ impl AppState {
             self.reconciler.finish(deadline),
             self.trading.runner.finish(deadline),
             self.chartink.finish(deadline),
+            self.agent.finish(deadline),
         );
         // The scalping stops protect until here; now the exits on their way
         // are sent and recorded, and none begins any more.
@@ -736,6 +741,7 @@ impl AppState {
             .await;
         self.reconciler.stop();
         self.messaging.shutdown().await;
+        self.agent.close_chat_apps().await;
         self.trading.shutdown().await;
         self.strategy.shutdown().await;
         self.scalping.shutdown().await;
@@ -764,7 +770,7 @@ impl AppState {
     /// first pass at start (`agent::start`, closing the runs the last quit
     /// left open) was still on the pool in 3 of 60 loaded runs of
     /// `upgrade_from_previous_build_keeps_every_secret_readable`.
-    async fn drain_blocking_work(&self) {
+    pub(crate) async fn drain_blocking_work(&self) {
         self.blocking_work.close();
         if tokio::time::timeout(BLOCKING_DRAIN, self.blocking_work.wait())
             .await

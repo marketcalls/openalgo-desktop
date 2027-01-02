@@ -528,6 +528,13 @@ impl TelegramService {
         Self::config(ctx).map(|c| c.is_active).unwrap_or(false)
     }
 
+    /// The bot's token while the trader has the bot on and the keys are
+    /// unlocked.
+    pub(crate) fn token_while_on(ctx: &AppState) -> Option<Secret> {
+        let config = Self::config(ctx).ok().filter(|c| c.is_active)?;
+        config.token
+    }
+
     /// Web `send_alert_sync`: Markdown, retried as plain text when Telegram
     /// cannot parse it; queued in `notification_queue` when it fails. Sent
     /// in its turn under the Rate Limit setting (`pacing`).
@@ -611,7 +618,7 @@ impl TelegramService {
     /// The linked Telegram account an alert goes to: only while the bot is
     /// started (web issue #1577), and only to the account's linked user
     /// with notifications on.
-    fn alert_recipient(ctx: &AppState) -> Option<i64> {
+    pub(crate) fn alert_recipient(ctx: &AppState) -> Option<i64> {
         if !Self::is_bot_active(ctx) {
             tracing::debug!("Telegram bot is stopped; skipping alert");
             return None;

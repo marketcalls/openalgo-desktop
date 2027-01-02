@@ -12,10 +12,20 @@
 //! the call, the reason, the arguments that look wrong, and whether a retry
 //! is worth it. Write tools (the orders lane) read [`ServiceReply`]
 //! themselves: a placement whose answer was lost may have been placed.
+//!
+//! SECURITY: a bot whose account tools are off reads the account through no
+//! other tool either. Every call names its endpoint, and one that is not
+//! known to say nothing of the account ([`SAYS_NOTHING_OF_THE_ACCOUNT`]) is
+//! refused here, before it is sent. What an order is checked against is read
+//! all the same ([`ToolCtx::order_check`]): the trader let that bot order,
+//! and an order that is not checked is the worse failure.
 
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
+use crate::agent::tools::account::account_allowed;
 use crate::mcp::dispatch::{self, Raw, Transport};
+use crate::services::options_service::GapsAsNull;
 use crate::services::order_service::ClosesPosition;
+use crate::services::sandbox_only::SandboxOnly;
 use axum::body::Body;
 use axum::http::Request;
 use regex::Regex;
@@ -44,6 +54,36 @@ pub fn busy_message(label: &str) -> String {
     )
 }
 
+/// The endpoints any tool may ask, whatever its bot may read: prices and
+/// contracts, and the order writes, which have their own switch and approval.
+/// Any other answers with what the trader holds or did, as far as this file
+/// knows, and is the account's.
+const SAYS_NOTHING_OF_THE_ACCOUNT: [&str; 19] = [
+    "ping",
+    "quotes",
+    "multiquotes",
+    "depth",
+    "history",
+    "intervals",
+    "symbol",
+    "search",
+    "expiry",
+    "optionsymbol",
+    "optionchain",
+    "optiongreeks",
+    "syntheticfuture",
+    "placeorder",
+    "placesmartorder",
+    "modifyorder",
+    "cancelorder",
+    "cancelallorder",
+    "closeposition",
+];
+
+/// What a tool is told instead of the account; its first sentence is also
+/// what a card says of the part it could not fill.
+pub const ACCOUNT_OFF: &str = "This bot has its account tools off, so the account is not read. Do not retry: only the trader turns them on, in this bot's settings, Tools.";
+
 /// What `/api/v1` answered, or why nothing came back.
 #[derive(Debug, Clone)]
 pub enum ServiceReply {
@@ -53,6 +93,8 @@ pub enum ServiceReply {
         outcome_unknown: bool,
     },
     NoAnswer(Transport),
+    /// It was not asked: the run's bot does not read the account.
+    AccountOff,
 }
 
 impl ServiceReply {
@@ -69,8 +111,38 @@ impl ServiceReply {
 }
 
 impl ToolCtx {
+    /// Whether the run's bot may be told what `endpoint` answers.
+    fn may_ask(&self, endpoint: &str) -> bool {
+        account_allowed(&self.scope) || SAYS_NOTHING_OF_THE_ACCOUNT.contains(&endpoint)
+    }
+
     /// POST `/api/v1/<endpoint>` with `payload` and the run's key.
     pub async fn api_post(
+        &self,
+        endpoint: &str,
+        payload: Map<String, Value>,
+        timeout: Duration,
+    ) -> ServiceReply {
+        if !self.may_ask(endpoint) {
+            return ServiceReply::AccountOff;
+        }
+        self.post(endpoint, payload, timeout).await
+    }
+
+    /// [`Self::api_post`] for what an order is checked against before it is
+    /// sent, also for a bot that does not read the account: its funds, the
+    /// position it changes and the order it modifies. For the order tools
+    /// alone, each call of which the trader approves.
+    pub(in crate::agent::tools) async fn order_check(
+        &self,
+        endpoint: &str,
+        payload: Map<String, Value>,
+        timeout: Duration,
+    ) -> ServiceReply {
+        self.post(endpoint, payload, timeout).await
+    }
+
+    async fn post(
         &self,
         endpoint: &str,
         payload: Map<String, Value>,
@@ -96,13 +168,37 @@ impl ToolCtx {
         self.send(marked, timeout).await
     }
 
+    /// Every platform call of a tool leaves here. A stopped answer (Stop, a
+    /// deleted chat, the end of the session that asked for it, a quit) sends
+    /// nothing more, however far its tool is: an approved order whose checks
+    /// were still going on is not placed. Everything a bot that trades in
+    /// the sandbox sends is marked here, so none of it can reach the broker's
+    /// account.
     async fn send(&self, req: Result<Request<Body>, Transport>, timeout: Duration) -> ServiceReply {
+        if self.cancel.is_cancelled() {
+            return ServiceReply::NoAnswer(Transport::NotSent);
+        }
         match req {
-            Ok(req) => ServiceReply::from_raw(
-                dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await,
-            ),
+            Ok(mut req) => {
+                if self.scope.sandbox_only {
+                    req.extensions_mut().insert(SandboxOnly);
+                }
+                ServiceReply::from_raw(
+                    dispatch::run_as(&self.app, AGENT_CALLER, req, timeout).await,
+                )
+            }
             Err(t) => ServiceReply::NoAnswer(t),
         }
+    }
+
+    /// Whether what this run sends now goes to the sandbox: always for a bot
+    /// that trades there, else analyzer mode as it stands (the trader may
+    /// have moved it since the run started).
+    pub(crate) fn sandbox_now(&self) -> crate::error::Result<bool> {
+        if self.scope.sandbox_only {
+            return Ok(true);
+        }
+        self.app.sqlite.get_analyze_mode()
     }
 
     /// GET `/api/v1/<endpoint>?<query>` with the run's key.
@@ -112,6 +208,9 @@ impl ToolCtx {
         query: &[(&str, &str)],
         timeout: Duration,
     ) -> ServiceReply {
+        if !self.may_ask(endpoint) {
+            return ServiceReply::AccountOff;
+        }
         let req = dispatch::get_request(self.api_key.expose(), endpoint, query);
         self.send(req, timeout).await
     }
@@ -129,6 +228,21 @@ impl ToolCtx {
             self.api_post(endpoint, payload, SERVICE_TIMEOUT).await,
         )
     }
+
+    /// The option chain, with null for what the broker did not send: the
+    /// public answer has the web's zero there, and a missing open interest
+    /// read as zero passes for a quiet strike.
+    pub async fn chain_read(&self, payload: Map<String, Value>) -> Result<Value, ToolOutcome> {
+        let req = dispatch::post_request(self.api_key.expose(), "optionchain", payload);
+        let marked = req.map(|mut req| {
+            req.extensions_mut().insert(GapsAsNull);
+            req
+        });
+        unwrap(
+            "option_chain_service.get_option_chain",
+            self.send(marked, SERVICE_TIMEOUT).await,
+        )
+    }
 }
 
 /// The payload of a successful reply, or the correction the model reads
@@ -136,6 +250,7 @@ impl ToolCtx {
 pub fn unwrap(label: &str, reply: ServiceReply) -> Result<Value, ToolOutcome> {
     match reply {
         ServiceReply::NoAnswer(_) => Err(ToolOutcome::Retry(busy_message(label))),
+        ServiceReply::AccountOff => Err(ToolOutcome::Retry(ACCOUNT_OFF.into())),
         ServiceReply::Answered { status, body, .. } => {
             let failed = !(200..300).contains(&status)
                 || body
@@ -432,6 +547,82 @@ mod tests {
             "{:?}",
             reply
         );
+    }
+
+    /// A bot whose account tools are off is refused every endpoint but those
+    /// known to say nothing of the account, one added later included, and
+    /// nothing is sent; what an order is checked against is read.
+    #[tokio::test]
+    async fn the_account_is_read_only_by_a_bot_that_has_its_tools() {
+        use crate::agent::tools::testkit::Kit;
+        let kit = Kit::new();
+        let ctx = kit.ctx_without_account();
+        for endpoint in [
+            "funds",
+            "positionbook",
+            "holdings",
+            "orderbook",
+            "tradebook",
+            "orderstatus",
+            "openposition",
+            "gttorderbook",
+            "pnl/symbols",
+            "strategy/list",
+            "margin",
+            "added_later",
+        ] {
+            let posted = ctx.api_post(endpoint, Map::new(), SERVICE_TIMEOUT).await;
+            let got = ctx.api_get(endpoint, &[], SERVICE_TIMEOUT).await;
+            for reply in [posted, got] {
+                assert!(
+                    matches!(reply, ServiceReply::AccountOff),
+                    "{}: {:?}",
+                    endpoint,
+                    reply
+                );
+            }
+        }
+        let refused = ctx
+            .service_read("funds_service.get_funds", "funds", Map::new())
+            .await;
+        assert_eq!(refused, Err(ToolOutcome::Retry(ACCOUNT_OFF.into())));
+        assert!(kit.account_calls().is_empty());
+        for endpoint in SAYS_NOTHING_OF_THE_ACCOUNT {
+            assert!(ctx.may_ask(endpoint), "{}", endpoint);
+        }
+        let checked = ctx.order_check("funds", Map::new(), SERVICE_TIMEOUT).await;
+        assert!(unwrap("funds", checked).is_ok());
+        assert_eq!(kit.account_calls().len(), 1);
+        let its_own = kit.ctx(crate::agent::contract::tool::Surface::Chat);
+        let read = its_own
+            .service_read("funds_service.get_funds", "funds", Map::new())
+            .await;
+        assert!(read.is_ok(), "{:?}", read);
+    }
+
+    /// The last guard of an approved order: a stopped answer (here, one
+    /// whose session ended while its tool checked the order) sends nothing.
+    #[tokio::test]
+    async fn a_stopped_answer_sends_nothing_more() {
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        let ctx = crate::agent::tools::testing::ctx(
+            t.ctx.clone(),
+            crate::agent::contract::tool::Surface::Chat,
+            Default::default(),
+        );
+        ctx.cancel.cancel();
+        for reply in [
+            ctx.api_post("placeorder", Map::new(), SERVICE_TIMEOUT)
+                .await,
+            ctx.api_square_off(Map::new(), SERVICE_TIMEOUT).await,
+        ] {
+            assert!(
+                matches!(reply, ServiceReply::NoAnswer(Transport::NotSent)),
+                "{:?}",
+                reply
+            );
+        }
     }
 
     /// The Agent is its own caller: not MCP, not the tunnel's shared

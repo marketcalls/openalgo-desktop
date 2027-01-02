@@ -22,7 +22,9 @@
  *   `<img>` tags. An image URL is an exfiltration channel: a model steered by
  *   injected content embeds a secret in a URL and the browser fetches it to
  *   the attacker's host without anybody clicking anything. This module feeds
- *   tool output back into the context, so it is exposed to exactly that.
+ *   tool output back into the context, so it is exposed to exactly that. The
+ *   images and videos a connector made are shown by `MediaItems` instead, from
+ *   this server only, and never from an address in the model's text.
  *
  * Streaming, and why the fence matters
  * ------------------------------------
@@ -53,20 +55,38 @@ import { ChevronRight } from 'lucide-react'
 import { type ComponentProps, Fragment, memo, useCallback, useMemo, useState } from 'react'
 import Markdown, { type Components, type ExtraProps } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import type { ConfirmRequirement } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
-import { isSaveTool, shownWhole } from '@/lib/agent/saves'
+import { failedActions } from '@/lib/agent/failedActions'
+import { type BotLook, BUILTIN_LOOK } from '@/lib/agent/mascot/look'
+import { turnMedia } from '@/lib/agent/media'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
+import { userBubbleStyle } from '@/lib/agent/userBubble'
+import { ViewHostContext } from '@/lib/agent/viewHost'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
+import {
+  AnswerCell,
+  AnswerHeaderCell,
+  AnswerLinks,
+  AnswerTable,
+  AnswerTableBody,
+  AnswerTableHead,
+  AnswerTableRow,
+} from './AnswerTable'
+import { lacksDetails, placesOrders, WaitingCalls } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
+import { CompactionDivider } from './CompactionNote'
+import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
-import { OrderApproval } from './OrderApproval'
-import { SaveRequest } from './SaveRequest'
-import { ToolTimeline } from './ToolTimeline'
+import { ExactTimeLine, useExactTime } from './MessageTime'
+import { OpeningLine } from './OpeningLine'
+import { QuestionCard } from './QuestionCard'
+import { ReportCaption } from './ReportCaption'
+import { McpAppCards, ToolTimeline } from './ToolTimeline'
+import { TurnStatusLine } from './TurnStatusLine'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
 
@@ -110,11 +130,12 @@ const MARKDOWN_COMPONENTS: Components = {
       {children}
     </a>
   ),
-  table: ({ children }) => (
-    <div className="my-3 overflow-x-auto rounded-md border border-border">
-      <table className="w-full text-xs">{children}</table>
-    </div>
-  ),
+  table: AnswerTable,
+  thead: AnswerTableHead,
+  tbody: AnswerTableBody,
+  tr: AnswerTableRow,
+  th: AnswerHeaderCell,
+  td: AnswerCell,
 }
 
 const PROSE_CLASSES = cn(
@@ -130,10 +151,7 @@ const PROSE_CLASSES = cn(
   '[&_h4]:mt-4 [&_h4]:mb-2 [&_h4]:text-sm [&_h4]:font-semibold',
   '[&_strong]:font-semibold [&_em]:italic',
   '[&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:text-muted-foreground',
-  '[&_hr]:my-4 [&_hr]:border-border',
-  '[&_th]:border-b [&_th]:border-border [&_th]:bg-muted/50 [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-medium',
-  '[&_td]:border-b [&_td]:border-border [&_td]:px-2 [&_td]:py-1',
-  '[&_tr:last-child_td]:border-b-0'
+  '[&_hr]:my-4 [&_hr]:border-border'
 )
 
 /**
@@ -144,9 +162,11 @@ const Prose = memo(function Prose({ text }: { text: string }) {
   if (!text) return null
   return (
     <div className={PROSE_CLASSES}>
-      <Markdown remarkPlugins={[remarkGfm]} skipHtml components={MARKDOWN_COMPONENTS}>
-        {text}
-      </Markdown>
+      <AnswerLinks text={text}>
+        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={MARKDOWN_COMPONENTS}>
+          {text}
+        </Markdown>
+      </AnswerLinks>
     </div>
   )
 })
@@ -219,16 +239,32 @@ export function splitAtOpenFence(text: string): FenceSplit {
 // Interleaving the visualizations with the prose
 // ---------------------------------------------------------------------------
 
-/** One prose run and the visualization that follows it, if any. */
-interface TurnPart {
+/** Where the finished prose is cut, and what goes there; null is a bare cut. */
+interface TurnBlock {
   key: string
-  /** Finished markdown. Empty when two blocks arrived with nothing between. */
-  text: string
+  at: number
   viz: AgentVizItem | null
 }
 
+/** One prose run and the visualization that follows it, if any. */
+interface TurnPart extends Omit<TurnBlock, 'at'> {
+  /** Finished markdown. Empty when two blocks arrived with nothing between. */
+  text: string
+}
+
 /**
- * Cut the finished prose at each visualization's anchor.
+ * The blocks with a bare cut wherever a tool step began inside the prose, so
+ * what the bot said before a step and after it stand as two messages.
+ */
+function withStepCuts(blocks: TurnBlock[], steps: readonly number[], length: number): TurnBlock[] {
+  const inside = [...new Set(steps)].filter((at) => at > 0 && at < length)
+  if (inside.length === 0) return blocks
+  const cuts = inside.map((at) => ({ key: `step-${at}`, at, viz: null }))
+  return [...blocks, ...cuts].sort((a, b) => a.at - b.at)
+}
+
+/**
+ * Cut the finished prose at each visualization's anchor and at each tool step.
  *
  * The anchors are non-decreasing because prose only grows, but they are read
  * off the wire, so each one is clamped forward to the previous cut and back to
@@ -237,21 +273,28 @@ interface TurnPart {
  *
  * @param prose - The finished markdown, before any unterminated fence.
  * @param viz - The turn's visualizations, in arrival order.
+ * @param steps - Where each tool step began in the prose.
  * @returns The parts, in render order. Each prose run keeps a stable key, so
  *   a flush that appended one token re-parses the tail and nothing else.
  */
-export function splitByViz(prose: string, viz: readonly AgentVizItem[]): TurnPart[] {
-  if (viz.length === 0) {
+export function splitTurn(
+  prose: string,
+  viz: readonly AgentVizItem[],
+  steps: readonly number[] = []
+): TurnPart[] {
+  const drawn = viz.map((item, index) => ({ key: `viz-${index}`, at: item.at, viz: item }))
+  const blocks = withStepCuts(drawn, steps, prose.length)
+  if (blocks.length === 0) {
     return prose ? [{ key: 'prose-0', text: prose, viz: null }] : []
   }
 
   const parts: TurnPart[] = []
   let cursor = 0
-  viz.forEach((item, index) => {
-    const at = Math.min(Math.max(item.at, cursor), prose.length)
-    parts.push({ key: `viz-${index}`, text: prose.slice(cursor, at), viz: item })
+  for (const block of blocks) {
+    const at = Math.min(Math.max(block.at, cursor), prose.length)
+    parts.push({ key: block.key, text: prose.slice(cursor, at), viz: block.viz })
     cursor = at
-  })
+  }
 
   const tail = prose.slice(cursor)
   if (tail) parts.push({ key: 'prose-tail', text: tail, viz: null })
@@ -261,19 +304,6 @@ export function splitByViz(prose: string, viz: readonly AgentVizItem[]): TurnPar
 // ---------------------------------------------------------------------------
 // Turn parts
 // ---------------------------------------------------------------------------
-
-function ThinkingIndicator() {
-  return (
-    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
-      <span className="flex gap-1" aria-hidden>
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:200ms]" />
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted-foreground/70 [animation-delay:400ms]" />
-      </span>
-      <span>Thinking</span>
-    </div>
-  )
-}
 
 function Reasoning({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
@@ -341,10 +371,12 @@ function PendingConfirm({
   pending,
   onConfirm,
   busy,
+  sandboxBot,
 }: {
   pending: NonNullable<AgentMessage['pending']>
   onConfirm: (decisions: Record<string, boolean>) => void
   busy: boolean
+  sandboxBot: boolean
 }) {
   const decide = useCallback(
     (approved: boolean) => {
@@ -357,53 +389,28 @@ function PendingConfirm({
     [onConfirm, pending.requirements]
   )
 
-  // A call missing a required argument would be approved as an order with no
-  // symbol or quantity, and refused by the tool only after the approval. The
-  // server names what is missing from the tool's own signature, so a tool that
-  // takes no arguments at all (cancel every order, close every position) is
-  // not mistaken for one whose details were lost.
-  // A save says on its own card what it could not show.
-  const missing = pending.requirements
-    .filter((requirement) => !isSaveTool(requirement.tool_name))
-    .flatMap((requirement: ConfirmRequirement) => requirement.missing ?? [])
-  const incomplete =
-    missing.length > 0 ||
-    pending.requirements.some(
-      ({ tool_name, args, missing }) =>
-        isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])
-    )
+  const incomplete = lacksDetails(pending.requirements)
+
+  // The run was bound to the sandbox, or its bot was moved there since: the
+  // server sends the order there either way.
+  const toSandbox = pending.paper || sandboxBot
 
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/60 bg-amber-50 p-3 dark:border-amber-600/60 dark:bg-amber-950/40">
       <p className="text-xs font-medium text-amber-900 dark:text-amber-200">
         This turn is waiting for your approval.
       </p>
-      <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) =>
-          isSaveTool(requirement.tool_name) ? (
-            <SaveRequest
-              key={requirement.id || requirement.tool_call_id}
-              tool={requirement.tool_name}
-              args={requirement.args ?? {}}
-              missing={requirement.missing ?? []}
-            />
-          ) : (
-            <li
-              key={requirement.id || requirement.tool_call_id}
-              className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
-            >
-              {/* Desktop (D-047): the order in a trader's words, not the tool name and JSON. */}
-              <OrderApproval requirement={requirement} runId={pending.runId} />
-            </li>
-          )
-        )}
-      </ul>
-      {missing.length > 0 && (
+      {toSandbox && placesOrders(pending.requirements) && (
         <p className="text-xs text-amber-900 dark:text-amber-200">
-          Some details did not arrive ({missing.join(', ')}), so this cannot be approved. Reject it
-          and ask again.
+          This bot trades in the sandbox. What you approve goes there, not to your broker.
         </p>
       )}
+      <WaitingCalls calls={pending.requirements} runId={pending.runId} toSandbox={toSandbox} />
+      {pending.level ? (
+        <p className="text-xs text-muted-foreground" data-approval-level>
+          Approval level: {pending.level}
+        </p>
+      ) : null}
       {/* Desktop: the card arrives on the stream's confirm frame, a moment
           before the turn stops running, and `confirm` ignores a decision
           while a turn runs. Both buttons wait for it, so a click is never
@@ -441,8 +448,31 @@ export interface MessageProps {
   onEdit?: (messageId: string, text: string) => void
   /** Ask the last question again. Offered on a turn that failed. */
   onRetry?: () => void
+  /**
+   * Answer this turn's questions with the trader's next message. Offered only
+   * on the newest message, so a card nothing has been said after.
+   */
+  onAnswer?: (text: string) => void
+  /** Undo this fresh start. Offered only while no message follows it. */
+  onUndoFreshStart?: (dividerId: string) => void
   /** True while any turn is streaming. Editing mid-run would race the answer. */
   busy?: boolean
+  /** Whether the turn's tokens and cost show under it: the `show_usage` agent setting. */
+  showUsage?: boolean
+  /**
+   * Whether the turn's tool steps and reasoning show: the `show_tool_calls`
+   * agent setting. Off, the turn shows its live status line and its answer;
+   * approvals, questions, charts, errors and failed actions show either way.
+   */
+  showToolCalls?: boolean
+  /** Whether the trader's own message wears the bot's colour: `color_user_bubbles`. */
+  colorBubble?: boolean
+  /** The chat's bot trades in the sandbox, so an order waiting here goes there. */
+  sandboxBot?: boolean
+  /** The chat the turn is in, for a card that reads again. Null until it is saved. */
+  conversationId?: number | null
+  /** What the chat's bot looks like, for the line under a running answer. */
+  look?: BotLook
   className?: string
 }
 
@@ -456,18 +486,61 @@ export const Message = memo(function Message({
   onConfirm,
   onEdit,
   onRetry,
+  onAnswer,
+  onUndoFreshStart,
   busy = false,
+  showUsage = false,
+  showToolCalls = true,
+  colorBubble = false,
+  sandboxBot = false,
+  conversationId = null,
+  look = BUILTIN_LOOK,
   className,
 }: MessageProps) {
   const [editing, setEditing] = useState(false)
+  const time = useExactTime(message.at)
   const split = useMemo(
     () => (message.role === 'assistant' ? splitAtOpenFence(message.content) : null),
     [message.role, message.content]
   )
-  const parts = useMemo(
-    () => splitByViz(split?.closed ?? '', message.viz),
-    [split?.closed, message.viz]
+  const steps = useMemo(
+    () => message.tools.flatMap((tool) => (typeof tool.at === 'number' ? [tool.at] : [])),
+    [message.tools]
   )
+  const parts = useMemo(
+    () => splitTurn(split?.closed ?? '', message.viz, steps),
+    [split?.closed, message.viz, steps]
+  )
+  const media = useMemo(() => turnMedia(message.tools), [message.tools])
+  const host = useMemo(() => ({ conversationId }), [conversationId])
+  const failed = useMemo(
+    () => failedActions(message.tools, message.streaming),
+    [message.tools, message.streaming]
+  )
+
+  if (message.compaction) {
+    return (
+      <CompactionDivider
+        id={message.id}
+        summary={message.compaction.summary}
+        by={message.compaction.by}
+        onUndo={onUndoFreshStart}
+        className={className}
+      />
+    )
+  }
+
+  if (message.role === 'user' && message.origin) {
+    return (
+      <OpeningLine
+        id={message.id}
+        origin={message.origin}
+        content={message.content}
+        time={time}
+        className={className}
+      />
+    )
+  }
 
   if (message.role === 'user') {
     if (editing && onEdit) {
@@ -492,6 +565,7 @@ export const Message = memo(function Message({
       <div
         className={cn('group flex flex-col items-end gap-1', className)}
         data-message-id={message.id}
+        {...time.props}
       >
         {/* Above the bubble, because a file is context for the question rather
             than part of it. There is no image to show: the server records what
@@ -508,9 +582,27 @@ export const Message = memo(function Message({
             ))}
           </div>
         )}
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words text-primary-foreground">
+        <div
+          className={cn(
+            'max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words',
+            !colorBubble && 'bg-primary text-primary-foreground'
+          )}
+          style={colorBubble ? userBubbleStyle(look.color) : undefined}
+          data-testid="user-bubble"
+        >
           {message.content}
+          {message.sentMidTurn && (
+            <div
+              className={cn(
+                'mt-1 text-xs leading-4',
+                colorBubble ? 'opacity-90' : 'text-primary-foreground/75'
+              )}
+            >
+              sent mid-turn
+            </div>
+          )}
         </div>
+        <ExactTimeLine text={time.shown} />
         <MessageActions
           text={message.content}
           onEdit={onEdit ? () => setEditing(true) : undefined}
@@ -520,35 +612,83 @@ export const Message = memo(function Message({
     )
   }
 
-  const empty =
-    !message.content && !message.reasoning && message.tools.length === 0 && message.viz.length === 0
-
   return (
-    <div className={cn('group space-y-3', className)} data-message-id={message.id}>
-      {message.reasoning && <Reasoning text={message.reasoning} />}
-      {message.tools.length > 0 && <ToolTimeline tools={message.tools} />}
+    <div className={cn('group space-y-3', className)} data-message-id={message.id} {...time.props}>
+      <ReportCaption report={message.report} />
+      {showToolCalls && message.reasoning && <Reasoning text={message.reasoning} />}
+      <ViewHostContext.Provider value={host}>
+        {showToolCalls && message.tools.length > 0 && (
+          <ToolTimeline
+            tools={message.tools}
+            live={message.streaming}
+            textLength={message.content.length}
+          />
+        )}
+        {!showToolCalls && (
+          <McpAppCards
+            tools={message.tools}
+            live={message.streaming}
+            textLength={message.content.length}
+          />
+        )}
+      </ViewHostContext.Provider>
       {/* Fragments, not wrappers: the turn's `space-y-3` spaces DOM children,
           so a div per part would move every gap one level down. */}
       {parts.map((part) => (
         <Fragment key={part.key}>
           {part.text ? <Prose text={part.text} /> : null}
-          {part.viz ? <VizBlock item={part.viz} streaming={message.streaming} /> : null}
+          {part.viz ? (
+            <VizBlock
+              item={part.viz}
+              streaming={message.streaming}
+              conversationId={conversationId}
+            />
+          ) : null}
         </Fragment>
       ))}
       {split?.hasOpenFence && (
         <CodeArtifact code={split.openCode} language={split.openLanguage} streaming />
       )}
-      {message.streaming && empty && <ThinkingIndicator />}
+      {/* Desktop: also when the steps show, where a refused order says only
+          that it failed until it is opened. */}
+      <MediaItems items={media} />
+      {failed.map((item) => (
+        <p
+          key={item.id}
+          className={cn(
+            'rounded-md border px-2.5 py-1.5 text-xs leading-relaxed',
+            NOTICE_CLASSES.error
+          )}
+          data-testid="failed-action"
+        >
+          {item.text}
+        </p>
+      ))}
+      {message.streaming && <TurnStatusLine answerId={message.id} look={look} />}
       <Notices notices={message.notices} />
+      {message.questions.map((set) => (
+        <QuestionCard key={set.id} set={set} onAnswer={onAnswer} />
+      ))}
       {message.pending && onConfirm && (
-        <PendingConfirm pending={message.pending} onConfirm={onConfirm} busy={busy} />
+        <PendingConfirm
+          pending={message.pending}
+          onConfirm={onConfirm}
+          busy={busy}
+          sandboxBot={sandboxBot}
+        />
       )}
-      {message.usage && <UsageBadge usage={message.usage} />}
+      {message.quickModel && (
+        <p className="text-xs text-muted-foreground" data-testid="quick-model-note">
+          Answered by the quick model, {message.quickModel}
+        </p>
+      )}
+      {showUsage && message.usage && <UsageBadge usage={message.usage} />}
       {/* Actions last, so they sit under the answer rather than over it. Not
           offered mid-stream: copying half an answer is rarely what was meant. */}
       {!message.streaming && (
         <MessageActions text={message.content} onRetry={onRetry} disabled={busy} />
       )}
+      <ExactTimeLine text={time.shown} />
     </div>
   )
 })

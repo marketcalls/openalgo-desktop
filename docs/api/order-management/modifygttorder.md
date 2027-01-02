@@ -116,7 +116,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/modifygttorder \
 | symbol | Symbol of the GTT; cannot change | Mandatory | - |
 | action | `BUY` or `SELL`; cannot change | Mandatory | - |
 | product | `CNC` or `NRML` (MIS is refused) | Mandatory | - |
-| quantity | New quantity, a positive whole number (a lot multiple for F&O) | Mandatory | - |
+| quantity | New quantity, a positive whole number (a lot multiple for F&O); on CRYPTO in analyzer mode, any multiple of the lot | Mandatory | - |
 | pricetype | `LIMIT` or `MARKET` | Optional | LIMIT |
 | price | SINGLE: the new limit price; 0 for MARKET. OCO: not used, send 0 | Mandatory | - |
 | triggerprice_sl | SINGLE: the trigger when below the last price. OCO: the stop-loss leg's trigger | Conditional | 0 |
@@ -185,6 +185,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 404 | `GTT GTT-123 was not found in today's IndMoney order book.` | IndMoney: today's order book does not list the GTT, so nothing was changed |
 | 501 | `GTT orders are not supported for broker 'shoonya' yet` | Your broker has no GTT in OpenAlgo |
 | 502 | `Pocketful did not answer, so the change may or may not have been made. Check the GTT list before trying again.` | The change was sent and no clear answer came back (Pocketful) |
+| 502 | `Firstock did not give a clear answer, so the OCO order may or may not have been changed. Check it in the Firstock app before trying again.` | The change was sent and no clear answer came back (Firstock) |
 | 500 | `Failed to modify GTT due to internal error` | The broker call failed without a readable answer |
 
 In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
@@ -205,6 +206,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 - You do not send the last price: OpenAlgo reads it from your broker where needed.
 - Whether an OCO's two legs change in one step depends on the broker. Angel One changes its two rules one after the other, and a failure after the first leaves them different; Rupeezy needs your GTT book to be readable first. After an error, check both legs in the [GTT order book](./gttorderbook.md) before sending the modify again; an error does not mean the first change was undone. See [Angel One](./placegttorder.md#angel-one-an-oco-is-two-separate-rules).
 - MARKET is handled as on [PlaceGTTOrder](./placegttorder.md#notes).
+- On Firstock a modify sends both legs of the OCO again, with the `trigger_id` you kept from the placement. See [Firstock](./placegttorder.md#firstock-oco-only-and-no-order-book).
 - On IndMoney a modify reads today's order book first and sends the prices the GTT's kind needs. See [IndMoney](./placegttorder.md#indmoney-single-rules-on-nse-nfo-and-mcx).
 - On Pocketful a modify reads your GTT book first, keeps the rule's expiry, and changes only an active single trigger with the same symbol, exchange and side. See [Pocketful](./placegttorder.md#pocketful-single-rules-only).
 - Semi-Auto does not queue a modify; it refuses it (403) in live mode, as on the web.

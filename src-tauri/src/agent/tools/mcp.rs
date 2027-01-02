@@ -1,7 +1,7 @@
-//! External data over MCP: one toolkit for every registered server (the
+//! External data over MCP: one toolkit for every connector switched on (the
 //! web's `services/agent/tools/mcp.py`, toolkit `mcp`).
 //!
-//! Two tools, whatever the number of servers: `list_mcp_tools` returns a
+//! Four tools, whatever the number of servers: `list_mcp_tools` returns a
 //! catalogue (or one tool in full), and `call_mcp_tool` checks the server
 //! and the tool against the registry and the live list, builds the
 //! arguments through the taint boundary (`agent::mcp::taint`, a desktop
@@ -9,28 +9,57 @@
 //! against the server's schema: the server is the authority, and its
 //! refusal comes back as a tool error the model can act on.
 //!
+//! An image, video or sound an answer carries is shown in the chat
+//! ([`media`]), and `show_media` shows one it only names.
+//!
+//! What needs the trader goes through `request_mcp_action` ([`action`]): the
+//! exact request on a card, sent once they approved it. It is offered while
+//! a connector here may ask (`McpServerSpec::may_ask`). A call of
+//! `call_mcp_tool` that is longer than the Agent may send on its own
+//! ([`MAX_ARGUMENT_CHARS`]) is held for the same card.
+//!
+//! A tool a connector keeps for its own page in the chat
+//! (`agent::mcp::apps`) is in neither list, and a call of it is refused.
+//!
 //! Building the toolkit does no network work. Everything a server returns,
 //! its own error text included, is third-party text and is wrapped
-//! `trust="third-party"`. The tools are read-only and need no approval; no
-//! OpenAlgo key or broker credential ever goes to a server.
+//! `trust="third-party"`. No OpenAlgo key or broker credential ever goes to a
+//! server.
 //!
-//! A long answer is paged ([`paging`]); the full text is kept five minutes
-//! so page two needs no second call, and page one always calls, so a live
-//! snapshot is never served from memory.
+//! Every operation asks for its connector again (`ExternalData::open`): one
+//! the trader changed, switched off or deleted while the turn runs is sent
+//! nothing more.
+//!
+//! A long answer is paged ([`paging`]), and a list of records in it can be
+//! queried ([`query`]); the full text is kept five minutes so neither needs a
+//! second call, and page one always calls, so a live snapshot is never served
+//! from memory.
 
+mod action;
+mod answer;
 mod call;
-mod catalogue;
+mod media;
+mod page;
 mod paging;
+mod query;
+mod sign_in;
+
+pub(crate) use answer::{answer_key, readable};
 
 use super::specs::web_or_log;
-use crate::agent::contract::json::dumps_capped_ordered;
 use crate::agent::contract::tool::{
-    AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, Asked, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
+use crate::agent::mcp::catalogue;
 use crate::agent::mcp::client::McpClient;
-use crate::agent::mcp::errors::{self, Kind, McpError};
+use crate::agent::mcp::errors::{Kind, McpError};
+use crate::agent::mcp::headers::Credentials;
+use crate::agent::mcp::listing::{tool_name, Listed, Tool};
 use crate::agent::mcp::registry::McpServerSpec;
-use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::prompts::untrusted::THIRD_PARTY;
+use crate::agent::redact::redact_map;
+use crate::agent::tools::answer::wrapped;
+use crate::agent::tools::phrases::{self, Working};
 use crate::agent::tools::service::py_repr;
 use async_trait::async_trait;
 use serde::Serialize;
@@ -39,11 +68,33 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Ceiling on the arguments the model may send, serialised as the web
-/// measures them.
+/// The tool that sends one request after the trader approved it.
+pub const ACTION: &str = "request_mcp_action";
+/// The tool that calls one on the Agent's own.
+const CALL: &str = "call_mcp_tool";
+/// The tool that shows an image, video or sound a connector named.
+const SHOW: &str = "show_media";
+
+/// Whether an approval of this tool is for one request to a connector, whose
+/// card shows the exact text that is sent.
+pub fn is_request(tool: &str) -> bool {
+    [ACTION, CALL].contains(&tool)
+}
+
+/// Ceiling on the arguments the model may send on its own, serialised as the
+/// web measures them. The web lets it send 200,000 characters with nobody
+/// asked, which is room for a whole portfolio; here a longer call asks.
 pub const MAX_ARGUMENT_CHARS: usize = 4000;
 
-const TRUST: &str = "third-party";
+/// Whether the arguments of a call nobody approved are short enough to send.
+pub fn fits(args: &Map<String, Value>) -> bool {
+    python_dumps_len(args) <= MAX_ARGUMENT_CHARS
+}
+
+/// What the model is told to do after a server failed.
+const UNAVAILABLE: &str = "Tell the operator this source is unavailable right now and answer from the broker tools where you can. Do not call this server again this turn.";
+/// And after a call that the server may have run (the web's `_MAY_HAVE_RUN`).
+const MAY_HAVE_RUN: &str = "Do not call this tool again: the server may still be running it, or may have run it, and a second call could do it twice. Tell the operator the request was sent and no answer came back in time, so they can check the service for its result before asking again.";
 
 /// The toolkit (web `ToolkitSpec` `mcp`): every surface, each server
 /// narrowing its own; only when the run's external data switch is on.
@@ -57,19 +108,31 @@ pub const GROUP: ToolGroup = ToolGroup {
 };
 
 fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
-    let servers = ctx.app.agent.mcp().for_surface(ctx.surface);
+    let servers = ctx
+        .app
+        .agent
+        .mcp()
+        .offered(&ctx.app, ctx.surface, &ctx.scope);
+    let asks = servers.iter().any(|s| s.may_ask());
+    let links_since = ctx.app.agent.media().links().generation();
     [
         ("list_mcp_tools", Which::List),
-        ("call_mcp_tool", Which::Call),
+        (CALL, Which::Call),
+        (SHOW, Which::Show),
+        (ACTION, Which::Act),
     ]
     .into_iter()
+    .filter(|(name, _)| asks || *name != ACTION)
     .filter_map(|(name, kind)| {
         let mut spec = web_or_log(GROUP.key, name)?;
-        spec.description = Cow::Owned(described(&spec.description, &servers));
+        if kind != Which::Show {
+            spec.description = Cow::Owned(described(&spec.description, &servers));
+        }
         Some(Arc::new(McpTool {
             spec,
             kind,
             servers: servers.clone(),
+            links_since,
         }) as Arc<dyn AgentTool>)
     })
     .collect()
@@ -100,16 +163,21 @@ fn described(base: &str, servers: &[Arc<McpServerSpec>]) -> String {
     )
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum Which {
     List,
     Call,
+    Act,
+    Show,
 }
 
 struct McpTool {
     spec: ToolSpec,
     kind: Which,
     servers: Vec<Arc<McpServerSpec>>,
+    /// `Links::generation` as the run began: what its connectors name after
+    /// the trader signed out is not kept.
+    links_since: u64,
 }
 
 #[derive(Serialize)]
@@ -119,6 +187,8 @@ struct Row {
     arguments: BTreeMap<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     required: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_required: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -128,7 +198,7 @@ struct Listing<'a> {
     title: &'a str,
     tool_count: usize,
     tools: Vec<Row>,
-    note: &'static str,
+    note: String,
 }
 
 #[derive(Serialize)]
@@ -136,6 +206,8 @@ struct OneTool {
     name: String,
     description: String,
     input_schema: catalogue::CompactSchema,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approval_required: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -147,28 +219,16 @@ struct Described<'a> {
 }
 
 #[derive(Serialize)]
-struct Answer<'a> {
-    ok: bool,
-    server: &'a str,
-    tool: &'a str,
-    page: usize,
-    pages: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rows: Option<String>,
-    content: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    truncated: Option<bool>,
-}
-
-#[derive(Serialize)]
 struct Unavailable<'a> {
     ok: bool,
     server: &'a str,
+    /// `unknown` for a request the trader approved that may have been done:
+    /// its step says so instead of that it failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<&'static str>,
     error: &'static str,
     message: String,
-    next_step: &'static str,
+    next_step: Cow<'static, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     retry_after_seconds: Option<u64>,
 }
@@ -184,24 +244,28 @@ struct ToolFailed<'a> {
     next_step: &'static str,
 }
 
-/// A payload labelled as data, within the shared cap.
-fn wrapped<T: Serialize>(tool: &str, payload: &T, labels: &[(&str, Option<&str>)]) -> ToolOutcome {
-    ToolOutcome::Ok(wrap_tool_result(
-        tool,
-        &dumps_capped_ordered(payload, MAX_RESULT_CHARS),
-        labels,
-    ))
-}
-
 /// A server that could not be reached or understood: the client's trader
-/// sentence, never a status code. Our own words, so no trust label.
-fn failure(tool: &str, spec: &McpServerSpec, e: &McpError, mcp_tool: Option<&str>) -> ToolOutcome {
+/// sentence, never a status code. Our own words, so no trust label. `approved`
+/// says that the trader had read and approved the request.
+fn failure(
+    ctx: &ToolCtx,
+    tool: &str,
+    spec: &McpServerSpec,
+    e: &McpError,
+    mcp_tool: Option<&str>,
+    approved: bool,
+) -> ToolOutcome {
     let payload = Unavailable {
         ok: false,
         server: &spec.key,
+        status: (e.may_have_run && approved).then_some("unknown"),
         error: e.code(),
         message: e.message.clone(),
-        next_step: "Tell the operator this source is unavailable right now and answer from the broker tools where you can. Do not call this server again this turn.",
+        next_step: match e.kind {
+            _ if e.may_have_run => MAY_HAVE_RUN.into(),
+            Kind::SignIn { expired } => sign_in::next_step(ctx, spec, expired).into(),
+            _ => UNAVAILABLE.into(),
+        },
         retry_after_seconds: match e.kind {
             Kind::Paused(after) => Some(after.as_secs() + 1),
             _ => None,
@@ -216,7 +280,13 @@ fn failure(tool: &str, spec: &McpServerSpec, e: &McpError, mcp_tool: Option<&str
 
 /// A tool the server ran and reported as failed: its own words kept (they
 /// usually name the bad argument), as third-party text.
-fn tool_failed(spec: &McpServerSpec, name: &str, e: &McpError, text: &str) -> ToolOutcome {
+fn tool_failed(
+    tool: &str,
+    spec: &McpServerSpec,
+    name: &str,
+    e: &McpError,
+    text: &str,
+) -> ToolOutcome {
     let payload = ToolFailed {
         ok: false,
         server: &spec.key,
@@ -227,12 +297,12 @@ fn tool_failed(spec: &McpServerSpec, name: &str, e: &McpError, text: &str) -> To
         next_step: "Read server_message. If it names a bad argument, fix it once (list_mcp_tools shows the arguments); otherwise report it to the operator.",
     };
     wrapped(
-        "call_mcp_tool",
+        tool,
         &payload,
         &[
             ("server", Some(spec.key.as_str())),
             ("mcp_tool", Some(name)),
-            ("trust", Some(TRUST)),
+            ("trust", Some(THIRD_PARTY)),
         ],
     )
 }
@@ -246,21 +316,22 @@ fn as_text(v: Option<&Value>) -> String {
     }
 }
 
-/// Python's `json.dumps` length with its default separators (`, ` and
-/// `: `), which the web's argument cap measures.
-fn python_dumps_len(v: &Value) -> usize {
+/// Python's `json.dumps` length of the arguments with its default separators
+/// (`, ` and `: `), which the web's argument caps measure.
+fn python_dumps_len(args: &Map<String, Value>) -> usize {
+    2 + args
+        .iter()
+        .map(|(k, v)| json_len(&Value::String(k.clone())) + 2 + json_len(v))
+        .sum::<usize>()
+        + 2 * args.len().saturating_sub(1)
+}
+
+fn json_len(v: &Value) -> usize {
     match v {
         Value::Array(items) => {
-            2 + items.iter().map(python_dumps_len).sum::<usize>()
-                + 2 * items.len().saturating_sub(1)
+            2 + items.iter().map(json_len).sum::<usize>() + 2 * items.len().saturating_sub(1)
         }
-        Value::Object(map) => {
-            2 + map
-                .iter()
-                .map(|(k, v)| python_dumps_len(&Value::String(k.clone())) + 2 + python_dumps_len(v))
-                .sum::<usize>()
-                + 2 * map.len().saturating_sub(1)
-        }
+        Value::Object(map) => python_dumps_len(map),
         other => other.to_string().chars().count(),
     }
 }
@@ -292,17 +363,20 @@ impl McpTool {
         ))
     }
 
-    /// A transport for the server, or its failure as the model reads it.
-    fn client(
+    /// The tools the server lists, read again when `fresh`, or its failure as
+    /// the model reads it.
+    async fn listed(
         &self,
         ctx: &ToolCtx,
         spec: &Arc<McpServerSpec>,
         mcp_tool: Option<&str>,
-    ) -> Result<Arc<McpClient>, ToolOutcome> {
-        ctx.app.agent.mcp().client(spec).ok_or_else(|| {
-            let e = errors::unreachable(spec, "no transport");
-            failure(self.spec.name, spec, &e, mcp_tool)
-        })
+        fresh: bool,
+    ) -> Result<Arc<Listed>, ToolOutcome> {
+        let list = move |client: Arc<McpClient>, sent: Arc<Credentials>| async move {
+            client.list(&sent, fresh).await
+        };
+        let listed = ctx.app.agent.mcp().ask(&ctx.app, spec, list).await;
+        listed.map_err(|e| failure(ctx, self.spec.name, spec, &e, mcp_tool, false))
     }
 
     async fn list(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
@@ -312,29 +386,25 @@ impl McpTool {
             Err(r) => return r,
         };
         let wanted = as_text(args.get("tool")).trim().to_string();
-        let client = match self.client(ctx, &spec, None) {
-            Ok(c) => c,
+        let listed = match self.listed(ctx, &spec, None, false).await {
+            Ok(t) => t,
             Err(r) => return r,
         };
-        let tools = match client.list_tools(false).await {
-            Ok(t) => t,
-            Err(e) => return failure(tool, &spec, &e, None),
-        };
-        let name_of = |t: &Map<String, Value>| {
-            t.get("name")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string()
-        };
-        let labels = [("server", Some(spec.key.as_str())), ("trust", Some(TRUST))];
+        let tools: Vec<&Tool> = listed.told().collect();
+        let asks = |t: &Tool| listed.asks(tool_name(t)).then_some(true);
+        let labels = [
+            ("server", Some(spec.key.as_str())),
+            ("trust", Some(THIRD_PARTY)),
+        ];
         if wanted.is_empty() {
             let rows: Vec<Row> = tools
                 .iter()
                 .map(|t| Row {
-                    name: name_of(t),
+                    name: tool_name(t).to_string(),
                     summary: catalogue::summary(t.get("description")),
                     arguments: catalogue::argument_types(t.get("inputSchema")),
                     required: catalogue::compact_schema(t.get("inputSchema")).required,
+                    approval_required: asks(t),
                 })
                 .collect();
             let payload = Listing {
@@ -342,14 +412,14 @@ impl McpTool {
                 server: &spec.key,
                 title: &spec.title,
                 tool_count: rows.len(),
+                note: list_note(&rows),
                 tools: rows,
-                note: "Call list_mcp_tools again with tool set to one name for its full description and argument details.",
             };
             return wrapped(tool, &payload, &labels);
         }
-        let Some(found) = tools.iter().find(|t| name_of(t) == wanted) else {
-            let mut names: Vec<String> = tools.iter().map(name_of).collect();
-            names.sort();
+        let Some(found) = tools.iter().find(|t| tool_name(t) == wanted) else {
+            let mut names: Vec<&str> = tools.iter().map(|t| tool_name(t)).collect();
+            names.sort_unstable();
             let shown: String = wanted.chars().take(80).collect();
             return ToolOutcome::invalid_argument(
                 "tool",
@@ -361,18 +431,29 @@ impl McpTool {
                 Some(&format!("Pick one of: {}.", names.join(", "))),
             );
         };
+        let told = catalogue::told(found);
         let payload = Described {
             ok: true,
             server: &spec.key,
             title: &spec.title,
             tool: OneTool {
-                name: name_of(found),
-                description: catalogue::description(found.get("description")),
-                input_schema: catalogue::compact_schema(found.get("inputSchema")),
+                name: tool_name(found).to_string(),
+                description: told.description,
+                input_schema: told.input_schema,
+                approval_required: asks(found),
             },
         };
         wrapped(tool, &payload, &labels)
     }
+}
+
+/// What the model is told beside a list of tools.
+fn list_note(rows: &[Row]) -> String {
+    let mut note = "Call list_mcp_tools again with tool set to one name for its full description and argument details.".to_string();
+    if rows.iter().any(|row| row.approval_required.is_some()) {
+        note.push_str(" A tool marked approval_required runs only through request_mcp_action, which asks the operator first.");
+    }
+    note
 }
 
 #[async_trait]
@@ -385,6 +466,56 @@ impl AgentTool for McpTool {
         match self.kind {
             Which::List => self.list(ctx, &args).await,
             Which::Call => call::call(self, ctx, &args).await,
+            Which::Act => action::not_asked(self, ctx, &args).await,
+            Which::Show => media::show(ctx, &args).await,
         }
+    }
+
+    fn may_ask(&self) -> bool {
+        self.kind == Which::Call
+    }
+
+    fn draws_its_card(&self) -> bool {
+        self.kind == Which::Act
+    }
+
+    /// A call the trader had to approve among them: they are told when it did
+    /// not go through, also while the chat hides its steps.
+    fn changes(&self, args: &Map<String, Value>) -> bool {
+        let is_long = || call::arguments(args.get("arguments")).is_ok_and(|given| !fits(&given));
+        self.spec.needs_approval || (self.kind == Which::Call && is_long())
+    }
+
+    async fn asks(&self, ctx: &ToolCtx, args: &Map<String, Value>) -> Option<Asked> {
+        match self.kind {
+            Which::Act => action::asks(self, ctx, args).await,
+            Which::Call => call::asks(self, ctx, args).await,
+            Which::List | Which::Show => None,
+        }
+    }
+
+    async fn call_approved(
+        &self,
+        ctx: &ToolCtx,
+        args: Map<String, Value>,
+        mark: &str,
+    ) -> ToolOutcome {
+        match self.kind {
+            Which::Act | Which::Call => action::approved(self, ctx, &args, mark).await,
+            Which::List | Which::Show => self.call(ctx, args).await,
+        }
+    }
+
+    /// Arguments sent as one text are read first: a secret in it goes by the
+    /// name it stands under, as in any others.
+    fn listed_args(&self, args: &Map<String, Value>) -> Map<String, Value> {
+        redact_map(&call::read_out(args))
+    }
+
+    /// The connector by the name the trader knows it by.
+    fn at_work(&self, args: &Map<String, Value>) -> Working {
+        let server = self.server(args.get("server")).ok();
+        let title = server.as_ref().map_or("", |s| s.title.as_str());
+        phrases::in_connector(self.spec.name, title)
     }
 }

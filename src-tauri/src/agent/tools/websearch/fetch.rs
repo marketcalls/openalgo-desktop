@@ -1,9 +1,11 @@
 //! `web_fetch` (the web's `web_fetch`, `_fetch_candidates` and
 //! `_fetch_payload`): the readable text of one page, as markdown, through
 //! Exa, Firecrawl or TinyFish, the configured one first and the others that
-//! hold a key when it fails. Only an address the fetch boundary accepts is sent
-//! (`websearch::fetch_url`). A long page comes back in slices; the page is
-//! kept for the run, so reading on costs no second call.
+//! hold a key when it fails, and then from this computer
+//! (`websearch::page_reader`) unless the trader switched that off. Only an
+//! address the fetch boundary accepts is sent (`websearch::fetch_url`). A long
+//! page comes back in slices; the page is kept for the run, so reading on
+//! costs no second call.
 //!
 //! Desktop: a page a provider ended up on after a redirect into a private
 //! or local address is not returned, as that address itself would have
@@ -21,21 +23,48 @@ use crate::agent::websearch::fetch_url::{
     self, host_matches, redirect_refusal, url_key, Check, Source,
 };
 use crate::agent::websearch::payloads::{FetchFailed, NotOk, PageSlice};
-use crate::agent::websearch::providers::Outcome;
+use crate::agent::websearch::prompt::next_sources;
+use crate::agent::websearch::providers::{Age, Net, Outcome};
 use crate::agent::websearch::settings::Config;
-use crate::agent::websearch::{keyed, label, FETCH_PROVIDERS};
+use crate::agent::websearch::{keyed, label, page_reader, DIRECT, FETCH_PROVIDERS};
 use crate::security::Secret;
+use crate::state::AppState;
 use serde_json::{Map, Value};
+use std::sync::Arc;
 
 /// The ceiling on one `web_fetch` result as JSON (`FETCH_JSON_CHARS`):
 /// above every other tool's, since a slice is already bounded and JSON
 /// escaping adds to it.
 const FETCH_JSON_CHARS: usize = 60_000;
 
-const NO_FETCH_KEY: &str = "Reading a page needs an Exa, Firecrawl or TinyFish key, and none is stored in the agent settings. Tell the operator they can add one under Web search in the agent settings. Until then, answer from the search snippets and say the page itself was not read.";
+const NO_FETCH_KEY: &str = "Reading a page needs an Exa, Firecrawl or TinyFish key, or reading pages from this computer switched on, and neither is set. Tell the operator both are under Web search in the agent settings. Until then, answer from the search snippets and say the page itself was not read.";
+
+/// How many of the sources after the trader's own a failed read names.
+const SOURCES_NAMED: usize = 2;
 
 const NEXT_NOT_TRIED: &str =
     "The next provider was not tried because this turn's web calls are used.";
+
+/// Who reads a page, with its key; this computer has none.
+pub(super) type Reader = (&'static str, Option<Secret>);
+
+/// Who can read a page, in the order they are asked: the providers that hold a
+/// key, the configured one first, then this computer.
+pub(super) async fn readers(app: &Arc<AppState>, config: &Config) -> Vec<Reader> {
+    let keyed = keyed_in_order(app, FETCH_PROVIDERS, config.fetch_provider).await;
+    let keyed = keyed.into_iter().map(|(name, key)| (name, Some(key)));
+    keyed
+        .chain(config.fetch_direct.then_some((DIRECT, None)))
+        .collect()
+}
+
+/// The page as `reader` reads it. This computer keeps no copy of any.
+pub(super) async fn read_by(net: &Net, (name, key): &Reader, url: &str, age: Age) -> Outcome {
+    match key {
+        Some(key) => keyed::fetch_with(net, name, url, key, age).await,
+        None => page_reader::fetch(net, url).await,
+    }
+}
 
 fn not_configured() -> ToolOutcome {
     ToolOutcome::json_ordered(&NotOk::new("not_configured", NO_FETCH_KEY))
@@ -124,7 +153,7 @@ impl WebTool {
         if let Some(page) = self.shared.run.page(&url) {
             return slice(&page, &url, source, (size, start), &notices, true);
         }
-        let candidates = keyed_in_order(&ctx.app, FETCH_PROVIDERS, config.fetch_provider).await;
+        let candidates = readers(&ctx.app, &config).await;
         if candidates.is_empty() {
             tracing::info!("Web fetch refused before dispatch: no fetch provider has a key");
             return not_configured();
@@ -170,17 +199,17 @@ impl WebTool {
     async fn read_page(
         &self,
         ctx: &ToolCtx,
-        candidates: &[(&'static str, Secret)],
+        candidates: &[Reader],
         url: &str,
         notices: &mut Vec<String>,
     ) -> Result<Option<Outcome>, ToolOutcome> {
         let mut last: Option<Outcome> = None;
-        for (index, &(name, ref key)) in candidates.iter().enumerate() {
+        for (index, reader) in candidates.iter().enumerate() {
             if index > 0 && self.shared.budget.refusal(&ctx.app).await.is_some() {
                 notices.push(NEXT_NOT_TRIED.into());
                 break;
             }
-            let o = keyed::fetch_with(&self.shared.net, name, url, key).await;
+            let o = read_by(&self.shared.net, reader, url, Age::Usual).await;
             mark_used(&ctx.app, &o).await;
             if o.busy {
                 // A provider that failed before this one is in the notices.
@@ -242,9 +271,13 @@ impl WebTool {
             self.shared.run.fail_source(failed);
             let remaining = self.shared.run.live_sources(&config.preferred_sources);
             if remaining.is_empty() {
+                // The ones the prompt names after the trader's own.
+                let own = &config.preferred_sources;
+                let after = next_sources(own, own, SOURCES_NAMED);
                 format!(
-                    "{} could not be read and no other preferred source is left. Search the open web with topic=\"general\" and say that the preferred sources were not available.",
-                    failed
+                    "{} could not be read and no other preferred source is left, so move to {}, the next sources in order. Find its page with web_search, topic=\"general\" (or open one you already have), and say in one line which source you used and why.",
+                    failed,
+                    or_list(&after)
                 )
             } else {
                 format!(

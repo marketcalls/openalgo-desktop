@@ -19,6 +19,7 @@ use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::common::underlying::row_underlying;
 use crate::brokers::types::QuoteKey;
 use crate::events::EventBus;
+use crate::sandbox::types::dec_from_f64;
 use crate::sandbox::{Quote, QuoteSource, SymbolKey, SymbolMeta, SymbolSource, Tick, TickSource};
 use crate::services::tools_service::CRYPTO;
 use crate::state::AppState;
@@ -43,12 +44,14 @@ impl SymbolSource for MasterSymbols {
         let settles_at = (exchange == CRYPTO && !r.expiry.is_empty())
             .then(|| crypto_expiry_time(g.broker(), underlying.as_deref().unwrap_or_default()));
         Some(SymbolMeta {
-            lotsize: i64::from(r.lot_size.max(1)),
+            lotsize: Some(dec_from_f64(g.exact_lot(r)))
+                .filter(|lot| *lot > Decimal::ZERO)
+                .unwrap_or(Decimal::ONE),
             // Crypto masters carry a multiplier (0.001 BTC per BTCUSD
             // contract); everything else is 1.
             contract_value: g
                 .contract_value(exchange, &r.token)
-                .map(crate::sandbox::types::dec_from_f64)
+                .map(dec_from_f64)
                 .filter(|v| *v > Decimal::ZERO)
                 .unwrap_or(Decimal::ONE),
             expiry: parse_oa_expiry(&r.expiry),
@@ -632,9 +635,25 @@ mod tests {
         r.load(vec![row("NIFTY27OCT26FUT", "NFO", 65, "27-OCT-26")]);
         let m = MasterSymbols(r);
         let meta = m.lookup("NIFTY27OCT26FUT", "NFO").unwrap();
-        assert_eq!(meta.lotsize, 65);
+        assert_eq!(meta.lotsize, Decimal::from(65));
         assert_eq!(meta.expiry, chrono::NaiveDate::from_ymd_opt(2026, 10, 27));
         assert!(m.lookup("NOPE", "NFO").is_none());
+    }
+
+    /// A crypto lot below one unit reaches the sandbox as it is
+    /// (openalgo#2908); the row's own lot, a whole number, says 1.
+    #[test]
+    fn master_symbols_give_a_fractional_crypto_lot() {
+        let r = SymbolResolver::new();
+        let coin = row("BTCUSDFUT", "CRYPTO", 1, "");
+        let lot_sizes = [(coin.token.clone(), 0.01)].into();
+        r.load_master(crate::brokers::types::MasterContract {
+            rows: vec![coin],
+            lot_sizes,
+            ..Default::default()
+        });
+        let meta = MasterSymbols(r).lookup("BTCUSDFUT", "CRYPTO").unwrap();
+        assert_eq!(meta.lotsize, Decimal::new(1, 2));
     }
 
     /// openalgo#2727: the sandbox tells an index contract from a stock one

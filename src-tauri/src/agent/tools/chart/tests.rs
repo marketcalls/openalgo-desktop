@@ -13,7 +13,7 @@ use crate::agent::tools::spec_contract;
 use crate::agent::tools::testkit::{body, call_checked, Kit};
 use crate::agent::tools::{build_tools, select, TOOLKITS};
 use crate::brokers::types::Candle;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 const DAY: i64 = 86_400;
@@ -158,11 +158,12 @@ async fn the_chart_toolkit_stays_chart_only() {
     }
 }
 
-/// Q-114 (the web's `test_the_chart_panel_is_unchanged_by_the_new_surface`):
-/// orders reach the chart panel through the trading capability alone, the
-/// same gate as chat and voice; the chat-only authoring tools never do.
+/// Q-114: orders reach the chart panel through the trading capability alone,
+/// the same gate as chat and voice. Every toolkit of the conversation page is
+/// beside the chart (the web's `tools.NOT_ON_CHART` is empty, openalgo#2750),
+/// but the one a new bot sets itself up with, which is never the panel's.
 #[tokio::test]
-async fn the_chart_panel_has_orders_only_with_trading_and_no_chat_only_tools() {
+async fn the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading() {
     let kit = Kit::new();
     let keys = |trading_enabled: bool| -> Vec<&'static str> {
         let mut ctx = kit.ctx(Surface::Chart);
@@ -175,8 +176,14 @@ async fn the_chart_panel_has_orders_only_with_trading_and_no_chat_only_tools() {
     let chart = keys(true);
     assert!(chart.contains(&"orders"), "{:?}", chart);
     assert!(!keys(false).contains(&"orders"));
-    for chat_only in ["openui", "strategy_gen", "flow_gen"] {
-        assert!(!chart.contains(&chat_only), "{} on the chart", chat_only);
+    for group in TOOLKITS {
+        let on_the_page = group.surfaces.contains(Surface::Chat);
+        let beside_the_chart = group.surfaces.contains(Surface::Chart);
+        assert!(
+            beside_the_chart != (group.key == "bot_setup") || !on_the_page,
+            "{} is not beside the chart",
+            group.key
+        );
     }
 }
 
@@ -457,6 +464,35 @@ async fn indicator_names_become_kebab_case_ids() {
         let ids: Vec<Value> = panel.commands().iter().map(|c| c["id"].clone()).collect();
         assert_eq!(ids, [json!(id), json!(id)]);
     }
+}
+
+/// The web's `_checked_indicator`: the chart is given no more than it can take.
+#[tokio::test]
+async fn settings_no_indicator_has_are_refused_and_a_long_text_is_cut() {
+    let panel = Panel::new();
+    let many: Map<String, Value> = (0..17).map(|n| (format!("p{n}"), json!(n))).collect();
+    for wrong in [
+        json!(many),
+        json!({"period": [1, 2]}),
+        json!({"period": {"of": 20}}),
+        json!({"2nd": 1}),
+        json!({"the period": 1}),
+        json!({"": 1}),
+        json!({ "p".repeat(33): 1 }),
+    ] {
+        let args = json!({"name": "ema", "settings": wrong});
+        let out = panel.call("add_chart_indicator", args).await;
+        assert!(!out.is_ok(), "{}", wrong);
+        assert!(out.text().contains("up to 16"), "{}", out.text());
+    }
+    assert!(panel.commands().is_empty());
+    let kept = json!({"source": "c".repeat(60), "a_1": true});
+    let args = json!({"name": "ema", "settings": kept});
+    assert!(panel.call("add_chart_indicator", args).await.is_ok());
+    assert_eq!(
+        panel.commands()[0]["settings"],
+        json!({"source": "c".repeat(40), "a_1": true})
+    );
 }
 
 #[tokio::test]

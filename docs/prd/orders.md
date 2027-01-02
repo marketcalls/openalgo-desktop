@@ -43,7 +43,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 
 - **FR-ORD-14** An order with a missing field, a field the order endpoint does not know, an unknown exchange, action, product or price type, or a negative price is refused before it is sent. (`src-tauri/src/services/schemas.rs`)
 - **FR-ORD-15** A size is never cut or rounded to make it fit: a fraction where whole units are traded, or more than 2,147,483,647, is refused, in live and in sandbox mode. (`src-tauri/src/services/order_service.rs`)
-- **FR-ORD-16** A live crypto order can carry a fractional size, such as 0.0005 BTC, and it reaches the exchange and the books exactly, as a basket leg and as the last order of a split too; GTT and sandbox mode take whole units only. (`src-tauri/src/services/order_service.rs`)
+- **FR-ORD-16** A live crypto order can carry a fractional size, such as 0.0005 BTC, and it reaches the exchange and the books exactly, as a basket leg and as the last order of a split too; sandbox mode takes any multiple of the contract's lot, but a split there and a live GTT take whole units only. (`src-tauri/src/services/order_service.rs`)
 
 ### The outcome of a placement
 
@@ -80,9 +80,9 @@ funds ([Account](account.md)), what a strategy decides to trade
 ### GTT orders
 
 - **FR-ORD-32** A GTT is SINGLE or OCO, for CNC or NRML only; an OCO needs both triggers and both limit prices. (`src-tauri/src/services/schemas.rs`)
-- **FR-ORD-33** Live GTT orders work with eight brokers; at any other broker the request is refused with status 501. (`src-tauri/src/services/gtt_service.rs`)
+- **FR-ORD-33** Live GTT orders work with nine brokers; at any other broker the request is refused with status 501. A kind of GTT the broker does not have is refused before anything is sent (Firstock: SINGLE; IndMoney, Pocketful: OCO). (`src-tauri/src/services/gtt_service.rs`)
 - **FR-ORD-34** A GTT placement with no definite answer is never reported as refused, and an approval of it stays unconfirmed. (`src-tauri/src/services/gtt_service.rs`)
-- **FR-ORD-35** The GTT book lists the active triggers, and with `status=all` the finished ones after them. (`src-tauri/src/services/gtt_service.rs`)
+- **FR-ORD-35** The GTT book lists the active triggers, and with `status=all` the finished ones after them. A broker that lists none (Firstock) answers 501 and says where to look, never an empty book. (`src-tauri/src/services/gtt_service.rs`)
 
 ## Limits and defaults
 
@@ -100,7 +100,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 | An order matched by its details | Placed at most 60 seconds earlier by the broker's clock |
 | Release of an absent sandbox order | 4 reads over at least 20 seconds |
 | Automatic release of an absent live order | After 10 minutes, and only with no such order or trade and an unchanged position |
-| Live GTT brokers | Angel One, Dhan, Fyers, IndMoney, Pocketful, Rupeezy, Upstox, Zerodha |
+| Live GTT brokers | Angel One, Dhan, Firstock (OCO only, no GTT book), Fyers, IndMoney, Pocketful, Rupeezy, Upstox, Zerodha |
 
 The order tag is read back from Zerodha, Angel One and Kotak Securities.
 

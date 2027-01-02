@@ -31,10 +31,17 @@
  * therefore render from one set of types rather than two that drift.
  */
 
-import type { ConfirmRequirement, DoneReason, ErrorKind, NoticeLevel, Usage } from '@/api/agent'
+import type {
+  CompactionBy,
+  ConfirmRequirement,
+  DoneReason,
+  ErrorKind,
+  NoticeLevel,
+  Usage,
+} from '@/api/agent'
 import { fetchCSRFToken } from '@/api/client'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
+export const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 /** Every route in `blueprints/agent.py` lives under this prefix. */
 export const AGENT_API_BASE = '/agent/api'
@@ -91,6 +98,8 @@ export interface ToolStartFrame {
   id: string
   name: string
   args: Record<string, unknown>
+  /** It changes something the trader owns: an order or a save. */
+  writes?: boolean
 }
 
 /**
@@ -108,6 +117,14 @@ export interface ToolEndFrame {
   result: unknown
   /** Wall clock seconds, or null when the call was not measured. */
   duration: number | null
+  /** True when the call only loaded the tool's schema (`ToolCall.loaded`). */
+  loaded?: boolean
+  /** It did not do what it was asked: it raised, or its result says so. */
+  failed?: boolean
+  /** Why, in the words of its result, when it gives them. */
+  reason?: string | null
+  /** Desktop: it was sent and no clear answer came back, so it may have been done. */
+  unclear?: boolean
 }
 
 /** One chunk of the model's reasoning trace, appended like a token. */
@@ -117,14 +134,22 @@ export interface ReasoningFrame {
 }
 
 /**
- * One chunk of OpenUI Lang markup from the `render_ui` tool.
+ * One view from the `render_ui` tool.
  *
- * Feed the renderer the whole accumulated string on every frame, not this
- * delta; its parser diffs internally and is O(new characters).
+ * `delta` is the view's whole program and `view` its id; each frame with a
+ * `view` is a view of its own. A frame without one is a piece of the single
+ * view an older server streamed, and is appended to it.
  */
 export interface UiFrame {
   type: 'ui'
   delta: string
+  view?: string
+  /**
+   * The page addresses the view's `WebSources` cites, exactly as written,
+   * after the server checked each against the turn's web steps. The browser
+   * lists and opens no other page.
+   */
+  pages?: string[]
 }
 
 /**
@@ -153,6 +178,33 @@ export interface VizFrame {
   source: string
 }
 
+/**
+ * The images, videos or audio a connector's answer carried, kept on this
+ * server. Sent right after the `tool_end` of the call named by `tool_id`.
+ * `items` is read through `readMedia` before anything draws: only a path on
+ * this server's media route is ever loaded.
+ */
+export interface MediaFrame {
+  type: 'media'
+  tool_id: string
+  items: unknown[]
+}
+
+/**
+ * A connector tool's own view of the call named by `tool_id`, sent right after
+ * its `tool_end`. Read through `readMcpApp` before anything draws.
+ */
+export interface McpAppFrame {
+  type: 'mcp_app'
+  tool_id: string
+  server: string
+  server_title: string
+  tool: string
+  tool_title: string
+  page: string
+  call: string
+}
+
 /** Commands for the `/charts` terminal to apply. */
 export interface ChartCommandFrame {
   type: 'chart_command'
@@ -171,6 +223,10 @@ export interface ConfirmFrame {
   run_id: string
   session_id: string
   requirements: ConfirmRequirement[]
+  /** Desktop: the run is bound to the sandbox, and so are the orders it asks for. */
+  paper?: boolean
+  /** The chat's approval level, in words. */
+  level?: string
 }
 
 /** An out-of-band message about the run rather than from the model. */
@@ -178,6 +234,39 @@ export interface NoticeFrame {
   type: 'notice'
   level: NoticeLevel
   message: string
+}
+
+/** The kinds of step a running turn can be on (`Step` in `agent/contract/frames.rs`). */
+export type StatusStep =
+  | 'thinking'
+  | 'writing'
+  | 'waiting'
+  | 'asking'
+  | 'prices'
+  | 'options'
+  | 'account'
+  | 'orders'
+  | 'charts'
+  | 'analysis'
+  | 'symbols'
+  | 'web'
+  | 'connector'
+  | 'memory'
+  | 'building'
+  | 'planning'
+  | 'reading'
+  | 'working'
+
+/**
+ * What the bot is doing now, for the line under the answer. Live only.
+ *
+ * `phrase` is plain words with secrets masked, at most 60 characters, or empty
+ * when the page should use its own words for `step`.
+ */
+export interface StatusFrame {
+  type: 'status'
+  phrase: string
+  step: StatusStep
 }
 
 /**
@@ -192,6 +281,47 @@ export interface NoticeFrame {
  * its notices, so one renderer serves the live turn and the reloaded one.
  */
 export type UsageFrame = { type: 'usage' } & Usage
+
+/**
+ * Earlier turns were condensed into a summary, stored as the `compaction` row
+ * `message_id` and announced at the start of the first turn that reads it.
+ */
+export interface CompactionFrame {
+  type: 'compaction'
+  by: CompactionBy
+  message_id: number | string
+  summary: string
+}
+
+/**
+ * A message sent mid-answer went into the answer: the answer so far ends here,
+ * and what follows answers that message.
+ *
+ * `answer_id` is the stored row of the answer so far, empty when it had
+ * nothing to keep; `message_id` is the stored row of the message.
+ */
+export interface SteeredFrame {
+  type: 'steered'
+  content: string
+  message_id: number | string
+  answer_id: number | string
+}
+
+/**
+ * Questions the model put to the trader with `ask_trader`. Its turn ends with
+ * them, and the trader's next message is the answer.
+ */
+export interface QuestionFrame {
+  type: 'question'
+  id: string
+  questions: unknown[]
+}
+
+/** The provider's quick model answers this message, not the model chosen; `model` is its name. */
+export interface QuickModelFrame {
+  type: 'quick_model'
+  model: string
+}
 
 /** The run failed. The upstream message is carried verbatim. */
 export interface ErrorFrame {
@@ -215,10 +345,17 @@ export type AgentFrame =
   | ReasoningFrame
   | UiFrame
   | VizFrame
+  | MediaFrame
+  | McpAppFrame
   | ChartCommandFrame
   | ConfirmFrame
   | NoticeFrame
+  | StatusFrame
   | UsageFrame
+  | CompactionFrame
+  | SteeredFrame
+  | QuestionFrame
+  | QuickModelFrame
   | ErrorFrame
   | DoneFrame
 
@@ -226,8 +363,8 @@ export type AgentFrame =
 // The client
 // ---------------------------------------------------------------------------
 
-/** The two streaming routes. A closed set, so a typo is a compile error. */
-export type AgentStreamPath = '/chat/stream' | '/chat/confirm'
+/** The streaming routes. A closed set, so a typo is a compile error. */
+export type AgentStreamPath = '/chat/stream' | '/chat/confirm' | `/conversations/${number}/live`
 
 export interface AgentStreamRequest {
   /** Which streaming route to post to, relative to `/agent/api`. */
@@ -331,29 +468,33 @@ async function httpFailureFrame(response: Response): Promise<ErrorFrame> {
  * Stream one turn, delivering every frame to `onFrame`.
  *
  * Resolves when the stream ends, for any reason: a done frame, a confirm frame
- * that terminated the run, an abort, or a failure that was reported as an error
- * frame. It rejects only if `onFrame` itself throws.
+ * that terminated the run, an abort, a failure that was reported as an error
+ * frame, or a 204 from `live` when nothing runs there any more, which delivers
+ * no frame at all. It rejects only if `onFrame` itself throws.
  *
  * @param request - Route, body, abort signal and frame callback.
+ * @returns True when the chat was already answering, so the server kept the
+ *   question among its waiting messages (202) instead of starting it. The web
+ *   reads that reply as an answer without words.
  */
 export async function streamAgentFrames({
   path,
   body,
   signal,
   onFrame,
-}: AgentStreamRequest): Promise<void> {
+}: AgentStreamRequest): Promise<boolean> {
   let csrfToken = ''
   try {
     csrfToken = await fetchCSRFToken()
   } catch (cause) {
     onFrame(errorFrame(`Could not obtain a CSRF token: ${describeCause(cause)}`, 'internal'))
-    return
+    return false
   }
   if (!csrfToken) {
     onFrame(
       errorFrame('Could not obtain a CSRF token. Refresh the page and try again.', 'internal')
     )
-    return
+    return false
   }
 
   let response: Response
@@ -370,18 +511,20 @@ export async function streamAgentFrames({
       signal,
     })
   } catch (cause) {
-    if (isAbort(cause, signal)) return
+    if (isAbort(cause, signal)) return false
     onFrame(errorFrame(`Could not reach the agent: ${describeCause(cause)}`, 'internal'))
-    return
+    return false
   }
 
   if (!response.ok) {
     onFrame(await httpFailureFrame(response))
-    return
+    return false
   }
+  if (response.status === 202) return true
+  if (response.status === 204) return false
   if (!response.body) {
     onFrame(errorFrame('The agent stream returned no body', 'internal'))
-    return
+    return false
   }
 
   const reader = response.body.getReader()
@@ -419,4 +562,5 @@ export async function streamAgentFrames({
     // stream, which is not worth reporting over a turn that has ended.
     reader.cancel().catch(() => undefined)
   }
+  return false
 }

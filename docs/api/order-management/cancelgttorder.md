@@ -95,6 +95,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 404 | The broker's reason | The broker reports the GTT as not found |
 | 501 | `GTT orders are not supported for broker 'shoonya' yet` | Your broker has no GTT in OpenAlgo |
 | 502 | `Pocketful did not answer, so the GTT may or may not have been cancelled. Check the GTT list before trying again.` | The cancel was sent and no clear answer came back (Pocketful) |
+| 502 | `Firstock did not give a clear answer, so the OCO order may or may not have been cancelled. Check it in the Firstock app before trying again.` | The cancel was sent and no clear answer came back (Firstock) |
 | 500 | `Failed to cancel GTT due to internal error` | The broker call failed without a readable answer |
 
 In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
@@ -119,6 +120,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 - An OCO is cancelled as a whole; there is no cancel for one leg. On Angel One its two rules are cancelled one after the other, and if the second cannot be cancelled the error names the rule already cancelled: check the [GTT order book](./gttorderbook.md) before trying again. See [Angel One](./placegttorder.md#angel-one-an-oco-is-two-separate-rules).
 - A cancelled GTT leaves the default [GTT order book](./gttorderbook.md), which lists active GTTs only. Send `"status": "all"` there to see it as `cancelled`.
 - Cancelling a GTT that is already cancelled gets your broker's own answer, a success or an error such as "Trigger not found", depending on the broker. In analyzer mode it is always the 404 above.
+- On Firstock a cancel needs the `trigger_id` you kept from the placement, since Firstock lists no OCO orders. See [Firstock](./placegttorder.md#firstock-oco-only-and-no-order-book).
 - Semi-Auto does not queue a cancel; it refuses it (403) in live mode, as on the web.
 - Rate limit: 10 requests per second per caller, shared with the other order endpoints. See [Rate limiting](../rate-limiting.md).
 

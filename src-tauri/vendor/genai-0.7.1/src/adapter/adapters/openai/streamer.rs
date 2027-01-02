@@ -136,6 +136,75 @@ impl OpenAIStreamer {
 		}
 	}
 
+	/// The stream is over, with `[DONE]` (`marked`) or without: its `End` event, or `None` when
+	/// the answer was cut off.
+	fn end(&mut self, marked: bool) -> Option<InterStreamEvent> {
+		self.done = true;
+		if !self.captured_data.is_whole(marked) {
+			return None;
+		}
+
+		// -- Build the usage and captured_content
+		// TODO: Needs to clarify wh for usage we do not adopt the same strategy from captured content below
+		let captured_usage = if self.options.capture_usage {
+			self.captured_data.usage.take()
+		} else {
+			None
+		};
+
+		// -- Process the captured_tool_calls
+		// NOTE: here we attempt to parse the `fn_arguments` if it is string, because it means that it was accumulated
+		let captured_tool_calls = if let Some(tools_calls) = self.captured_data.tool_calls.take() {
+			let tools_calls: Vec<ToolCall> = tools_calls
+				.into_iter()
+				.map(|tool_call| {
+					// extrat
+					let ToolCall {
+						call_id,
+						fn_name,
+						fn_arguments,
+						..
+					} = tool_call;
+					// parse fn_arguments if needed
+					let fn_arguments = match fn_arguments {
+						Value::String(fn_arguments_string) => {
+							// NOTE: Here we are resilient for now, if we cannot parse, just return the original String
+							match serde_json::from_str::<Value>(&fn_arguments_string) {
+								Ok(fn_arguments) => fn_arguments,
+								Err(_) => Value::String(fn_arguments_string),
+							}
+						}
+						_ => fn_arguments,
+					};
+
+					ToolCall {
+						call_id,
+						fn_name,
+						fn_arguments,
+						thought_signatures: None,
+					}
+				})
+				.collect();
+			Some(tools_calls)
+		} else {
+			None
+		};
+
+		// Return the internal stream end
+		let inter_stream_end = InterStreamEnd {
+			captured_usage,
+			captured_stop_reason: self.captured_data.stop_reason.take().map(StopReason::from),
+			captured_text_content: self.captured_data.content.take(),
+			captured_reasoning_content: self.captured_data.reasoning_content.take(),
+			captured_tool_calls,
+			captured_thought_signatures: None,
+			captured_thought_blocks: None,
+			captured_response_id: None,
+		};
+
+		Some(InterStreamEvent::End(inter_stream_end))
+	}
+
 	/// Queues a `ReasoningChunk` and then a `Chunk` for the delta's reasoning and content,
 	/// capturing both when the chat options allow it.
 	fn queue_delta_text(&mut self, choice: &mut Value) {
@@ -212,67 +281,7 @@ impl futures::Stream for OpenAIStreamer {
 					// -- End Message
 					// According to OpenAI Spec, this is the end message
 					if message.data == "[DONE]" {
-						self.done = true;
-
-						// -- Build the usage and captured_content
-						// TODO: Needs to clarify wh for usage we do not adopt the same strategy from captured content below
-						let captured_usage = if self.options.capture_usage {
-							self.captured_data.usage.take()
-						} else {
-							None
-						};
-
-						// -- Process the captured_tool_calls
-						// NOTE: here we attempt to parse the `fn_arguments` if it is string, because it means that it was accumulated
-						let captured_tool_calls = if let Some(tools_calls) = self.captured_data.tool_calls.take() {
-							let tools_calls: Vec<ToolCall> = tools_calls
-								.into_iter()
-								.map(|tool_call| {
-									// extrat
-									let ToolCall {
-										call_id,
-										fn_name,
-										fn_arguments,
-										..
-									} = tool_call;
-									// parse fn_arguments if needed
-									let fn_arguments = match fn_arguments {
-										Value::String(fn_arguments_string) => {
-											// NOTE: Here we are resilient for now, if we cannot parse, just return the original String
-											match serde_json::from_str::<Value>(&fn_arguments_string) {
-												Ok(fn_arguments) => fn_arguments,
-												Err(_) => Value::String(fn_arguments_string),
-											}
-										}
-										_ => fn_arguments,
-									};
-
-									ToolCall {
-										call_id,
-										fn_name,
-										fn_arguments,
-										thought_signatures: None,
-									}
-								})
-								.collect();
-							Some(tools_calls)
-						} else {
-							None
-						};
-
-						// Return the internal stream end
-						let inter_stream_end = InterStreamEnd {
-							captured_usage,
-							captured_stop_reason: self.captured_data.stop_reason.take().map(StopReason::from),
-							captured_text_content: self.captured_data.content.take(),
-							captured_reasoning_content: self.captured_data.reasoning_content.take(),
-							captured_tool_calls,
-							captured_thought_signatures: None,
-							captured_thought_blocks: None,
-							captured_response_id: None,
-						};
-
-						return Poll::Ready(Some(Ok(InterStreamEvent::End(inter_stream_end))));
+						return Poll::Ready(self.end(true).map(Ok));
 					}
 
 					// -- Other Content Messages
@@ -309,7 +318,10 @@ impl futures::Stream for OpenAIStreamer {
 						//       message as finish_reason, so the delta above is read first.
 						// NOTE: xAI has no `finish_reason` when not finished, so, need to just account for both null/absent
 						if let Ok(Some(finish_reason)) = first_choice.x_take::<Option<String>>("finish_reason") {
-							self.captured_data.stop_reason = Some(finish_reason);
+							// An empty reason after the real one does not take it away.
+							if !finish_reason.is_empty() || self.captured_data.stop_reason.is_none() {
+								self.captured_data.stop_reason = Some(finish_reason);
+							}
 
 							if let Some(usage) =
 								take_finish_reason_usage(&mut message_data, adapter_kind, self.options.capture_usage)
@@ -339,6 +351,10 @@ impl futures::Stream for OpenAIStreamer {
 					}
 				}
 				Some(Err(err)) => {
+					// The connection dropped after the answer was finished.
+					if let Some(end) = self.end(false) {
+						return Poll::Ready(Some(Ok(end)));
+					}
 					tracing::error!("Error: {}", err);
 					return Poll::Ready(Some(Err(Error::WebStream {
 						model_iden: self.options.model_iden.clone(),
@@ -346,9 +362,7 @@ impl futures::Stream for OpenAIStreamer {
 						error: err,
 					})));
 				}
-				None => {
-					return Poll::Ready(None);
-				}
+				None => return Poll::Ready(self.end(false).map(Ok)),
 			}
 		}
 		Poll::Pending

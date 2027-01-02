@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
   "adapter": "fivepaisa",
   "inputs_sha256": "469e52c3eab05179ff1db64c9dd600564ce7115526e1ced7b1fb8acfc620b2b6",
   "instruments": [

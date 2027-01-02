@@ -74,7 +74,7 @@ fn resting_buy(symbol: &str, price: i64) -> OrderRequest {
         symbol: symbol.into(),
         exchange: "NSE".into(),
         action: "BUY".into(),
-        quantity: 1,
+        quantity: 1.into(),
         price: Some(Decimal::from(price)),
         trigger_price: None,
         price_type: "LIMIT".into(),

@@ -18,14 +18,14 @@
 //! to send it again and to have the trader check the order book).
 
 use super::plans::{Plan, Unplanned};
-use crate::agent::contract::json::dumps_capped_ordered;
-use crate::agent::contract::tool::{ToolCtx, ToolOutcome, MAX_RESULT_CHARS};
-use crate::agent::prompts::untrusted::wrap_tool_result;
+use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::redact::redact;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::safety::guard;
 use crate::agent::safety::risk::book::DISPATCH_SECONDS;
 use crate::agent::safety::risk::Verdict;
+use crate::agent::tools::account::account_allowed;
+use crate::agent::tools::answer::wrapped;
 use crate::agent::tools::service::{extract_detail, unwrap, ServiceReply};
 use crate::mcp::dispatch::Transport;
 use serde_json::{json, Map, Value};
@@ -49,6 +49,11 @@ impl Ordered {
         for (k, v) in fields {
             self.insert(k, v);
         }
+    }
+
+    /// Leave out the position a smart order was sized from.
+    fn without_the_position(&mut self) {
+        self.0.retain(|(k, _)| !POSITION_KEYS.contains(&k.as_str()));
     }
 }
 
@@ -81,6 +86,9 @@ pub const PREPARE_TIMEOUT: Duration = Duration::from_secs(60);
 /// `AGENT_DISPATCH_TIMEOUT_SECONDS`). A call still running then may yet
 /// reach the broker, so its outcome is unknown.
 pub const DISPATCH_TIMEOUT: Duration = Duration::from_secs(DISPATCH_SECONDS);
+
+/// What a result says of the position held.
+const POSITION_KEYS: [&str; 2] = ["held_quantity", "sends"];
 
 /// Nothing reached the handlers (the web's `_HUB_BUSY_MESSAGE`).
 pub const NOT_SENT_MESSAGE: &str = "The web server is too busy to take this call right now, so nothing was sent to the broker. Try again in a few seconds.";
@@ -122,6 +130,8 @@ impl Sent {
             ServiceReply::NoAnswer(Transport::NotSent) => Sent::NotDispatched(
                 "NotSent: the request could not be handed to the handlers".into(),
             ),
+            // No order write is the account's to read.
+            ServiceReply::AccountOff => Sent::NotDispatched("AccountOff: not sent".into()),
             ServiceReply::NoAnswer(Transport::Budget) => {
                 Sent::NotDispatched("Budget: the in-process request budget was spent".into())
             }
@@ -151,12 +161,16 @@ pub(super) struct Call<'a> {
     pub attempt_id: Option<i64>,
 }
 
+/// A row of an order call: it reaches the account its bot trades in.
+fn entry(ctx: &ToolCtx, phase: Phase, tool: &str) -> Entry {
+    let mut e = Entry::of_run(phase, tool, ctx);
+    e.sandbox_only = Some(ctx.scope.sandbox_only);
+    e
+}
+
 impl Call<'_> {
     fn entry(&self, phase: Phase) -> Entry {
-        let mut e = Entry::new(phase, self.tool);
-        e.conversation_id = self.ctx.conversation_id;
-        e.run_id = Some(self.ctx.run_id.clone());
-        e
+        entry(self.ctx, phase, self.tool)
     }
 
     async fn result_row(
@@ -175,18 +189,19 @@ impl Call<'_> {
         audit::append(&self.ctx.app, e).await;
     }
 
-    /// The result as the model reads it: capped JSON, labelled as data.
-    fn emit(&self, payload: Ordered) -> ToolOutcome {
+    /// The result as the model reads it: capped JSON, labelled as data, and
+    /// without what the order's checks read of the account when its bot does
+    /// not read it ([`ToolCtx::order_check`]).
+    fn emit(&self, mut payload: Ordered) -> ToolOutcome {
+        if !account_allowed(&self.ctx.scope) {
+            payload.without_the_position();
+        }
         let attrs: Vec<(&str, Option<&str>)> = self
             .attributes
             .iter()
             .map(|(k, v)| (*k, Some(v.as_str())))
             .collect();
-        ToolOutcome::Ok(wrap_tool_result(
-            self.tool,
-            &dumps_capped_ordered(&payload, MAX_RESULT_CHARS),
-            &attrs,
-        ))
+        wrapped(self.tool, &payload, &attrs)
     }
 
     fn session(&self) -> String {
@@ -223,9 +238,7 @@ pub(super) async fn run_mutation(
     attributes: Vec<(&'static str, String)>,
     plan: impl std::future::Future<Output = Result<Plan, Unplanned>>,
 ) -> ToolOutcome {
-    let mut attempt = Entry::new(Phase::Attempt, tool);
-    attempt.conversation_id = ctx.conversation_id;
-    attempt.run_id = Some(ctx.run_id.clone());
+    let mut attempt = entry(ctx, Phase::Attempt, tool);
     attempt.args = Some(Value::Object(args.clone()));
     let attempt_id = audit::append(&ctx.app, attempt).await;
     let call = Call {
@@ -289,10 +302,9 @@ async fn not_planned(call: &Call<'_>, refused: Unplanned) -> ToolOutcome {
 }
 
 async fn blocked(call: &Call<'_>, verdict: &Verdict) -> ToolOutcome {
-    let risk = verdict.as_dict();
     call.result_row(
         false,
-        json!({"status": "blocked", "risk": risk}),
+        json!({"status": "blocked", "risk": verdict.as_dict()}),
         Some(verdict),
         Vec::new(),
     )
@@ -302,10 +314,14 @@ async fn blocked(call: &Call<'_>, verdict: &Verdict) -> ToolOutcome {
         call.tool,
         verdict.as_message()
     );
+    let told = match account_allowed(&call.ctx.scope) {
+        true => verdict.clone(),
+        false => verdict.without_funds(),
+    };
     call.emit(
         ordered! {"ok": false, "tool": call.tool, "status": "blocked",
-        "blocked_by": "risk_guard", "code": verdict.code.as_str(),
-        "message": verdict.as_message(), "risk": risk, "retry": false},
+        "blocked_by": "risk_guard", "code": told.code.as_str(),
+        "message": told.as_message(), "risk": told.as_dict(), "retry": false},
     )
 }
 
@@ -320,7 +336,7 @@ async fn settle(call: &Call<'_>, plan: &Plan, sent: Sent) -> ToolOutcome {
     };
     let body = match &reply {
         ServiceReply::Answered { body, .. } => body.clone(),
-        ServiceReply::NoAnswer(_) => Value::Null,
+        ServiceReply::NoAnswer(_) | ServiceReply::AccountOff => Value::Null,
     };
     match unwrap(plan.label, reply) {
         Err(_) => {
@@ -465,6 +481,8 @@ pub fn nothing_to_close(symbol: &str, exchange: &str, product: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::contract::json::dumps_capped_ordered;
+    use crate::agent::contract::tool::MAX_RESULT_CHARS;
 
     /// The model reads a result's keys in the web's order (`ok`, `tool`,
     /// `status` first), not sorted.

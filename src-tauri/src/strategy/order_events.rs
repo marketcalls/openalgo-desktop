@@ -27,6 +27,7 @@ use super::store::{frame_changes, OrderFactFold, OrderRow, RunRow, StrategyRow};
 use super::StrategyModule;
 use crate::brokers::types::working_status;
 use crate::events::{Event, Lane, OrderUpdate, Subscriber, Topic};
+use crate::quantity::Quantity;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -179,13 +180,15 @@ impl FrameFacts {
     /// An order that works on behind a refused cancel or change was not
     /// refused itself, whatever the broker's word for it.
     fn of(u: &OrderUpdate) -> Self {
+        // A strategy trades whole units, in both modes.
+        let filled = u.filled_quantity.whole();
         let (status, refused) = match u.still_working {
-            true => (working_status(u.quantity, u.filled_quantity), false),
+            true => (working_status(u.quantity.whole(), filled), false),
             false => (u.order_status.as_str(), !u.rejection_reason.is_empty()),
         };
         Self {
             status: canonical_status(&normalise(status)),
-            filled_qty: (u.filled_quantity > 0).then_some(u.filled_quantity),
+            filled_qty: (filled > 0).then_some(filled),
             price: usable_price(Some(u.average_price)),
             rejection: refused.then(|| u.rejection_reason.clone()),
         }
@@ -209,15 +212,16 @@ fn snapshot_frame(broker_order_id: &str, order: &Value) -> OrderUpdate {
             v
         }
     };
+    let whole = |size: f64| Quantity::from(size as i64);
     OrderUpdate {
         orderid: id,
         symbol: s(&["symbol"]),
         exchange: s(&["exchange"]),
         action: s(&["action"]),
-        quantity: n(&["quantity", "qty"]) as i64,
+        quantity: whole(n(&["quantity", "qty"])),
         order_status: s(&["order_status", "orderstatus", "status"]),
-        filled_quantity: n(&["filled_quantity", "filledqty", "filled_qty"]) as i64,
-        pending_quantity: n(&["pending_quantity", "pendingqty", "pending_qty"]) as i64,
+        filled_quantity: whole(n(&["filled_quantity", "filledqty", "filled_qty"])),
+        pending_quantity: whole(n(&["pending_quantity", "pendingqty", "pending_qty"])),
         average_price: n(&["average_price", "averageprice", "avg_fill_price"]),
         rejection_reason: s(&["rejection_reason", "reject_reason"]),
         ..Default::default()

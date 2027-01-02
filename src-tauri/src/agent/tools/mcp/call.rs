@@ -1,23 +1,28 @@
 //! `call_mcp_tool`: the arguments read and checked, built through the taint
-//! boundary, the tool called (or a later page read from the kept answer),
-//! and the page returned.
+//! boundary, and the tool called, unless a later page or a query is read from
+//! the kept answer. What the model is told of an answer is in [`answer`].
+//!
+//! A call longer than the Agent may send on its own is held for the trader
+//! ([`asks`]), who reads on a card how much is sent, to whom and all of it.
+//! It is then a request like those of [`action`], sent from there.
 
-use super::{
-    failure, paging, python_dumps_len, tool_failed, wrapped, Answer, McpTool, MAX_ARGUMENT_CHARS,
-    TRUST,
-};
+use super::answer::{self, Sent, Wants};
+use super::{action, fits, McpTool, ACTION, CALL};
 use crate::agent::contract::json::strip_code_fence;
-use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::mcp::client::{tool_text, McpClient};
+use crate::agent::contract::tool::{self, ToolCtx, ToolOutcome};
+use crate::agent::mcp::apps;
+use crate::agent::mcp::client::McpClient;
+use crate::agent::mcp::headers::Credentials;
+use crate::agent::mcp::listing::{tool_name, Listed};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
+use crate::agent::routines::happenings::origin;
 use crate::agent::tools::service::py_repr;
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 /// The `tool` argument: one plausible name.
-fn checked_tool(raw: Option<&Value>) -> Result<String, ToolOutcome> {
+pub(super) fn checked_tool(raw: Option<&Value>) -> Result<String, ToolOutcome> {
     let name = super::as_text(raw).trim().to_string();
     if name.is_empty() || name.chars().count() > 128 || name.chars().any(char::is_whitespace) {
         return Err(ToolOutcome::invalid_argument(
@@ -30,7 +35,7 @@ fn checked_tool(raw: Option<&Value>) -> Result<String, ToolOutcome> {
 }
 
 /// The `arguments`: an object, a JSON string of one, or nothing.
-fn arguments(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
+pub(super) fn arguments(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
     let value = match raw {
         None | Some(Value::Null) => return Ok(Map::new()),
         Some(Value::String(s)) => {
@@ -56,14 +61,19 @@ fn arguments(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
             Some("For example {\"symbol\": \"SBIN\", \"months\": 3}, or omit it."),
         ));
     };
-    if python_dumps_len(&Value::Object(args.clone())) > MAX_ARGUMENT_CHARS {
-        return Err(ToolOutcome::invalid_argument(
-            "arguments",
-            &format!("they exceed {} characters.", MAX_ARGUMENT_CHARS),
-            Some("Pass only the arguments the tool lists."),
-        ));
-    }
     Ok(args)
+}
+
+/// A call's arguments with those for the connector as the object they are,
+/// where the model sent a text of it.
+pub(super) fn read_out(args: &Map<String, Value>) -> Map<String, Value> {
+    let mut read = args.clone();
+    if let Ok(object) = arguments(args.get("arguments")) {
+        if args.contains_key("arguments") {
+            read.insert("arguments".into(), Value::Object(object));
+        }
+    }
+    read
 }
 
 /// The `page`: a whole number from 1 (absent is 1).
@@ -87,19 +97,40 @@ fn page(raw: Option<&Value>) -> Result<usize, ToolOutcome> {
     Ok(number as usize)
 }
 
-/// The kept answer's key: the server, the tool and the arguments sent.
-fn answer_key(server: &str, tool: &str, args: &Map<String, Value>) -> String {
-    let canonical = serde_json::to_string(args).unwrap_or_default();
-    let digest = hex::encode(Sha256::digest(canonical.as_bytes()));
-    format!("{}:{}:{}", server, tool, &digest[..24])
-}
-
 /// What the model asked for, read and checked.
 struct Asked {
     spec: Arc<McpServerSpec>,
     name: String,
     given: Map<String, Value>,
-    page: usize,
+    wants: Wants,
+}
+
+impl Asked {
+    /// It with its arguments as they were given.
+    fn as_given(&self) -> Sent<'_> {
+        Sent {
+            by: CALL,
+            spec: &self.spec,
+            name: &self.name,
+            arguments: &self.given,
+            approved: false,
+        }
+    }
+}
+
+/// The part of the answer that is asked for: `page`, or the rows `sql` picks.
+pub(super) fn wants(args: &Map<String, Value>) -> Result<Wants, ToolOutcome> {
+    let page = page(args.get("page"))?;
+    let sql = super::as_text(args.get("sql")).trim().to_string();
+    match (sql.is_empty(), page) {
+        (true, page) => Ok(Wants::Page(page)),
+        (false, 1) => Ok(Wants::Rows(sql)),
+        (false, _) => Err(ToolOutcome::invalid_argument(
+            "page",
+            "pass page or sql, not both.",
+            Some("Drop page: a query reads every row."),
+        )),
+    }
 }
 
 /// The arguments read and checked, in the web's order.
@@ -108,7 +139,7 @@ fn read(t: &McpTool, args: &Map<String, Value>) -> Result<Asked, ToolOutcome> {
         spec: t.server(args.get("server"))?,
         name: checked_tool(args.get("tool"))?,
         given: arguments(args.get("arguments"))?,
-        page: page(args.get("page"))?,
+        wants: wants(args)?,
     })
 }
 
@@ -121,10 +152,11 @@ fn bounded(
     schema: Option<&Value>,
     given: &Map<String, Value>,
 ) -> Result<Map<String, Value>, ToolOutcome> {
-    let vocabulary = Vocabulary::new(&ctx.operator_message);
+    let vocabulary = Vocabulary::new(&ctx.operator_message.text());
     construct(given, &vocabulary, schema).map_err(|refused| {
         tracing::info!(
-            "call_mcp_tool {}.{} refused at the taint boundary: {}",
+            "{} {}.{} refused at the taint boundary: {}",
+            CALL,
             spec.key,
             name,
             refused.at
@@ -137,139 +169,113 @@ fn bounded(
     })
 }
 
-/// The answer's text: a later page from the kept answer when it is still
-/// there, else a fresh call (kept for its later pages).
-async fn fetch(
+/// What the trader is asked before a call longer than the Agent may send on
+/// its own; none for any other, for one that cannot be made as it stands,
+/// and for a later page that is read from memory.
+pub(super) async fn asks(
+    t: &McpTool,
     ctx: &ToolCtx,
-    client: &McpClient,
-    spec: &McpServerSpec,
-    name: &str,
-    sent: &Map<String, Value>,
-    page_number: usize,
-) -> Result<(Arc<String>, u64), ToolOutcome> {
-    let key = answer_key(&spec.key, name, sent);
-    let hub = ctx.app.agent.mcp();
-    if page_number > 1 {
-        if let Some(text) = hub.answer(&key) {
-            return Ok((text, 0));
-        }
+    args: &Map<String, Value>,
+) -> Option<tool::Asked> {
+    let asked = read(t, args).ok().filter(|asked| !fits(&asked.given))?;
+    let listed = t.listed(ctx, &asked.spec, Some(&asked.name), false).await;
+    let sends = listed.ok()?.offers(&asked.name)
+        && answer::kept(ctx, &asked.as_given(), &asked.wants).is_none();
+    if !sends {
+        return None;
     }
-    match client.call_tool(name, sent).await {
-        Ok(result) => {
-            let text = match (&result.structured, result.text.is_empty()) {
-                (Some(s), true) => s.to_string(),
-                _ => result.text,
-            };
-            let text = Arc::new(text);
-            hub.keep_answer(key, text.clone());
-            Ok((text, result.elapsed_ms))
-        }
-        Err(e) => Err(match tool_text(&e) {
-            Some(server_text) => tool_failed(spec, name, &e, server_text),
-            None => failure("call_mcp_tool", spec, &e, Some(name)),
-        }),
-    }
+    action::asks(t, ctx, args).await
 }
 
-/// One page of the answer, labelled third-party.
-fn respond(
-    spec: &McpServerSpec,
-    name: &str,
-    text: &str,
-    page_number: usize,
-    elapsed_ms: u64,
-) -> ToolOutcome {
-    let (pages, truncated) = paging::pages(text);
-    let Some(current) = pages.get(page_number - 1).cloned() else {
-        return ToolOutcome::invalid_argument(
-            "page",
-            &format!("this answer has {} page(s).", pages.len()),
-            Some(&format!("Pass a page from 1 to {}.", pages.len())),
-        );
-    };
-    tracing::info!(
-        "call_mcp_tool {}.{} page {}/{} chars={} elapsed_ms={}",
-        spec.key,
-        name,
-        page_number,
-        pages.len(),
-        text.chars().count(),
-        elapsed_ms
-    );
-    let payload = Answer {
-        ok: true,
-        server: &spec.key,
-        tool: name,
-        page: page_number,
-        pages: pages.len(),
-        rows: current.rows,
-        content: current.content,
-        note: (pages.len() > 1).then(|| {
-            format!(
-                "Long answer: this is page {} of {}. Call again with the same arguments and page set to read more, only if the question needs it.",
-                page_number,
-                pages.len()
-            )
-        }),
-        truncated: truncated.then_some(true),
-    };
-    wrapped(
-        "call_mcp_tool",
-        &payload,
-        &[
-            ("server", Some(spec.key.as_str())),
-            ("mcp_tool", Some(name)),
-            ("trust", Some(TRUST)),
-        ],
-    )
-}
-
+/// SECURITY: this runs with nobody asked, so a call over the Agent's own
+/// length is never sent from here.
 pub(super) async fn call(t: &McpTool, ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
+    let asked = match read(t, args) {
+        Ok(asked) => asked,
+        Err(r) => return r,
+    };
     let Asked {
         spec,
         name,
         given,
-        page: page_number,
-    } = match read(t, args) {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
-    let client = match t.client(ctx, &spec, Some(&name)) {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
-    let listed = match client.list_tools(false).await {
+        wants,
+    } = &asked;
+    let listed = match t.listed(ctx, spec, Some(name), false).await {
         Ok(l) => l,
-        Err(e) => return failure("call_mcp_tool", &spec, &e, Some(&name)),
+        Err(r) => return r,
     };
-    let Some(found) = listed
-        .iter()
-        .find(|x| x.get("name").and_then(Value::as_str) == Some(name.as_str()))
-    else {
-        let mut names: Vec<&str> = listed
-            .iter()
-            .filter_map(|x| x.get("name").and_then(Value::as_str))
-            .collect();
-        names.sort_unstable();
+    if listed.asks(name) {
+        return asks_first(ctx, &asked).await;
+    }
+    let Some(found) = listed.offered.iter().find(|x| tool_name(x) == name) else {
+        return no_such_tool(spec, name, &listed);
+    };
+    if !fits(given) {
+        return match answer::of_kept(ctx, &asked.as_given(), wants).await {
+            Some(told) => told,
+            None => action::not_asked(t, ctx, args).await,
+        };
+    }
+    let arguments = match bounded(ctx, spec, name, found.get("inputSchema"), given) {
+        Ok(arguments) => arguments,
+        Err(r) => return r,
+    };
+    let sent = Sent {
+        arguments: &arguments,
+        ..asked.as_given()
+    };
+    if let Some(told) = answer::of_kept(ctx, &sent, wants).await {
+        return told;
+    }
+    let (app, called, with) = (&ctx.app, sent.name, sent.arguments);
+    let call = move |client: Arc<McpClient>, credentials: Arc<Credentials>| async move {
+        origin::connector_runs(app, client.call_tool(&credentials, called, with)).await
+    };
+    let answered = ctx.app.agent.mcp().ask(&ctx.app, spec, call).await;
+    answer::finished(t, ctx, &sent, found, wants, answered).await
+}
+
+/// A tool that needs the trader: a later page of what an approved request
+/// answered, or a query over it, is read from memory, and nothing is sent.
+async fn asks_first(ctx: &ToolCtx, asked: &Asked) -> ToolOutcome {
+    if let Some(told) = answer::of_kept(ctx, &asked.as_given(), &asked.wants).await {
+        return told;
+    }
+    ToolOutcome::invalid_argument(
+        "tool",
+        &format!(
+            "{} on {} runs only with the operator's approval.",
+            asked.name, asked.spec.key
+        ),
+        Some(&format!(
+            "Call {} with the same server, tool and arguments; the operator will see them and decide.",
+            ACTION
+        )),
+    )
+}
+
+/// A tool the Agent is not told of: one the connector keeps for its own page,
+/// or one that is not there for it.
+pub(super) fn no_such_tool(spec: &McpServerSpec, name: &str, listed: &Listed) -> ToolOutcome {
+    if listed.keeps(name) {
         return ToolOutcome::invalid_argument(
             "tool",
-            &format!(
-                "{} offers no tool named {}.",
-                spec.key,
-                py_repr(&Value::String(name.clone()))
-            ),
-            Some(&format!(
-                "Pick one of: {}. Call list_mcp_tools for their arguments.",
-                names.join(", ")
-            )),
+            &apps::kept_for_its_page(name, &spec.key),
+            Some("Call list_mcp_tools to see the tools you may call."),
         );
-    };
-    let sent = match bounded(ctx, &spec, &name, found.get("inputSchema"), &given) {
-        Ok(sent) => sent,
-        Err(r) => return r,
-    };
-    match fetch(ctx, &client, &spec, &name, &sent, page_number).await {
-        Ok((text, elapsed_ms)) => respond(&spec, &name, &text, page_number, elapsed_ms),
-        Err(r) => r,
     }
+    let mut names: Vec<&str> = listed.told().map(tool_name).collect();
+    names.sort_unstable();
+    ToolOutcome::invalid_argument(
+        "tool",
+        &format!(
+            "{} offers no tool named {}.",
+            spec.key,
+            py_repr(&Value::String(name.to_string()))
+        ),
+        Some(&format!(
+            "Pick one of: {}. Call list_mcp_tools for their arguments.",
+            names.join(", ")
+        )),
+    )
 }

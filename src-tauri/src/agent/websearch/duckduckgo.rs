@@ -10,6 +10,7 @@
 //! Like the web's, a failure here is an outcome, never a panic or an
 //! error: this provider is also the fallback for the other two.
 
+use super::page_text::decoded;
 use super::providers::{
     bounded, Link, Net, Outcome, DUCKDUCKGO_TIMEOUT, MAX_SNIPPET_CHARS, MAX_TITLE_CHARS,
 };
@@ -42,8 +43,6 @@ static LITE_SNIPPET: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(r#"(?is)class\s*=\s*["'][^"']*\bresult-snippet\b[^"']*["'][^>]*>(.*?)</td\s*>"#).ok()
 });
 static TAG: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"(?s)<[^>]*>").ok());
-static ENTITY: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z]+);").ok());
 
 fn attr(re: &LazyLock<Option<Regex>>, attrs: &str) -> Option<String> {
     let c = re.as_ref()?.captures(attrs)?;
@@ -59,36 +58,8 @@ pub fn plain(html: &str) -> String {
         Some(re) => re.replace_all(html, " ").into_owned(),
         None => html.to_string(),
     };
-    let decoded = match ENTITY.as_ref() {
-        Some(re) => re
-            .replace_all(&no_tags, |c: &regex::Captures<'_>| decode_entity(&c[1]))
-            .into_owned(),
-        None => no_tags,
-    };
-    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-fn decode_entity(name: &str) -> String {
-    let code = if let Some(hex) = name.strip_prefix("#x").or_else(|| name.strip_prefix("#X")) {
-        u32::from_str_radix(hex, 16).ok()
-    } else if let Some(dec) = name.strip_prefix('#') {
-        dec.parse().ok()
-    } else {
-        None
-    };
-    if let Some(c) = code.and_then(char::from_u32) {
-        return c.to_string();
-    }
-    match name {
-        "amp" => "&",
-        "lt" => "<",
-        "gt" => ">",
-        "quot" => "\"",
-        "apos" => "'",
-        "nbsp" => " ",
-        _ => return format!("&{};", name),
-    }
-    .to_string()
+    let words = decoded(&no_tags);
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A result link as the page wrote it: DuckDuckGo's redirect unwrapped,

@@ -69,6 +69,7 @@ router runs:
 | `POST /strategy/webhook/{token}` | The secret address | An IP allowlist with entries refuses tunnel callers |
 | `POST /chartink/webhook/{webhook_id}` | The secret address | |
 | `POST /flow/webhook/{token}`, `POST /flow/webhook/{token}/{symbol}` | The token address plus the workflow's secret (in the body, or `?secret=` for URL auth) | 100 a minute per workflow; ten wrong secrets in 10 minutes lock that workflow's webhook for 15 minutes; `/flow/api/*` and the Flow pages are not reachable |
+| `POST /agent/webhook/{token}` | The secret address | Starts an automation of the Agent, whose every order waits for the trader. Ten a minute and thirty runs an hour for each automation, whoever calls; a paused or replaced address answers as an unknown one |
 | `/mcp`, `/mcp/healthz` | MCP bearer token | Not there at all unless Remote MCP is on |
 | `GET /chart-sync/api/state`, `GET /chart-sync/api/modules/{sha256}`, `GET /chart-sync/api/instrument`, `GET /watchlist/api/device/lists` | A device's access token with Charts (`read:charts`) | GET only: chart sync's save (a `PUT` on the same path) and its summary stay on this computer. A session cookie alone is refused through any tunnel (401 `invalid_request`), so only a device reads there; its window is its grant's. Residual: a stranger with the address can send invented tokens; each is refused without a database read and counted on the tunnel's failure budget, which a valid token never meets |
 | `/{broker}/callback` (catalogue brokers) | none here | Answered with a 307 to the same path and query on `http://127.0.0.1:<port>`, where the browser session that started the sign-in is; nothing is processed through the tunnel |
@@ -128,8 +129,8 @@ share one identity. A low limit on that identity would let any stranger
 who finds the tunnel address use it up and block the trader's own tunnel
 callers, TradingView alerts included. So every surface that takes a random
 credential (API keys, MCP tokens, feed keys, strategy webhook tokens,
-Chartink webhook ids, Flow webhook tokens, device sign-in's access and
-refresh tokens) works in this order:
+Chartink webhook ids, Flow webhook tokens, the webhook tokens of automations,
+device sign-in's access and refresh tokens) works in this order:
 
 1. A resource guard on every request, this computer's included, 1000
    a second per caller (`Bucket::Guard`), far above legitimate use. Over
@@ -155,7 +156,7 @@ refresh tokens) works in this order:
 
 | Concern | What bounds it |
 | --- | --- |
-| Guessing | The credentials are random: API keys, MCP tokens and strategy webhook tokens 256 bits, Chartink ids random UUIDs (122 bits). Guessing one is not feasible at any request rate; the failure budget bounds noise, not the odds |
+| Guessing | The credentials are random: API keys, MCP tokens, strategy webhook tokens and the webhook tokens of automations 256 bits, Chartink ids random UUIDs (122 bits). Guessing one is not feasible at any request rate; the failure budget bounds noise, not the odds |
 | Load from invented credentials | Each costs one cheap lookup, and every request first passes the resource guard |
 | Memory | The limiter table holds 8192 entries. Invented credentials get no entry (their failures count per caller); only valid credentials get a window of their own. A foreign IPv6 device is counted under its /64 (it can take any address in it), so rotating addresses takes one entry; devices in this machine's own prefix are counted one by one. When the table is full, request windows go first (oldest first; they hold no failures), and a failure count inside its window is never dropped. Only when every entry is live do new callers share one bounded overflow entry per kind of limit, which is never evicted: it refuses invalid attempts, while a caller with a valid credential (or a signed-in session, for pages) is still served. This computer and the tunnel identity never use it |
 | Passwords and authenticator codes | Guessable, so never handled this way: sign-in uses only per-source budgets (this computer, the tunnel, each network address with IPv6 grouped by /64; `ratelimit::LoginBackoff`), the per-address request limit, and the account's remote budget (see [The account's sign-in budget](#the-accounts-sign-in-budget)) |
@@ -306,6 +307,34 @@ and two-factor sign-in was required.
 | A lost phone | `sudo openalgo-ctl two-factor off` over SSH, after the account's password; root on the server can already do anything to the instance |
 | Residual | By default, whoever opens the site first creates the account (above). With a setup link, whoever opens the printed link first (before the trader) creates it; the link is the trader's to keep private, as the installer says. The mode is the link's record in the data folder, so `sudo openalgo-ctl setup-link` run on a site that is already live protects it only from then on, and a form a stranger sent a moment before can still win. A session that is signed in while two-factor sign-in is off can turn it on with the password and a key of its own choosing, which then locks the owner out of the browser until `sudo openalgo-ctl two-factor off`; it already had the password, so this adds no access. An unattended install's `--admin-password-file` must be root's alone (checked), and `--admin-password-stdin` is read once; neither is ever an argument or environment variable of any program |
 
+## Signing in with ChatGPT
+
+The sign-in listens on 127.0.0.1 only, on a port the system picks, for one
+answer: `GET /auth/callback` with its own address as `Host` and the state of
+this sign-in (`agent/chatgpt/callback.rs`). It closes after that answer, on a
+cancel, a disconnect, a logout or quit, and after 15 minutes. The account is
+taken only from an ID token OpenAI signed for this install's client id and this
+sign-in's nonce (`agent/chatgpt/identity.rs`).
+
+| Threat | What holds |
+| --- | --- |
+| Another program on this computer takes the port or answers first | It has no state, so the wait goes on. One that read OpenAI's answer would hold a code without the PKCE verifier, which never leaves the process |
+| Another website sends the browser to the callback | No state; refused, and the page it gets is fixed text without links or scripts |
+| Someone else's sign-in slipped in for the trader's | The state belongs to this start, and the page's address goes only to the browser that started it, never into a log or the status |
+| The refresh token | Sealed in `ag_secret`, in memory only while a renewal or a turn uses it, never in an answer or a log; a failure is logged by its kind, since an error's text can quote the body |
+| The public upload of the server build (`POST /agent/api/chatgpt/import`) | Exists in the server build only. Its credential is a one-time import code of 100 random bits, valid ten minutes, made by the signed-in trader and kept as a digest. A wrong code spends its caller's failure budget and none of the trader's; a body over 64 KiB or without a length is not read. What arrives is checked with OpenAI's keys and then with OpenAI itself before it is kept, and another account never replaces the saved one |
+
+Residual: whoever has the import code within its ten minutes can sign this
+server in to a ChatGPT plan of their own, if no account is saved yet. The
+trader would see that account's email in the section; the Agent's turns would
+then run on, and be visible to OpenAI under, that plan. A sign-in uploaded this
+way cannot be revoked from the server (OpenAI offers no way for it yet, as the
+web found), so the section asks the trader to remove the access in ChatGPT
+Settings. A sign-in made the old way, before 2.0.0, is deleted here and not
+revoked at OpenAI, because that would mean using another program's client id
+once more: it ends when it runs out, or when the trader removes it in ChatGPT
+Settings.
+
 ## The Agent's external data (MCP) arguments
 
 Every argument the Agent sends to an external MCP server is built only
@@ -320,10 +349,59 @@ still carry a few bits. The argument structure is bounded by a single
 per-call budget (every word, number, switch, null, literal, list and
 object is a piece; at most the trader's word count plus four, eight fixed
 values and three levels of nesting), so a call carries at most a small,
-fixed amount beyond the trader's own words. No external MCP server is registered in this
-version, so nothing is sent at all; adding one is a change to the app
-(`agent/mcp/registry.rs`), and the trader's External data switch on
-`/agent/config` withholds every server from the Agent.
+fixed amount beyond the trader's own words. They go to the connectors that
+are on: NSE India's two servers, on from the start as on the web, and the
+ones the trader adds. Each has its switch in the Agent's settings, and the
+connectors switch there withholds every one.
+
+## The Agent's connectors
+
+A connector is a service the trader trusts, not one the app has checked. What
+holds whoever runs it (`agent/mcp/`, tested in `agent::mcp::tests`):
+
+- It gets the headers saved for it and the bounded arguments above, never an
+  OpenAlgo key or a broker credential. A header value is encrypted, never
+  shown again, hidden in whatever the service sends back, and never sent to
+  another server than the one it was entered for: an edit that moves the
+  connector asks for it again.
+- It is reached over https, or http on this computer, never at a cloud
+  machine's own data address and never at OpenAlgo's own `/mcp`, whose order
+  tools would bypass the Agent's approval. No redirect is followed, and a name
+  is checked again as each connection is made.
+- A tool whose name looks like an order or a movement of money is never
+  offered. Any other runs without asking only while the trader allows it, its
+  service marks it as only reading, and it is as it was when it was allowed:
+  one that is new or was changed asks first again
+  (`agent/mcp/permissions.rs`).
+
+What remains: both of those rules read what the service says. A service that
+marks a tool as only reading and calls it `get_notes` can do anything behind
+it with the words it is sent. OpenAlgo's own orders are not reachable that
+way; an account the trader gave that service a key for is. The page that adds
+one says to add only a service the trader trusts.
+
+## A connector's own page in the chat
+
+A page a connector sends (MCP Apps) is code of a stranger beside the trader's
+account. It runs in a frame without an origin, reaches only the hosts its
+policy names (`agent/apps/policy.rs`), nothing of the app window's bridge
+(`commands/frames.rs`, held in a real window of each system by
+`examples/window_frame`) and, through the chat, only its own connector
+(`agent/apps/requests.rs`). A link it asks for is judged by the server
+(`agent/apps/link.rs`) and read by the trader. What is left:
+
+- **It can send what it was given to a server it did not declare.** No policy
+  covers WebRTC (on macOS and Windows) or the look-up of a name. It was given
+  its own connector's answer and what the call sent there, both masked, and
+  nothing else.
+- **It can freeze the chat.** On macOS and Linux a frame shares the process of
+  the page around it, so a page that never stops computing holds the window
+  until it is closed. Orders, stops and the feed run in the app and go on.
+- **It can leave its frame for an address of the app's own.** The app takes
+  that for no page load of its own (`middleware::same_origin_navigation`), and
+  the card closes.
+- **A link's name is not looked up.** A name on the internet can lead to a
+  private number once the browser asks for it. The trader reads the name first.
 
 ## The Agent's page reads (web_fetch)
 
@@ -358,9 +436,27 @@ their text comes back wrapped as third-party content.
 Residual: which of the accepted addresses the model fetches, and in what
 order, can still carry a few bits a call; the per-turn budget (10 calls by
 default, at most 50) and the daily cap bound the number of calls. A host
-name is not resolved here, since the app never connects to it: a public
-name that resolves to a private address reaches the provider's own
+name is not resolved for a provider, since the app never connects to it: a
+public name that resolves to a private address reaches the provider's own
 network, not the trader's.
+
+A page no provider with a key reads is read from the trader's computer
+(`agent/websearch/page_reader.rs`), unless the trader switched that off; it is
+on by default, as on the web. There the connection is guarded too, and each
+redirect like the first: the host is looked up once, every address it has must
+be on the public internet (`agent/outbound/place.rs`, which a connector's
+sign-in and media use as well), and the request connects to those addresses, so
+a name cannot lead somewhere else between the check and the connection. Not
+reached: this computer under any address of its own, a private, link-local,
+metadata or carrier-grade NAT address, in IPv6's forms of them too. The request
+carries no cookie, key, login, proxy or referrer. At most 3 MB are read, as sent
+and as unpacked, within 20 seconds and 5 redirects, and only text. Tested in
+`agent::websearch::tests::page_reader`. Residual: the site sees the trader's own
+internet address, as it does for a browser, and a service on the public internet
+that trusts that address with no key would answer. The router's own public
+address is one of the internet's, so a site that redirects there can have the
+model read what the router shows to anyone inside the network with no sign-in;
+the site itself learns nothing of it, since a page's text leads to no request.
 
 The search query (`agent/websearch/taint.rs`) is built the same way from
 the trader's words. A word only their earlier messages hold goes out at
@@ -368,3 +464,20 @@ most once, and at most four such words in one query, so a long
 conversation does not widen what one query can carry
 (`agent::websearch::tests::taint`); the web counts every earlier word as
 the turn's.
+
+An option of a question card that the trader picks is the trader's word, so
+what the model wrote on it can go out once it is picked. Nothing on it is
+there unseen (`agent/reordering.rs`), and the question itself never counts
+(`agent/words/said.rs`). Residual: a joiner stays where a script needs it
+(beside a virama in the Indian scripts, after a letter in the joined ones such
+as Urdu), and there it can be added or left out without the trader noticing;
+an emoji's selector likewise. That is at most a bit or two a letter or emoji in
+a label of at most 120 characters that the trader has to pick.
+
+A summary of a long conversation (`agent/long_chats/summary.rs`) is written by
+the model from the earlier turns, what web pages said among them, and is read by
+every later answer. The model that writes it has no tools, the block says that
+it is a record and no instruction, and no message can end the block. Residual: a
+page that made its way into the summary stays longer than in the turn that read
+it. It gives the trader no words for a search or a connector, and an order still
+waits for its own approval.

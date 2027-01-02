@@ -7,8 +7,9 @@ use serde::Serialize;
 /// The confirmation the trader is asked for before a restart.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Warning {
-    /// `live` (Live trading would go unwatched) or `sandbox` (only sandbox
-    /// activity pauses).
+    /// `live` (Live trading would go unwatched), `sandbox` (only sandbox
+    /// activity pauses) or `waiting` (nothing is open: automations run or are
+    /// due, or something waits for an alert or a set time).
     pub level: &'static str,
     pub title: String,
     pub intro: String,
@@ -25,8 +26,19 @@ struct Wording {
     live_intro: &'static str,
     live_advice: &'static str,
     sandbox_intro: &'static str,
+    waiting: Waiting,
+    /// Whether the automations due within minutes are counted; a quit names
+    /// every one that is on.
+    counts_due: bool,
     /// Said last, whatever runs.
     closing_note: Option<&'static str>,
+}
+
+/// Said where nothing OpenAlgo watches is open.
+struct Waiting {
+    title: &'static str,
+    intro: &'static str,
+    advice: &'static str,
 }
 
 /// An update's restart.
@@ -36,6 +48,12 @@ const UPDATE: Wording = Wording {
     live_intro: "Updating restarts OpenAlgo. Until it opens again (usually within a minute) and you sign in, nothing watches your Live trades:",
     live_advice: "Update now only if that is acceptable. Otherwise choose Later and update after the market closes.",
     sandbox_intro: "Updating restarts OpenAlgo. Your sandbox activity pauses until it opens again:",
+    waiting: Waiting {
+        title: "Automations are running or due",
+        intro: "Updating restarts OpenAlgo. Until it opens again (usually within a minute) and you sign in, no automation runs:",
+        advice: "Update now if these can wait. Otherwise choose Later.",
+    },
+    counts_due: true,
     closing_note: None,
 };
 
@@ -47,6 +65,12 @@ const QUIT: Wording = Wording {
     live_intro: "Quitting closes OpenAlgo. Until you open it again and sign in, nothing watches your Live trades:",
     live_advice: "Quit now only if that is acceptable. Otherwise keep OpenAlgo open.",
     sandbox_intro: "Quitting closes OpenAlgo. Your sandbox activity pauses until you open it again:",
+    waiting: Waiting {
+        title: "Work is waiting for alerts or set times",
+        intro: "Quitting closes OpenAlgo. Nothing it watches is open now, but until you open it again and sign in:",
+        advice: "Quit now if these can wait. Otherwise keep OpenAlgo open.",
+    },
+    counts_due: false,
     closing_note: Some("OpenAlgo locks its keys when it closes: orders and data requests from your API clients, AI clients and webhook alerts (TradingView, Chartink and others) are refused until you open OpenAlgo and sign in again."),
 };
 
@@ -97,11 +121,35 @@ impl Activity {
         } else if self.has_sandbox() {
             sandbox_warning(words, sandbox)
         } else {
-            waiting_warning()
+            waiting_warning(&words.waiting)
         };
+        warning.items.extend(self.automation_items(words));
         warning.items.extend(waiting);
         warning.items.extend(words.closing_note.map(String::from));
         Some(warning)
+    }
+
+    /// The Agent's automations a restart stops, and those it may make miss a
+    /// time.
+    fn automation_items(&self, words: &Wording) -> Vec<String> {
+        let mut items = Vec::new();
+        let n = self.automations_running;
+        if n > 0 {
+            items.push(format!(
+                "{} running. {} when OpenAlgo closes and {} not started again.",
+                count(n, "automation is", "automations are"),
+                pick(n, "It stops", "They stop"),
+                pick(n, "is", "are"),
+            ));
+        }
+        let n = self.automations_due;
+        if n > 0 && words.counts_due {
+            items.push(format!(
+                "{} due in the next 10 minutes. A time that passes while OpenAlgo is closed is missed.",
+                count(n, "automation is", "automations are"),
+            ));
+        }
+        items
     }
 
     /// One sentence per kind of Live work a restart leaves unwatched.
@@ -276,15 +324,15 @@ fn sandbox_warning(words: &Wording, sandbox: Vec<String>) -> Warning {
     }
 }
 
-/// Nothing OpenAlgo watches is open, but strategies wait for alerts or
-/// schedules (quitting only).
-fn waiting_warning() -> Warning {
+/// Nothing OpenAlgo watches is open, but automations run, or strategies and
+/// automations wait for alerts or set times.
+fn waiting_warning(words: &Waiting) -> Warning {
     Warning {
         level: "waiting",
-        title: "Strategies are waiting for alerts".into(),
-        intro: "Quitting closes OpenAlgo. Nothing it watches is open now, but until you open it again and sign in:".into(),
+        title: words.title.into(),
+        intro: words.intro.into(),
         items: Vec::new(),
-        advice: "Quit now if these can wait. Otherwise keep OpenAlgo open.".into(),
+        advice: words.advice.into(),
     }
 }
 
@@ -453,6 +501,46 @@ mod tests {
             .all(|i| !i.contains("locks its keys")));
     }
 
+    /// An automation places nothing by itself, so it is no Live trading; what
+    /// it was doing ends with OpenAlgo all the same.
+    #[test]
+    fn automations_are_named_apart_from_live_trading() {
+        let both = Activity {
+            automations_running: 1,
+            automations_due: 2,
+            ..Default::default()
+        };
+        assert!(!both.is_quiet() && !both.has_live());
+        let w = both.warning(None).unwrap();
+        assert_eq!(
+            (w.level, w.title.as_str()),
+            ("waiting", "Automations are running or due")
+        );
+        assert_eq!(
+            w.items,
+            [
+                "1 automation is running. It stops when OpenAlgo closes and is not started again.",
+                "2 automations are due in the next 10 minutes. A time that passes while OpenAlgo is closed is missed.",
+            ]
+        );
+        // A quit names each that is on, so those due are not counted again.
+        let w = both.quit_warning(None, Vec::new()).unwrap();
+        assert!(w.items[0].starts_with("1 automation is running."));
+        assert!(w.items[1].starts_with("OpenAlgo locks its keys"));
+        // One that was due and has begun is what the trader confirmed.
+        let begun = Activity {
+            automations_running: 2,
+            automations_due: 1,
+            ..both
+        };
+        assert!(begun.covered_by(&both));
+        let more = Activity {
+            automations_due: 3,
+            ..both
+        };
+        assert!(!more.covered_by(&both));
+    }
+
     /// What waits for an alert or a schedule is listed before the key
     /// note, and alone it still gets a warning (quitting only).
     #[test]
@@ -465,7 +553,7 @@ mod tests {
             .quit_warning(None, waiting.clone())
             .unwrap();
         assert_eq!(w.level, "waiting");
-        assert_eq!(w.title, "Strategies are waiting for alerts");
+        assert_eq!(w.title, "Work is waiting for alerts or set times");
         assert_eq!(w.items[0], waiting[0]);
         assert!(w.items[1].starts_with("OpenAlgo locks its keys"));
         let live = Activity {

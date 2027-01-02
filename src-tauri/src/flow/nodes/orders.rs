@@ -19,6 +19,8 @@ use crate::flow::contract::node::{FlowNode, NodeCtx, NodeOutcome, ERROR, INFO};
 use crate::flow::contract::pyfmt;
 use crate::flow::contract::resolve::OrderFields;
 use crate::flow::node_contracts::default_product_for_exchange;
+use crate::quantity::{sandbox_size, Quantity};
+use crate::sandbox::types::CRYPTO;
 use crate::services::schemas::VALID_EXCHANGES;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
@@ -105,6 +107,37 @@ pub fn resolve_standard_order(
         price,
         trigger_price,
     })
+}
+
+/// `_whole_quantity`: a quantity as a flow sends it, which is a whole number
+/// on every exchange. A fraction of a coin is refused in the sandbox, where
+/// cutting it would trade another size, or close a position it was to keep.
+pub fn whole_quantity(
+    ctx: &NodeCtx,
+    number: f64,
+    key: &str,
+    exchange: &str,
+) -> Result<i64, String> {
+    if number.fract() != 0.0 && exchange == CRYPTO && ctx.client.in_sandbox() {
+        return Err(format!(
+            "{} must be a whole number in a flow, got {}",
+            key,
+            pyfmt::float(number)
+        ));
+    }
+    Ok(number.trunc() as i64)
+}
+
+/// The order of a node's own fields, its quantity a whole number.
+fn node_order(
+    ctx: &NodeCtx,
+    fields: &OrderFields<'_>,
+    allow_zero_quantity: bool,
+) -> Result<StandardOrder, String> {
+    let order = resolve_standard_order(fields, allow_zero_quantity)?;
+    let asked = fields.number("quantity", Some(1.0), &[])?;
+    whole_quantity(ctx, asked, "quantity", &order.exchange)?;
+    Ok(order)
 }
 
 /// `_invalid_price_reason`: why this price type cannot be sent with these
@@ -194,7 +227,7 @@ impl FlowNode for PlaceOrderNode {
     }
 
     async fn run(&self, ctx: &NodeCtx, data: &Map<String, Value>) -> NodeOutcome {
-        let order = match resolve_standard_order(&ctx.order_fields(data), false) {
+        let order = match node_order(ctx, &ctx.order_fields(data), false) {
             Ok(o) => o,
             Err(e) => return runtime_order_error(ctx, "Place order", &e),
         };
@@ -222,8 +255,11 @@ impl FlowNode for SmartOrderNode {
 
     async fn run(&self, ctx: &NodeCtx, data: &Map<String, Value>) -> NodeOutcome {
         let fields = ctx.order_fields(data);
-        let resolved = resolve_standard_order(&fields, true)
-            .and_then(|o| Ok((o, fields.integer("positionSize", Some(0), &[], None)?)));
+        let resolved = node_order(ctx, &fields, true).and_then(|o| {
+            let target = fields.number("positionSize", Some(0.0), &[])?;
+            let target = whole_quantity(ctx, target, "positionSize", &o.exchange)?;
+            Ok((o, target))
+        });
         let (order, position_size) = match resolved {
             Ok(r) => r,
             Err(e) => return runtime_order_error(ctx, "Smart order", &e),
@@ -252,7 +288,7 @@ impl FlowNode for SplitOrderNode {
 
     async fn run(&self, ctx: &NodeCtx, data: &Map<String, Value>) -> NodeOutcome {
         let fields = ctx.order_fields(data);
-        let resolved = resolve_standard_order(&fields, false)
+        let resolved = node_order(ctx, &fields, false)
             .and_then(|o| Ok((o, fields.integer("splitSize", Some(10), &[], Some(1))?)));
         let (order, split_size) = match resolved {
             Ok(r) => r,
@@ -316,16 +352,38 @@ fn live_number(live: &Map<String, Value>, key: &str) -> Value {
     }
 }
 
+/// The quantity a modify sends: the node's, a whole number, else the order's
+/// own. That one keeps a fraction when the sandbox (`existing`, its answer)
+/// reported it.
+fn modify_quantity(
+    ctx: &NodeCtx,
+    data: &Map<String, Value>,
+    existing: &Value,
+    live: &Map<String, Value>,
+    exchange: &str,
+) -> Result<Quantity, IntError> {
+    let Some(text) = supplied(ctx, data, &["newQuantity", "quantity"]) else {
+        let own = live_number(live, "quantity");
+        return match sandbox_size(&own, existing) {
+            Some(quantity) => Ok(quantity),
+            None => py_int_of_float(&own).map(Quantity::from),
+        };
+    };
+    let whole = py_int_of_float(&json!(text))?;
+    let asked = py_float(&json!(text)).map_err(IntError::Refused)?;
+    whole_quantity(ctx, asked, "quantity", exchange).map_err(IntError::Refused)?;
+    Ok(whole.into())
+}
+
 /// The three values a modify changes; unspecified keeps the live order's.
 fn modify_values(
     ctx: &NodeCtx,
     data: &Map<String, Value>,
+    existing: &Value,
     live: &Map<String, Value>,
-) -> Result<(i64, f64, f64), IntError> {
-    let quantity = match supplied(ctx, data, &["newQuantity", "quantity"]) {
-        Some(t) => py_int_of_float(&json!(t))?,
-        None => py_int_of_float(&live_number(live, "quantity"))?,
-    };
+    exchange: &str,
+) -> Result<(Quantity, f64, f64), IntError> {
+    let quantity = modify_quantity(ctx, data, existing, live, exchange)?;
     let number = |keys: &[&str], live_key: &str| match supplied(ctx, data, keys) {
         Some(t) => py_float(&json!(t)),
         None => py_float(&live_number(live, live_key)),
@@ -418,16 +476,17 @@ impl FlowNode for ModifyOrderNode {
             );
         }
         let [(_, symbol), (_, exchange), (_, action), (_, product), (_, price_type)] = identity;
-        let (quantity, price, trigger_price) = match modify_values(ctx, data, &live) {
-            Ok(v) => v,
-            Err(IntError::Refused(e)) => {
-                return Self::aborted(
-                    ctx,
-                    format!("Modify order got a non-numeric price or quantity: {}", e),
-                )
-            }
-            Err(IntError::Raised(e)) => return NodeOutcome::abort(e),
-        };
+        let (quantity, price, trigger_price) =
+            match modify_values(ctx, data, &existing, &live, &exchange) {
+                Ok(v) => v,
+                Err(IntError::Refused(e)) => {
+                    return Self::aborted(
+                        ctx,
+                        format!("Modify order got a non-numeric price or quantity: {}", e),
+                    )
+                }
+                Err(IntError::Raised(e)) => return NodeOutcome::abort(e),
+            };
         if quantity <= 0 {
             return Self::aborted(
                 ctx,
@@ -534,3 +593,6 @@ impl FlowNode for ClosePositionsNode {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod sandbox_tests;

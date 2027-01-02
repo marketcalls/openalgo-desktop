@@ -23,7 +23,7 @@ async fn seed_holding(env: &Env, symbol: &str, qty: i64, avg: &str) {
                     user_id: USER.into(),
                     symbol: s,
                     exchange: "NSE".into(),
-                    quantity: qty,
+                    quantity: qty.into(),
                     average_price: avg,
                     ltp: Some(avg),
                     pnl: Decimal::ZERO,

@@ -3,7 +3,8 @@
 Renders the web's `services/agent/web_prompt.py` (`web_prompt_section`) for a
 few preferred-source lists and writes
 `src-tauri/tests/fixtures/agent/web_sources.json`, which the desktop's
-`agent::websearch::prompt` tests reproduce byte for byte. The module is pure
+`agent::websearch::prompt` tests hold their section against: the same pages and
+rules, with the trader's own sources ahead of the exchanges. The module is pure
 text: nothing connects, reads `.env` or writes a file; bytecode is not written.
 
 Usage, with the web's own environment on a private copy of the web tree (never
@@ -13,6 +14,9 @@ this script's repository whatever the working directory is.
 
     cd "$(mktemp -d)" && /path/to/openalgo/.venv/bin/python -I -B \
         /path/to/openalgo-desktop/scripts/agent/capture_web_sources.py /path/to/web-tree
+
+The commit is read from git, or given with `--commit <sha>` after the tree for a
+`git archive` export of it.
 
 Regenerate only from the web; never edit the fixture by hand.
 """
@@ -37,7 +41,20 @@ CASES = {
 }
 
 
-def main(web_root: str) -> None:
+def _commit(root: Path) -> str:
+    """The short hash of the web tree's commit, or `unknown`."""
+    try:
+        return subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--short=8", "HEAD"],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def main(web_root: str, commit: str | None) -> None:
     root = Path(web_root).resolve()
     sys.path.insert(0, str(root))
     from services.agent.web_prompt import web_prompt_section
@@ -57,21 +74,12 @@ def main(web_root: str) -> None:
                 "order": section.order,
             },
         }
-    try:
-        commit = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--short=8", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        commit = "unknown"
     fixture = {
         "_comment": (
             "Captured from the web's services/agent/web_prompt.py by "
             "scripts/agent/capture_web_sources.py. Regenerate only from the web."
         ),
-        "web_commit": commit,
+        "web_commit": commit or _commit(root),
         "cases": sections,
     }
     repo = Path(__file__).resolve().parents[2]
@@ -81,6 +89,7 @@ def main(web_root: str) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        raise SystemExit("usage: capture_web_sources.py /path/to/web-tree")
-    main(sys.argv[1])
+    args = sys.argv[1:]
+    if len(args) not in (1, 3) or args[1:2] not in ([], ["--commit"]):
+        raise SystemExit("usage: capture_web_sources.py /path/to/web-tree [--commit <sha>]")
+    main(args[0], args[2] if len(args) == 3 else None)

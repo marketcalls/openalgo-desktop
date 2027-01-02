@@ -12,6 +12,9 @@ use super::tool::{args, configure, read, run_ctx};
 use super::*;
 use crate::agent::contract::tool::{AgentTool, Surface, ToolCtx, ToolOutcome};
 use crate::agent::outbound::fake::Answer;
+use crate::agent::outbound::place::Place;
+use crate::agent::prompts::untrusted::is_from_outside;
+use crate::agent::providers::egress::{Looking, Lookup};
 use crate::agent::tools::websearch::GROUP;
 use crate::agent::websearch::settings;
 use crate::state::testing::TestCtx;
@@ -39,7 +42,8 @@ impl Kit {
 }
 
 /// The web's `_toolkit`: Firecrawl answers both tools, a key for each of
-/// `keys`, at most `per_turn` calls in the turn.
+/// `keys`, at most `per_turn` calls in the turn, and no page read from this
+/// computer.
 pub(super) fn kit(t: &TestCtx, operator: &str, keys: &[&str], per_turn: i64) -> Kit {
     kit_with_history(t, operator, "", keys, per_turn)
 }
@@ -55,7 +59,7 @@ pub(super) fn kit_with_history(
 ) -> Kit {
     configure(
         t,
-        json!({"provider": "firecrawl", "max_calls_per_turn": per_turn}),
+        json!({"provider": "firecrawl", "max_calls_per_turn": per_turn, "fetch_direct": false}),
     );
     for k in keys {
         settings::set_key(&t.ctx, k, Some(&json!(format!("{}-test-0123456789", k)))).unwrap();
@@ -220,9 +224,136 @@ async fn fetch_without_any_key_says_how_to_fix_it_and_spends_nothing() {
     assert!(body["message"]
         .as_str()
         .unwrap()
-        .contains("Firecrawl or TinyFish"));
+        .contains("Firecrawl or TinyFish key, or reading pages from this computer"));
     assert!(fake.seen().is_empty());
     assert_eq!(usage(&t), 0);
+}
+
+/// Every name is the fake on this computer, whatever port the address has.
+struct Here(u16);
+
+impl Lookup for Here {
+    fn lookup(&self, _host: String) -> Looking {
+        let here = std::net::SocketAddr::from(([127, 0, 0, 1], self.0));
+        Box::pin(async move { Ok(vec![here]) })
+    }
+}
+
+/// The providers on the fake, and every page of any site on it too, for this
+/// computer to read.
+pub(super) fn sites_on(fake: &FakeServer) -> Net {
+    let mut net = net_on(fake, 8);
+    net.pages = Reach {
+        lookup: Arc::new(Here(fake.port)),
+        ports: vec![80],
+        place: Place::ThisComputer,
+        ..Reach::internet()
+    };
+    net
+}
+
+const WRAP: &str = "http://news.example/wrap";
+
+/// A page on the fake, which a search finds at [`WRAP`] and this computer
+/// reads.
+fn read_here(fake: &FakeServer) -> OnFake {
+    fake.script(
+        DDG_HTML,
+        vec![Answer::text(
+            200,
+            "text/html",
+            ddg_html(&[(WRAP, "Market wrap", "Close")]),
+        )],
+    );
+    fake.script(
+        "/wrap",
+        vec![Answer::text(
+            200,
+            "text/html",
+            "<title>Wrap</title><p>Close 24,450</p>",
+        )],
+    );
+    OnFake::with(sites_on(fake))
+}
+
+async fn found_and_opened(t: &TestCtx, keys: &[&str], per_turn: i64) -> (String, Value) {
+    let k = kit(t, "market wrap news", keys, per_turn);
+    configure(t, json!({"provider": "duckduckgo", "fetch_direct": true}));
+    let (_, found) = read(&k.search(json!({"query": "market wrap"})).await);
+    assert_eq!(found["results"][0]["url"], WRAP, "{}", found);
+    let answer = k.fetch(json!({"url": WRAP})).await;
+    assert!(is_from_outside(answer.text()), "it marks the chat");
+    read(&answer)
+}
+
+/// Web `test_with_no_key_the_page_is_read_from_this_server`. The page is
+/// outside text and is counted, as one a provider read.
+#[tokio::test]
+async fn with_no_key_the_page_is_read_from_this_computer() {
+    let t = ctx();
+    let fake = FakeServer::start().await;
+    let _on = read_here(&fake);
+    let (open, body) = found_and_opened(&t, &[], 10).await;
+    assert_eq!(
+        open,
+        "<web_result provider=\"direct\" trust=\"third-party\" kind=\"page\">"
+    );
+    assert_eq!(
+        (&body["ok"], &body["provider"]),
+        (&json!(true), &json!("direct"))
+    );
+    assert_eq!(
+        (&body["text"], &body["title"]),
+        (&json!("Close 24,450"), &json!("Wrap"))
+    );
+    assert_eq!(usage(&t), 2, "the search and the page");
+}
+
+/// Web `test_a_keyed_provider_is_tried_before_this_server_and_a_failure_says_so`.
+#[tokio::test]
+async fn a_provider_with_a_key_is_tried_before_this_computer() {
+    let t = ctx();
+    let fake = FakeServer::start().await;
+    let _on = read_here(&fake);
+    fake.script(FIRECRAWL_SCRAPE, vec![Answer::json(503, json!({}))]);
+    let (_, body) = found_and_opened(&t, &["firecrawl"], 10).await;
+    assert_eq!(body["provider"], "direct");
+    assert_eq!(
+        body["notices"],
+        json!(["Firecrawl is having an outage (HTTP 503). Reading it from this computer was tried instead."])
+    );
+    fake.script(FIRECRAWL_SCRAPE, vec![page("# Wrap")]);
+    let (_, body) = found_and_opened(&t, &["firecrawl"], 10).await;
+    assert_eq!(body["provider"], "firecrawl");
+    assert_eq!(fake.seen_at("/wrap").len(), 1);
+}
+
+/// What a page or its redirect says is wrapped in a failure too, and the turn's
+/// calls are this computer's as well.
+#[tokio::test]
+async fn a_page_this_computer_cannot_read_says_why_and_counts() {
+    let t = ctx();
+    let fake = FakeServer::start().await;
+    let _on = read_here(&fake);
+    let away = Answer::text(302, "text/html", "").with("Location", "http://10.0.0.5/");
+    fake.script("/wrap", vec![away]);
+    let (open, body) = found_and_opened(&t, &[], 10).await;
+    assert_eq!(
+        open,
+        "<web_result provider=\"direct\" trust=\"third-party\" kind=\"error\">"
+    );
+    assert_eq!(body["error"], "provider_failed");
+    assert!(body["message"]
+        .as_str()
+        .unwrap()
+        .contains("a private or local address"));
+
+    let k = kit(&t, "market wrap news", &[], 1);
+    configure(&t, json!({"provider": "duckduckgo", "fetch_direct": true}));
+    k.search(json!({"query": "market wrap"})).await;
+    let (_, body) = read(&k.fetch(json!({"url": WRAP})).await);
+    assert_eq!(body["error"], "per_turn_budget_exhausted");
+    assert_eq!(fake.seen_at("/wrap").len(), 1);
 }
 
 /// Web `test_the_configured_fetch_provider_is_tried_first`.

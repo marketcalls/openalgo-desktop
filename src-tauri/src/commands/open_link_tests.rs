@@ -19,7 +19,7 @@ fn shipped_link_rule() -> regex::Regex {
 fn the_shipped_link_rule_lets_web_addresses_through_and_nothing_else() {
     let rule = shipped_link_rule();
     for url in [
-        "https://auth.openai.com/codex/device",
+        "https://auth.openai.com/api/accounts/authorize?client_id=app_1&scope=openid+email&redirect_uri=http%3A%2F%2F127.0.0.1%3A50000%2Fauth%2Fcallback",
         "https://github.com/marketcalls/openalgo-desktop/releases/latest",
         "http://example.com/a?b=c#d",
     ] {

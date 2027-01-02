@@ -103,6 +103,8 @@ fn apply(row: &ModelRow, c: &ModelChanges) -> Answer<Edited> {
         next.last_test_ok = None;
         next.last_test_error = None;
     }
+    // A key asked for the old server is not the new one's.
+    next.key_asked = row.key_asked && !row.moves_server(&next);
     let lost_default = row.is_default && (endpoint_changed || !next.enabled);
     if lost_default {
         next.is_default = false;
@@ -114,7 +116,8 @@ fn apply(row: &ModelRow, c: &ModelChanges) -> Answer<Edited> {
     })
 }
 
-/// Edit a model; the edited row, or the sentence to show.
+/// Edit a model; the edited row, or the sentence to show. Inside a
+/// transaction, which the caller commits once a new key is stored too.
 pub fn update(
     conn: &Connection,
     id: i64,
@@ -122,8 +125,7 @@ pub fn update(
     now: DateTime<Utc>,
 ) -> Answer<ModelRow> {
     let run = || -> rusqlite::Result<Answer<()>> {
-        let tx = crate::db::sqlite::write_transaction(conn)?;
-        let row = match get(&tx, id) {
+        let row = match get(conn, id) {
             Ok(Some(row)) => row,
             Ok(None) => return Ok(Err(NOT_FOUND.into())),
             Err(e) => return Ok(failed("update", e)),
@@ -145,7 +147,7 @@ pub fn update(
         let next = &edited.row;
         if edited.endpoint_changed
             && duplicate_exists(
-                &tx,
+                conn,
                 &next.provider_kind,
                 &next.model_name,
                 next.base_url.as_deref(),
@@ -157,11 +159,10 @@ pub fn update(
                 next.display_name
             )));
         }
-        write(&tx, next, now)?;
+        write(conn, next, now)?;
         if edited.lost_default {
-            promote_replacement(&tx, id)?;
+            promote_replacement(conn, id)?;
         }
-        tx.commit()?;
         Ok(Ok(()))
     };
     match run() {
@@ -181,8 +182,9 @@ fn write(conn: &Connection, r: &ModelRow, now: DateTime<Utc>) -> rusqlite::Resul
             SET display_name = ?1, base_url = ?2, enabled = ?3, is_default = ?4,
                 supports_reasoning = ?5, default_reasoning_effort = ?6,
                 supports_vision = ?7, tools_unreliable = ?8, last_tested_at = ?9,
-                last_test_ok = ?10, last_test_error = ?11, updated_at = ?12
-          WHERE id = ?13",
+                last_test_ok = ?10, last_test_error = ?11, updated_at = ?12,
+                key_asked = ?13
+          WHERE id = ?14",
         params![
             r.display_name,
             r.base_url,
@@ -196,6 +198,7 @@ fn write(conn: &Connection, r: &ModelRow, now: DateTime<Utc>) -> rusqlite::Resul
             r.last_test_ok,
             r.last_test_error,
             stamp(now),
+            r.key_asked,
             r.id,
         ],
     )?;

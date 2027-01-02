@@ -264,8 +264,10 @@ async fn three_sources_failing_one_after_another_end_on_the_open_web() {
         .starts_with("screener.in could not be read, so move to scanx.trade or tickertape.in."));
     assert!(steps[1].starts_with("scanx.trade could not be read, so move to tickertape.in."));
     assert!(
-        steps[2].contains("topic=\"general\""),
-        "the last source failing points at the open web"
+        steps[2].contains("so move to bseindia.com or nseindia.com, the next sources in order")
+            && steps[2].contains("topic=\"general\""),
+        "after the trader's own the exchanges, as the prompt says: {}",
+        steps[2]
     );
     let (_, body) = read(&k.search(fundamentals()).await);
     assert_eq!(body["results"][0]["url"], "https://example.org/reliance");

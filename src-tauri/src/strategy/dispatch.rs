@@ -23,7 +23,7 @@ use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
 use crate::services::core::{broker_handle, meta, safe_request, BrokerHandle, Reply};
 use crate::services::held_book;
-use crate::services::order_service::{place_order, sandbox_order, Route};
+use crate::services::order_service::{place_in_sandbox, place_order, Route};
 use crate::state::AppState;
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -470,7 +470,7 @@ impl OrderGateway for AppGateway {
         match mode {
             RunMode::Sandbox => {
                 // The sandbox pipe directly, never the global toggle.
-                let reply = sandbox_reply(ctx.sandbox.place_order(sandbox_order(&req)).await);
+                let reply = sandbox_reply(place_in_sandbox(&ctx, &req).await);
                 let orderid = reply
                     .body
                     .get("orderid")
@@ -483,7 +483,7 @@ impl OrderGateway for AppGateway {
                     symbol: order.symbol.clone(),
                     exchange: order.exchange.clone(),
                     action: order.action.clone(),
-                    quantity: order.quantity,
+                    quantity: order.quantity.into(),
                     pricetype: order.pricetype.clone(),
                     product: order.product.clone(),
                     orderid,

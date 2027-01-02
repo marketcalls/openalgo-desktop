@@ -3,8 +3,14 @@
 //! data argument): the web's `_EDGE_PUNCTUATION` comes off each end of a
 //! word before it is compared, and a message splits as Python's
 //! `str.split()` splits it. One list, so the two boundaries cannot drift
-//! apart on what a word is. Python's `str.isprintable` lives here too, for
-//! the chart contract's bounded text.
+//! apart on what a word is. [`said_by_trader`] says which words are the
+//! trader's, and [`answers_a_card`] which messages answer the model's question. Python's `str.isprintable` lives here too, for the chart
+//! contract's bounded text and a page's address.
+
+use crate::flow::contract::pyfmt;
+
+mod said;
+pub use said::{answers_a_card, said_by_trader};
 
 /// Stripped from a word's ends before it is compared (the web's
 /// `_EDGE_PUNCTUATION`).
@@ -29,19 +35,10 @@ pub fn split(text: &str) -> impl Iterator<Item = &str> {
     text.split(is_space).filter(|t| !t.is_empty())
 }
 
-/// Python's `str.isprintable` for one character, as near as the standard
-/// library allows: control, format and separator characters (other than
-/// the ASCII space) are not printable.
+/// Python's `str.isprintable` for one character: control, format, private-use
+/// and separator characters (other than the space) are not printable.
 pub fn printable(c: char) -> bool {
-    if c == ' ' {
-        return true;
-    }
-    let format = matches!(c,
-        '\u{00AD}' | '\u{0600}'..='\u{0605}' | '\u{061C}' | '\u{06DD}' | '\u{070F}'
-        | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-        | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206F}' | '\u{FEFF}'
-        | '\u{FFF9}'..='\u{FFFB}' | '\u{E000}'..='\u{F8FF}');
-    !(c.is_control() || c.is_whitespace() || format)
+    c == ' ' || pyfmt::is_printable(c)
 }
 
 #[cfg(test)]
@@ -53,6 +50,24 @@ mod tests {
         assert_eq!(strip_edges("(\"RELIANCE.NS\"),"), "RELIANCE.NS");
         assert_eq!(strip_edges("#~*|"), "");
         assert_eq!(strip_edges("a-b_c"), "a-b_c");
+    }
+
+    /// As Python's own: a tag is a format character.
+    #[test]
+    fn a_format_or_private_character_is_not_printable() {
+        for c in [
+            '\u{200D}',
+            '\u{E0001}',
+            '\u{E0041}',
+            '\u{110BD}',
+            '\u{F0000}',
+            '\n',
+        ] {
+            assert!(!printable(c), "U+{:04X}", u32::from(c));
+        }
+        for c in [' ', 'a', '\u{0928}', '\u{20B9}', '\u{1F44D}', '\u{FE0F}'] {
+            assert!(printable(c), "U+{:04X}", u32::from(c));
+        }
     }
 
     #[test]

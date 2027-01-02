@@ -2,12 +2,12 @@
 //! run's page and the Positions page. Every read names a mode.
 
 use super::super::dispatch::RunMode;
-use super::super::store;
+use super::super::store::{self, parse_utc};
 use super::figures::{exchange_day, Today};
 use super::rows::{self, Leg, Tag};
 use super::StrategyBook;
 use crate::error::Result;
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Serialize, Serializer};
 use std::collections::HashMap;
 
@@ -76,6 +76,8 @@ pub struct TaggedOrder {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
+    /// When OpenAlgo placed it; none for a time that cannot be read.
+    pub placed_at: Option<DateTime<Utc>>,
 }
 
 /// What the strategies hold in one mode, for a page to show.
@@ -254,6 +256,7 @@ impl StrategyBook {
                 symbol: tag.contract.symbol,
                 exchange: tag.contract.exchange,
                 product: tag.contract.product,
+                placed_at: parse_utc(&tag.created_at),
             };
             (tag.orderid, order)
         };

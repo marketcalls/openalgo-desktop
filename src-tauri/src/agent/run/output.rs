@@ -1,67 +1,107 @@
-//! Where a run's frames go: to the client through a bounded queue, and into
-//! the turn's recorder.
+//! Where a run's frames go: onto the answer's tape, which the pages follow
+//! ([`super::tape`]), into the turn's recorder, and past the live line
+//! ([`super::status`]), whose own frames go on the tape only.
 //!
-//! The queue holds [`QUEUE_CAPACITY`] frames and a full queue waits rather
-//! than drops (the web's `QUEUE_MAXSIZE` and `_offer`): a client that stops
-//! reading slows the run instead of growing memory. A client that has gone
-//! (the stream was dropped) stops the run, as the web cancels on a
-//! disconnect, so a turn nobody reads stops billing.
+//! Writing never waits: a page that reads slowly, or has left, does not
+//! hold the run up, and the tape is bounded.
 
 use super::recorder::TurnRecorder;
+use super::status::{Shown, TurnStatus};
+use super::tape::LiveTurn;
 use crate::agent::contract::frames::Frame;
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
+use crate::agent::events;
+use crate::agent::tools::phrases::Working;
+use crate::state::AppState;
+use parking_lot::Mutex;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::{interval, Instant, MissedTickBehavior};
 
-/// Frames buffered before the run waits for the client.
-pub const QUEUE_CAPACITY: usize = 4096;
+/// How often a status held back by its gap is looked at while the model is
+/// quiet.
+const BEAT: Duration = Duration::from_millis(500);
 
 pub struct FrameOut {
-    tx: mpsc::Sender<Frame>,
-    cancel: CancellationToken,
+    live: Arc<Live>,
     pub recorder: TurnRecorder,
-    client_gone: bool,
 }
 
 impl FrameOut {
-    pub fn new(tx: mpsc::Sender<Frame>, cancel: CancellationToken) -> FrameOut {
+    pub fn new(app: Arc<AppState>, turn: Arc<LiveTurn>) -> FrameOut {
         FrameOut {
-            tx,
-            cancel,
+            live: Arc::new(Live {
+                app,
+                turn,
+                status: Mutex::default(),
+            }),
             recorder: TurnRecorder::default(),
-            client_gone: false,
         }
     }
 
-    /// Record the frame and hand it to the client, waiting while the queue
-    /// is full.
-    pub async fn send(&mut self, frame: Frame) {
+    /// Record the frame and show it to whoever follows.
+    pub fn send(&mut self, frame: Frame) {
+        self.show(frame, None);
+    }
+
+    /// [`FrameOut::send`] for the start of a call, which does `doing`.
+    pub fn send_start(&mut self, frame: Frame, doing: Working) {
+        self.show(frame, Some(doing));
+    }
+
+    fn show(&mut self, frame: Frame, doing: Option<Working>) {
         self.recorder.observe(&frame);
-        if self.client_gone {
-            return;
+        self.live.turn.push(&frame);
+        let shown = self
+            .live
+            .status
+            .lock()
+            .observe(&frame, doing, Instant::now());
+        self.live.tell(shown);
+    }
+
+    /// The answer these frames belong to.
+    pub fn turn(&self) -> &LiveTurn {
+        &self.live.turn
+    }
+
+    /// The line under the answer, to keep current while the run works.
+    pub(super) fn live(&self) -> Arc<Live> {
+        self.live.clone()
+    }
+}
+
+/// An answer's tape with the line under it.
+pub(super) struct Live {
+    app: Arc<AppState>,
+    turn: Arc<LiveTurn>,
+    status: Mutex<TurnStatus>,
+}
+
+impl Live {
+    fn tell(&self, shown: Shown) {
+        if let Some(frame) = shown.frame {
+            self.turn.push(&frame);
         }
-        if self.tx.send(frame).await.is_err() {
-            self.client_gone = true;
-            tracing::info!(
-                "Agent stream client disconnected; cancelling run {}",
-                if self.recorder.run_id.is_empty() {
-                    "unknown"
-                } else {
-                    &self.recorder.run_id
+        if let Some(step) = shown.step {
+            events::status_changed(&self.app, self.turn.conversation, step);
+        }
+    }
+
+    /// Wait for `run`, showing meanwhile what a gap held back.
+    pub(super) async fn kept_current<T>(&self, run: impl Future<Output = T>) -> T {
+        let mut run = Box::pin(run);
+        let mut beat = interval(BEAT);
+        beat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        loop {
+            tokio::select! {
+                biased;
+                end = &mut run => return end,
+                _ = beat.tick() => {
+                    let shown = self.status.lock().tick(Instant::now());
+                    self.tell(shown);
                 }
-            );
-            self.cancel.cancel();
+            }
         }
-    }
-
-    pub fn client_gone(&self) -> bool {
-        self.client_gone
-    }
-
-    /// Resolves when the client has gone (its stream was dropped), even
-    /// while the run is sending nothing: the web noticed at its next
-    /// heartbeat; this notices at once.
-    pub fn gone(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
-        let tx = self.tx.clone();
-        async move { tx.closed().await }
     }
 }

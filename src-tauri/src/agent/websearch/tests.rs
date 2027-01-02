@@ -5,7 +5,8 @@
 //!
 //! The web's `test/test_agent_webfetch.py` and
 //! `test_agent_websearch_settings.py` are ported in `fetch_url`, `keyed`,
-//! `sources`, `fetch`, `preferred` and `prompt`.
+//! `sources`, `fetch`, `preferred` and `prompt`, its `test_agent_page_reader.py`
+//! in `page_reader`.
 
 mod chain;
 mod config;
@@ -14,6 +15,7 @@ mod fetch;
 mod fetch_url;
 mod history;
 mod keyed;
+mod page_reader;
 mod preferred;
 mod prompt;
 mod providers;
@@ -21,7 +23,9 @@ mod research;
 mod sources;
 mod taint;
 mod tool;
+mod watched;
 
+use super::page_reader::Reach;
 use super::providers::Net;
 use crate::agent::outbound::fake::FakeServer;
 use crate::security::Unlocked;
@@ -48,7 +52,8 @@ pub fn ctx() -> TestCtx {
     t
 }
 
-/// Every provider on the fake, with a gate of `places`.
+/// Every provider on the fake, with a gate of `places`. A page read from this
+/// computer is found nowhere: no test leaves it.
 pub fn net_on(fake: &FakeServer, places: usize) -> Net {
     Net {
         exa_search: fake.url(EXA_SEARCH),
@@ -62,6 +67,10 @@ pub fn net_on(fake: &FakeServer, places: usize) -> Net {
         firecrawl_scrape: fake.url(FIRECRAWL_SCRAPE),
         tinyfish_search: fake.url(TINYFISH_SEARCH),
         tinyfish_fetch: fake.url(TINYFISH_FETCH),
+        pages: Reach {
+            lookup: Arc::new(page_reader::Names::default()),
+            ..Reach::internet()
+        },
         gate: Arc::new(Semaphore::new(places)),
         gate_wait: Duration::from_millis(100),
     }

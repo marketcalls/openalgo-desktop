@@ -4,7 +4,12 @@
 //! Walks a value, replacing the value of any key whose name looks like a
 //! credential and any string that looks like a key, and caps depth, list
 //! length and string length. Used on tool arguments and results before
-//! they reach a frame, an audit row or the log.
+//! they reach a frame, an audit row or the log. A text is read for what it
+//! names a secret too ([`named`]).
+
+pub(in crate::agent) mod named;
+pub(in crate::agent) mod names;
+pub(in crate::agent) mod written;
 
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -34,7 +39,10 @@ const SECRET_KEY_MARKERS: &[&str] = &[
     "pepper",
     "private",
     "passphrase",
+    "passcode",
     "totp",
+    "jkey",
+    "mpin",
 ];
 
 /// Names that contain a marker but are not secrets (token counts, an
@@ -65,25 +73,30 @@ const SAFE_KEY_NAMES: &[&str] = &[
 /// pure-hex string (every generated key here), and the published prefixes of
 /// the common services' keys, as the web lists them: AWS (`AKIA`, `ASIA`),
 /// Slack (`xox?-`), Google (`AIza`), GitLab (`glpat-`), GitHub (`ghp_` and
-/// kin, `github_pat_`), with a Telegram bot's token, which its address
-/// carries. A share is spared: `ASIANPAINT28MAR26FUT` has the
+/// kin, `github_pat_`), Stripe (`sk_live_`), with the tokens of a Telegram
+/// bot, which its address carries, a Slack app (`xapp-`) and a Discord bot, and
+/// the address of an automation (`oaar_`). A share is spared: `ASIANPAINT28MAR26FUT` has the
 /// length and the letters of an `ASIA` key, so one starting `ASIANP` is not
 /// read as a key (the web hides that symbol).
 static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"\bsk-[A-Za-z0-9_\-]{16,}",
-        r"(?i)\bBearer\s+[A-Za-z0-9._\-]{16,}",
+        r"(?i)\bBearer\s+[A-Za-z0-9._~+/\-]{16,}=*",
         r"\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*",
         r"\b[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}",
         r"(?i)\b[0-9a-f]{32,}\b",
         r"\bAKIA[0-9A-Z]{16}\b",
         r"\bASIA(?:[0-9A-MO-Z][0-9A-Z]|N[0-9A-OQ-Z])[0-9A-Z]{14}\b",
         r"\bxox[abposr]-[A-Za-z0-9\-]{10,}",
+        r"\bxapp-[A-Za-z0-9\-]{10,}",
+        r"\bsk_(?:live|test)_[A-Za-z0-9]{16,}",
         r"\bAIza[0-9A-Za-z_\-]{35}",
         r"\bglpat-[A-Za-z0-9_\-]{20,}",
         r"\bgh[pousr]_[A-Za-z0-9]{20,}",
         r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+        r"\boaar_[A-Za-z0-9_\-]{16,}",
         r"[0-9]{8,10}:[A-Za-z0-9_\-]{34,}",
+        r"\b[A-Za-z0-9_\-]{23,28}\.[A-Za-z0-9_\-]{6,7}\.[A-Za-z0-9_\-]{27,40}",
     ]
     .iter()
     .filter_map(|p| Regex::new(p).ok())
@@ -119,25 +132,38 @@ pub fn is_secret_key(key: &str) -> bool {
 /// The longest instrument token kept under a bare `token` key.
 const MAX_INSTRUMENT_TOKEN_DIGITS: usize = 12;
 
-/// A bare `token` or `tokens` field: kept only when it is an instrument
-/// token (a short run of digits, or such a number); anything else is
-/// treated as the credential it may be (security review, 2026-10-27: the
-/// web safelisted the name and let a broker auth token through).
-fn redact_token(value: &Value) -> Value {
-    let short_digits = |s: &str| {
-        !s.is_empty()
-            && s.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
-            && s.chars().all(|c| c.is_ascii_digit())
-    };
+/// A run of digits short enough for an instrument token.
+fn is_short_digits(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
+        && text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A bare `token` or `tokens` field: kept only when it is an instrument's
+/// (`is_instruments`, or a short whole number); anything else is treated as
+/// the credential it may be (security review, 2026-10-27: the web safelisted
+/// the name and let a broker auth token through).
+fn redact_token(value: &Value, is_instruments: &dyn Fn(&str) -> bool) -> Value {
     match value {
-        Value::Number(n) if n.is_u64() && short_digits(&n.to_string()) => value.clone(),
-        Value::String(s) if short_digits(s.trim()) => value.clone(),
+        Value::Number(n) if n.is_u64() && is_short_digits(&n.to_string()) => value.clone(),
+        Value::String(s) if is_instruments(s.trim()) => value.clone(),
         Value::Array(items) => {
-            Value::Array(items.iter().take(MAX_ITEMS).map(redact_token).collect())
+            let items = items.iter().take(MAX_ITEMS);
+            Value::Array(items.map(|v| redact_token(v, is_instruments)).collect())
         }
         Value::Null => Value::Null,
         _ => Value::String(REDACTED.into()),
     }
+}
+
+/// Whether a `token` field's text is an instrument's (the web's
+/// `_hidden_token`): a long number or a symbol only beside the instrument's
+/// own symbol or exchange.
+fn is_instrument_token(text: &str, fields: &Map<String, Value>) -> bool {
+    (is_short_digits(text) && text.len() < names::SHORTEST)
+        || named::is_an_instruments(text, || {
+            fields.keys().any(|k| named::names_an_instrument(k))
+        })
 }
 
 /// The fewest separate numbers in a name that make it a random key: of
@@ -215,6 +241,7 @@ pub fn redact_secrets(value: &str) -> String {
     for pattern in SECRET_VALUES.iter() {
         text = pattern.replace_all(&text, REDACTED).into_owned();
     }
+    text = named::hide(&text);
     if let Some(re) = LONG_RUN.as_ref() {
         text = re
             .replace_all(&text, |c: &regex::Captures<'_>| {
@@ -232,49 +259,68 @@ pub fn redact_secrets(value: &str) -> String {
 
 /// A copy of `value` with every secret removed and every size bounded.
 pub fn redact(value: &Value) -> Value {
-    walk(value, 0)
+    walk(value, 0, Sizes::Bounded)
 }
 
 /// [`redact`] for an argument mapping.
 pub fn redact_map(args: &Map<String, Value>) -> Map<String, Value> {
-    match walk(&Value::Object(args.clone()), 0) {
+    match walk(&Value::Object(args.clone()), 0, Sizes::Bounded) {
         Value::Object(m) => m,
         _ => Map::new(),
     }
 }
 
-fn walk(value: &Value, depth: usize) -> Value {
-    if depth > MAX_DEPTH {
+/// A copy of `value` with every secret removed and nothing else left out, for
+/// a program that reads it whole: what a connector's own page in the chat is
+/// given ([`crate::agent::apps`]). Its caller bounds it.
+pub fn mask(value: &Value) -> Value {
+    walk(value, 0, Sizes::AsTheyAre)
+}
+
+/// Whether what is left of a value is cut to a size for reading.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sizes {
+    Bounded,
+    AsTheyAre,
+}
+
+fn walk(value: &Value, depth: usize, sizes: Sizes) -> Value {
+    let bounded = sizes == Sizes::Bounded;
+    if bounded && depth > MAX_DEPTH {
         return Value::String("[nested too deeply]".into());
     }
     match value {
         Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
-        Value::String(s) => Value::String(redact_text(s)),
+        Value::String(s) if bounded => Value::String(redact_text(s)),
+        Value::String(s) => Value::String(redact_secrets(s)),
         Value::Object(map) => Value::Object(
             map.iter()
                 .map(|(k, v)| {
                     let bare = k.trim().to_lowercase();
-                    let v = if bare == "token" || bare == "tokens" {
-                        redact_token(v)
+                    let v = if bare == "token" {
+                        redact_token(v, &|text| is_instrument_token(text, map))
+                    } else if bare == "tokens" {
+                        redact_token(v, &is_short_digits)
                     } else if is_secret_key(k) {
                         Value::String(REDACTED.into())
                     } else {
-                        walk(v, depth + 1)
+                        walk(v, depth + 1, sizes)
                     };
                     (k.clone(), v)
                 })
                 .collect(),
         ),
         Value::Array(items) => {
+            let most = if bounded { MAX_ITEMS } else { items.len() };
             let mut out: Vec<Value> = items
                 .iter()
-                .take(MAX_ITEMS)
-                .map(|v| walk(v, depth + 1))
+                .take(most)
+                .map(|v| walk(v, depth + 1, sizes))
                 .collect();
-            if items.len() > MAX_ITEMS {
+            if items.len() > most {
                 out.push(Value::String(format!(
                     "... [{} more items]",
-                    items.len() - MAX_ITEMS
+                    items.len() - most
                 )));
             }
             Value::Array(out)
@@ -310,6 +356,31 @@ mod tests {
         assert_eq!(r["hex"], REDACTED);
     }
 
+    /// A page of a connector's reads all of it: only the secrets go.
+    #[test]
+    fn a_mask_hides_the_same_secrets_and_cuts_nothing() {
+        let mut deep = json!({"apikey": "abc", "last": 1});
+        for _ in 0..MAX_DEPTH + 4 {
+            deep = json!({ "in": deep });
+        }
+        let long = "word ".repeat(MAX_STRING);
+        let many: Vec<usize> = (0..MAX_ITEMS + 50).collect();
+        let value = json!({
+            "deep": deep, "long": long, "many": many,
+            "note": "use sk-ABCDEFGHIJKLMNOPQRST now", "token": "x-auth-123",
+        });
+        let masked = mask(&value);
+        assert_eq!(masked["long"], value["long"]);
+        assert_eq!(masked["many"], value["many"]);
+        let (mut was, mut is) = (&value["deep"], &masked["deep"]);
+        while let Some(inner) = was.get("in") {
+            (was, is) = (inner, &is["in"]);
+        }
+        assert_eq!(is, &json!({"apikey": REDACTED, "last": 1}));
+        assert_eq!(masked["note"], "use [redacted] now");
+        assert_eq!(masked["token"], REDACTED);
+    }
+
     /// Security review, 2026-10-27: the web safelisted a bare `token`, so a
     /// broker's auth token in a field of that name went to the model and
     /// the audit unmasked.
@@ -330,6 +401,69 @@ mod tests {
         assert_eq!(r["symboltoken"], "3045");
         assert_eq!(r["instrument_token"], 408065);
         assert_eq!(redact(&json!({"token": "2885"}))["token"], "2885");
+    }
+
+    /// The web's `test_a_bare_token_field_is_hidden_unless_it_is_an_instrument_s`
+    /// and `test_a_tool_result_keeps_its_instrument_ids`.
+    #[test]
+    fn a_long_token_is_an_instruments_beside_its_symbol() {
+        for alone in ["99926000", "BANKNIFTY"] {
+            assert_eq!(redact(&json!({"token": alone}))["token"], REDACTED);
+        }
+        for kept in [
+            json!({"token": "99926000", "exchange": "NSE", "tradingsymbol": "NIFTY"}),
+            json!({"token": 99926000}),
+            json!({
+                "token": "NSE_EQ|INE002A01018",
+                "note": "exchange_token=NSE_EQ|INE002A01018",
+                "quote": r#"{"instrument_token": "NSE_EQ|INE848E01016", "ltp": 2450.5}"#,
+            }),
+        ] {
+            assert_eq!(redact(&kept), kept);
+        }
+    }
+
+    /// A text is cut after its secrets are hidden, so none is cut in half.
+    #[test]
+    fn what_a_text_names_a_secret_is_removed_before_it_is_cut() {
+        let secret = ["Zq81", "Lx0pRt"].concat();
+        let text = format!(
+            "{} api_key={} {}",
+            "x".repeat(MAX_STRING - 12),
+            secret,
+            "y".repeat(50)
+        );
+        let shown = redact_text(&text);
+        assert!(
+            !shown.contains("Zq81") && shown.contains("truncated"),
+            "{shown}"
+        );
+        // A key with base64's signs in it, and one of two parts, go whole.
+        let start = ["abcdefgh", "ijklmnop"].concat();
+        let hex = "0123456789abcdef".repeat(2);
+        for (said, shown) in [
+            (format!("Bearer {start}+q/r== INFY"), "[redacted] INFY"),
+            (
+                format!("Authorization: Bearer {start}+q/r== INFY"),
+                "Authorization: [redacted] INFY",
+            ),
+            (
+                format!("Authorization: {hex}:abc123"),
+                "Authorization: [redacted]",
+            ),
+            (
+                format!("Authorization: token {hex}:abc123"),
+                "Authorization: [redacted]",
+            ),
+        ] {
+            assert_eq!(redact_secrets(&said), shown);
+            assert_eq!(redact_secrets(shown), shown);
+        }
+        let fields = redact(&json!({"mpin": 1234, "jKey": "a", "note": "MPIN: 1234"}));
+        assert_eq!(
+            fields,
+            json!({"mpin": REDACTED, "jKey": REDACTED, "note": "MPIN: [redacted]"})
+        );
     }
 
     #[test]
@@ -364,6 +498,12 @@ mod tests {
             ("AKIA", "IOSFODNN7EXAMPLE"),
             ("ASIA", "IOSFODNN7EXAMPLE"),
             ("xoxb", "-1234567890-abcdefghij"),
+            ("xapp", "-1-A0123456789-abcdef"),
+            ("sk", "_live_abcdefghij1234567890"),
+            (
+                "MTIzNDU2Nzg5MDEyMzQ1Njc4",
+                ".Gh4x2z.abcdefghijklmnopqrstuvwxyz01",
+            ),
             ("AIza", "SyA1234567890abcdefghijklmnopqrstuv"),
             ("glpat", "-abcdefghij1234567890"),
             ("ghp", "_abcdefghij1234567890"),

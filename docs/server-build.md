@@ -115,14 +115,14 @@ What the code already does, checked against 1.0.13:
   the React app (embedded with `rust-embed`, `server/spa.rs`), `/api/v1`,
   Socket.IO, `/mcp` and the broker callbacks; the feed listens on `:8765`.
 - **The frontend talks HTTP and Socket.IO only.** Tauri `invoke` is limited to
-  eight shell commands (`commands::handler`: `startup_status`,
+  nine shell commands (`commands::handler`: `startup_status`,
   `retry_server`, `restart_server`, `open_external`, `reset_account`,
-  `start_fresh`, `window_proof`, `restart_to_update`). `src/lib/desktop.ts`
+  `start_fresh`, `window_proof`, `restart_to_update`, `save_card`). `src/lib/desktop.ts`
   already works in a plain browser tab, and the pages that need the shell
   (`ResetAccountCard`, `StartFreshCard`, `UpdateNotice`, voice) already check
   `isDesktopShell()`.
-- **Only five Rust files import `tauri`:** `lib.rs`, `commands/mod.rs`,
-  `commands/quit.rs`, `updater.rs` and `trading/runner/window.rs`. One more
+- **Only six Rust files import `tauri`:** `lib.rs`, `commands/mod.rs`,
+  `commands/quit.rs`, `commands/save_card.rs`, `updater.rs` and `trading/runner/window.rs`. One more
   file uses `webkit2gtk` (the voice settings of the main window).
 - **A windowless server already runs.** `examples/dev_server.rs` and
   `examples/e2e_server.rs` start `AppState`, the HTTP server and (in the e2e

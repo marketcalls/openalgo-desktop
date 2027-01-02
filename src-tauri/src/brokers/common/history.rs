@@ -7,7 +7,7 @@
 
 use crate::brokers::types::Candle;
 use crate::clock::IST_OFFSET_SECS;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use chrono::{NaiveDate, NaiveTime};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,6 +16,23 @@ use std::sync::Arc;
 /// close)` epoch seconds, `None` when it has none. It reads the database: an
 /// adapter calls it on the blocking pool.
 pub type SessionReader = Arc<dyn Fn(NaiveDate) -> Result<Option<(i64, i64)>> + Send + Sync>;
+
+/// The sessions of `days`, in their order; a day without one is left out, and
+/// a calendar that cannot be read is an error. The calendar is a database, so
+/// it is read off the runtime.
+pub(crate) async fn read_sessions(
+    days: Vec<NaiveDate>,
+    session: SessionReader,
+) -> Result<Vec<(NaiveDate, (i64, i64))>> {
+    let read = move || -> Result<Vec<(NaiveDate, (i64, i64))>> {
+        days.into_iter()
+            .filter_map(|day| session(day).map(|s| Some((day, s?))).transpose())
+            .collect()
+    };
+    tokio::task::spawn_blocking(read)
+        .await
+        .map_err(|e| AppError::Internal(format!("market calendar read: {}", e)))?
+}
 
 /// The pre-open bars in a broker's intraday history, which the history
 /// service leaves out (`Broker::history_pre_open`).

@@ -83,6 +83,9 @@ certified for is in
 - **FR-BRK-37** A Nubra history that cannot be read whole is an error, never a chart with days left out. All Nubra charts together, and the open interest of futures, stay within its 60 history requests a minute, those sent again included; one long chart leaves room for the others, and polled quotes leave room for charts. (`src-tauri/src/brokers/nubra/history_v2.rs`)
 - **FR-BRK-38** Nubra sends a symbol's live price, volume, day and book apart; each is added to what the others said. What Nubra has not sent is left out, an update older than the last one changes nothing, and a new day or a new connection starts without the values from before it. After a reconnect the market depth waits a few seconds for the new price. The previous close, which the live feed does not carry, is read once a day, again when it was read before the day began, and a read that failed is not repeated for a minute. (`src-tauri/src/brokers/nubra/streaming/stream.rs`)
 - **FR-BRK-39** Nubra's live prices and order updates connect only to the address Nubra gives for the session. Without one the session token is sent nowhere and Nubra is asked again; a session Nubra ends, or refuses every time it is asked, stops the feed until the next sign-in, and a single refusal does not. (`src-tauri/src/brokers/nubra/streaming/mod.rs`)
+- **FR-BRK-40** A Firstock history that cannot be read whole is an error that says what Firstock answered, never a chart with a gap. Its candles are fitted to the exchange's session, a daily candle carries the date it traded, and a futures or options candle carries the open interest of its last minute. (`src-tauri/src/brokers/firstock/history.rs`)
+- **FR-BRK-41** A completed Firstock order whose live update has no fill price takes its price and quantity from the order book, read once; without one there the update goes out as it came. (`src-tauri/src/brokers/firstock/order_stream.rs`)
+- **FR-BRK-42** Firstock's shares of every series and its indices have the type `EQ`; a contract list stored by an earlier version is corrected on the first start, without a download. (`src-tauri/src/brokers/firstock/master_contract.rs`)
 
 ## Limits and defaults
 
@@ -102,6 +105,7 @@ certified for is in
 | Fyers Standard, orders and account | 10 a second, 200 a minute, 100,000 a day each |
 | Fyers Prime | 10 a second, 500 a minute, 500,000 a day |
 | Nubra, history | 60 a minute; a chart waits up to 60 seconds for its turn |
+| Firstock, history | One request every 0.35 seconds; 1 to 30 second candles for the last two market days |
 
 The brokers that send no sign-in reference back: Dhan, Flattrade, Shoonya, Zebu,
 TradeSmart, Arrow, HDFC Sky, HDFC Securities, Alice Blue, Rupeezy and Nuvama.

@@ -154,8 +154,8 @@ OpenAlgo password. The data folder for each system is in
 [chapter 04](../04-installation/README.md#where-your-data-lives).
 
 The app connects to your broker, to GitHub when it checks for a new version,
-and to the services you choose to connect (Telegram, WhatsApp, a tunnel for
-webhooks).
+and to the services you choose to connect (Telegram, WhatsApp, Slack, Discord,
+a tunnel for webhooks).
 
 ## What OpenAlgo Desktop is not
 

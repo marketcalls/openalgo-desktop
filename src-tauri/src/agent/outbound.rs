@@ -1,5 +1,5 @@
 //! The Agent's requests outside a model turn: the ChatGPT plan's sign-in
-//! (device code, poll, token exchange, renewal) and the web search and
+//! (keys, token exchange, renewal, revocation, models) and the web search and
 //! page read providers (DuckDuckGo, Exa, Firecrawl, Perplexity, Tavily,
 //! TinyFish).
 //!
@@ -42,6 +42,8 @@ pub fn error_kind(e: &reqwest_agent::Error) -> &'static str {
         "transport"
     }
 }
+
+pub mod place;
 
 #[cfg(test)]
 pub mod fake;

@@ -11,7 +11,7 @@
 
 use super::fetch_url::MAX_URL_CHARS;
 use super::providers::{
-    self, ask_json, bounded, Ask, Auth, Link, Net, Outcome, FETCH_PROVIDER_TIMEOUT_MS,
+    self, ask_json, bounded, Age, Ask, Auth, Failed, Link, Net, Outcome, FETCH_PROVIDER_TIMEOUT_MS,
     FETCH_TIMEOUT, MAX_SNIPPET_CHARS, MAX_TITLE_CHARS, SEARCH_TIMEOUT,
 };
 use super::{exa, label, EXA, FIRECRAWL, TAVILY, TINYFISH};
@@ -43,11 +43,17 @@ pub async fn search_with(
 }
 
 /// A page read on a fetch provider (`_PAGE_FETCH`).
-pub async fn fetch_with(net: &Net, provider: &'static str, url: &str, key: &Secret) -> Outcome {
+pub async fn fetch_with(
+    net: &Net,
+    provider: &'static str,
+    url: &str,
+    key: &Secret,
+    age: Age,
+) -> Outcome {
     match provider {
-        EXA => exa::fetch(net, url, key).await,
-        FIRECRAWL => firecrawl_fetch(net, url, key).await,
-        TINYFISH => tinyfish_fetch(net, url, key).await,
+        EXA => exa::fetch(net, url, key, age).await,
+        FIRECRAWL => firecrawl_fetch(net, url, key, age).await,
+        TINYFISH => tinyfish_fetch(net, url, key, age).await,
         other => Outcome::failed(other, format!("{} does not read pages.", label(other))),
     }
 }
@@ -105,7 +111,7 @@ pub(super) fn objects<'a>(payload: &'a Value, field: &str) -> Vec<&'a Value> {
 }
 
 /// A failure after the provider answered, so its key was used.
-pub(super) fn answered_failure(provider: &'static str, error: impl Into<String>) -> Outcome {
+pub(super) fn answered_failure(provider: &'static str, error: impl Into<Failed>) -> Outcome {
     Outcome {
         key_used: true,
         ..Outcome::failed(provider, error)
@@ -215,17 +221,20 @@ pub async fn tinyfish_search(net: &Net, query: &str, max_results: usize, key: &S
 /// Read one page as markdown through Firecrawl (`_firecrawl_fetch`). The
 /// page's own error status, which Firecrawl reports inside a 200 answer,
 /// is a failure.
-pub async fn firecrawl_fetch(net: &Net, url: &str, key: &Secret) -> Outcome {
+pub async fn firecrawl_fetch(net: &Net, url: &str, key: &Secret, age: Age) -> Outcome {
     let Ok(_place) = tokio::time::timeout(net.gate_wait, net.gate.acquire()).await else {
         return Outcome::busy(FIRECRAWL, "Web fetch");
     };
     let started = Instant::now();
-    let body = json!({
+    let mut body = json!({
         "url": url,
         "formats": ["markdown"],
         "onlyMainContent": true,
         "timeout": FETCH_PROVIDER_TIMEOUT_MS,
     });
+    if age == Age::Now {
+        body["maxAge"] = json!(0);
+    }
     let payload = match ask_json(Ask {
         provider: FIRECRAWL,
         url: &net.firecrawl_scrape,
@@ -281,12 +290,12 @@ pub async fn firecrawl_fetch(net: &Net, url: &str, key: &Secret) -> Outcome {
 
 /// Read one page as markdown through TinyFish (`_tinyfish_fetch`), which
 /// reports a page it could not read inside a 200 answer.
-pub async fn tinyfish_fetch(net: &Net, url: &str, key: &Secret) -> Outcome {
+pub async fn tinyfish_fetch(net: &Net, url: &str, key: &Secret, age: Age) -> Outcome {
     let Ok(_place) = tokio::time::timeout(net.gate_wait, net.gate.acquire()).await else {
         return Outcome::busy(TINYFISH, "Web fetch");
     };
     let started = Instant::now();
-    let body = json!({
+    let mut body = json!({
         "urls": [url],
         "format": "markdown",
         "links": false,
@@ -294,6 +303,9 @@ pub async fn tinyfish_fetch(net: &Net, url: &str, key: &Secret) -> Outcome {
         "iframe_links": false,
         "per_url_timeout_ms": FETCH_PROVIDER_TIMEOUT_MS,
     });
+    if age == Age::Now {
+        body["ttl"] = json!(0);
+    }
     let payload = match ask_json(Ask {
         provider: TINYFISH,
         url: &net.tinyfish_fetch,

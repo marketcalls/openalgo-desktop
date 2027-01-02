@@ -2,6 +2,7 @@
 //! strings, the error type every public call returns, decimal helpers and the
 //! symbol-master view the engine needs.
 
+use crate::quantity::Quantity;
 use chrono::{NaiveDate, NaiveTime};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
@@ -45,6 +46,14 @@ impl Action {
         match self {
             Action::Buy => 1,
             Action::Sell => -1,
+        }
+    }
+
+    /// What `quantity` of this side adds to a position.
+    pub fn signed(&self, quantity: Quantity) -> Quantity {
+        match self {
+            Action::Buy => quantity,
+            Action::Sell => -quantity,
         }
     }
 }
@@ -176,6 +185,9 @@ pub const VALID_EXCHANGES: &[&str] = &[
 /// Exchanges whose quantity must be a multiple of the lot size.
 pub const LOT_SIZE_EXCHANGES: &[&str] = &["NFO", "BFO", "CDS", "BCD", "MCX", "NCDEX", "CRYPTO"];
 
+/// The exchange every crypto broker's instruments are listed on.
+pub(crate) const CRYPTO: &str = "CRYPTO";
+
 /// Derivative exchanges (web `FNO_EXCHANGES`, CRYPTO included).
 pub const FNO_EXCHANGES: &[&str] = &["NFO", "BFO", "MCX", "CDS", "BCD", "NCDEX", "NCO", "CRYPTO"];
 
@@ -211,7 +223,8 @@ impl SymbolKey {
 /// What the engine needs from the symbol master for one instrument.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SymbolMeta {
-    pub lotsize: i64,
+    /// One lot, which on a crypto exchange can be a fraction of a coin.
+    pub lotsize: Decimal,
     /// Multiplier for P&L (1 for everything except a few crypto contracts).
     pub contract_value: Decimal,
     /// Contract expiry from the master (`DD-MMM-YY`), used when the symbol
@@ -230,7 +243,7 @@ pub struct SymbolMeta {
 impl Default for SymbolMeta {
     fn default() -> Self {
         Self {
-            lotsize: 1,
+            lotsize: Decimal::ONE,
             contract_value: Decimal::ONE,
             expiry: None,
             underlying: None,
@@ -262,7 +275,7 @@ impl StaticSymbols {
             symbol,
             exchange,
             SymbolMeta {
-                lotsize,
+                lotsize: lotsize.into(),
                 ..SymbolMeta::default()
             },
         );
@@ -389,6 +402,8 @@ pub struct ErrorBody {
 pub const MARGIN_DP: u32 = 2;
 /// Decimal places kept for average prices.
 pub const AVG_DP: u32 = 8;
+/// Significant digits kept for a crypto average, the digits a float carries.
+pub(crate) const AVG_DIGITS: u32 = 15;
 /// Decimal places kept for P&L percentages (web DECIMAL(10,4)).
 pub const PCT_DP: u32 = 4;
 
@@ -426,9 +441,20 @@ pub fn dec_from_f64(x: f64) -> Decimal {
 }
 
 /// Money as the web serialises it: the DECIMAL(…,2) column read back as a
-/// float.
+/// float. A price is [`shown_price`].
 pub fn money(d: Decimal) -> f64 {
     d.round_dp(2).to_f64().unwrap_or(0.0)
+}
+
+/// A price as the books and events carry it: at two decimals on an Indian
+/// exchange, and in full on a crypto one, whose tick can be far smaller (web
+/// `SandboxPrice`, openalgo#2908).
+pub fn shown_price(price: Decimal, exchange: &str) -> f64 {
+    if exchange == CRYPTO {
+        float(price)
+    } else {
+        money(price)
+    }
 }
 
 /// A percentage as the web serialises it (DECIMAL(10,4)).
@@ -436,9 +462,10 @@ pub fn pct(d: Decimal) -> f64 {
     d.round_dp(PCT_DP).to_f64().unwrap_or(0.0)
 }
 
-/// An unrounded decimal as a float (totals the web computes in Python).
+/// An unrounded decimal as the float nearest to it (totals the web computes in
+/// Python). Read from its text: `to_f64` can miss by the last digit.
 pub fn float(d: Decimal) -> f64 {
-    d.to_f64().unwrap_or(0.0)
+    d.to_string().parse().unwrap_or(0.0)
 }
 
 /// Money in a trader-facing message: rupees with two decimals.

@@ -151,7 +151,7 @@ async fn no_operator_message_means_nothing_is_sent() {
     let fake = FakeServer::start().await;
     let _on = OnFake::new(&fake, 8);
     let mut c = run_ctx(&t, Surface::Chat);
-    c.operator_message = String::new();
+    c.operator_message = Default::default();
     let (search, research) = tools(&c);
     for (tool, a) in [
         (search, json!({"query": "RBI"})),

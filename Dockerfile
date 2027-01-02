@@ -20,8 +20,9 @@
 FROM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1 AS frontend
 WORKDIR /build
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY index.html openscript-runner.html vite.config.ts vite.runner-embedded.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
+COPY vite ./vite
 COPY public ./public
 COPY src ./src
 COPY src-tauri/tests/fixtures/agent/base_url_cases.json ./src-tauri/tests/fixtures/agent/

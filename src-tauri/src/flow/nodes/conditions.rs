@@ -17,6 +17,7 @@ use super::pyjson::float_value;
 use crate::flow::contract::node::{FlowNode, NodeCtx, NodeOutcome, WARNING};
 use crate::flow::contract::pyfmt;
 use crate::flow::node_contracts::default_product_for_exchange;
+use crate::quantity::{sandbox_size, Quantity};
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 
@@ -100,16 +101,20 @@ const POSITION_CONDITIONS: &str =
     "(exists, not_exists, quantity_above, quantity_below, pnl_above, pnl_below)";
 
 impl PositionCheck {
-    /// The position's quantity as a whole number: a number truncated, text
-    /// read as a number first (`"10.0"`, parity N-positionCheck-08).
-    fn quantity(v: Option<&Value>) -> Result<i64, String> {
-        let v = match v {
+    /// The quantity of the position `found`: in full in the sandbox, else a
+    /// whole number: a number truncated, text read as a number first
+    /// (`"10.0"`, parity N-positionCheck-08).
+    fn quantity(found: &Value) -> Result<Quantity, String> {
+        let v = match found.get("quantity") {
             Some(v) if pyfmt::truthy(v) => v,
-            _ => return Ok(0),
+            _ => return Ok(Quantity::ZERO),
         };
+        if let Some(size) = sandbox_size(v, found) {
+            return Ok(size);
+        }
         pyfmt::to_float(v)
             .filter(|f| f.is_finite())
-            .map(|f| f.trunc() as i64)
+            .map(|f| Quantity::from(f.trunc() as i64))
             .ok_or_else(|| {
                 format!(
                     "the position's quantity is not a number: {}",
@@ -169,8 +174,8 @@ impl FlowNode for PositionCheck {
                 read_failure(&result, "the position lookup failed"),
             );
         }
-        let read = Self::quantity(result.get("quantity"))
-            .and_then(|q| Self::pnl(result.get("pnl")).map(|p| (q, p)));
+        let read =
+            Self::quantity(&result).and_then(|q| Self::pnl(result.get("pnl")).map(|p| (q, p)));
         let (qty, pnl) = match read {
             Ok(v) => v,
             Err(message) => return undecided(ctx, ABORT, message),
@@ -195,11 +200,11 @@ impl FlowNode for PositionCheck {
             "exists" => (qty != 0, format!("qty={} != 0", qty)),
             "not_exists" => (qty == 0, format!("qty={} == 0", qty)),
             "quantity_above" => (
-                (qty as f64) > t,
+                qty.as_f64() > t,
                 format!("qty={} > {}", qty, pyfmt::float(t)),
             ),
             "quantity_below" => (
-                (qty as f64) < t,
+                qty.as_f64() < t,
                 format!("qty={} < {}", qty, pyfmt::float(t)),
             ),
             "pnl_above" => (

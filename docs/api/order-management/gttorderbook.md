@@ -210,6 +210,7 @@ Validation errors on this endpoint carry `message` as an object of field errors,
 |------|-----------|------|
 | 400 | `{"status": ["Must be one of: active, all."]}` | `status` is anything else, `cancelled` included |
 | 501 | `GTT orders are not supported for broker 'shoonya' yet` | Your broker has no GTT in OpenAlgo (live mode) |
+| 501 | `Firstock does not share its list of OCO orders. See them in the Firstock app. To change or cancel one from OpenAlgo, use the trigger ID returned when it was placed.` | Firstock takes OCO orders but lists none (live mode) |
 | 500 | `Failed to fetch GTT orderbook` | The broker call failed without a readable answer |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).

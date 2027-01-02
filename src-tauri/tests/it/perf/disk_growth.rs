@@ -10,7 +10,7 @@
 //! the file. A day passes between cycles.
 
 use super::{folder_bytes, Report};
-use crate::webui_support::{get, signed_in, with};
+use crate::webui_support::{get, with, H};
 use openalgo_desktop_lib::db::sqlite::monitor::{
     self as store, ErrorEntry, HealthRow, LatencyRow, TrafficRow, LATENCY_ROW_CAP, RETENTION,
 };
@@ -113,7 +113,8 @@ fn write_cycle(conn: &mut rusqlite::Connection, stamp: &str, cycle: usize) {
 #[ignore]
 async fn monitoring_tables_stay_bounded_and_growth_is_reported() {
     crate::isolated!(monitoring_tables_stay_bounded_and_growth_is_reported);
-    let (h, cookie, _) = signed_in();
+    let h = H::new();
+    h.setup();
     let dir = h.ctx.data_dir.clone();
     let capped = [
         "traffic_logs",
@@ -158,6 +159,9 @@ async fn monitoring_tables_stay_bounded_and_growth_is_reported() {
     // Health: every store's size, and the folder's growth, in a sample
     // taken now (the rows written above carry no sizes).
     openalgo_desktop_lib::services::health_service::sample_once(&h.ctx).unwrap();
+    // Signed in only now: a session ends at 03:00, and the cycles above have
+    // moved the clock on by a day each.
+    let (cookie, _) = h.session(true);
     let (s, v) = h
         .json(with(get("/health/api/current"), &cookie, None))
         .await;

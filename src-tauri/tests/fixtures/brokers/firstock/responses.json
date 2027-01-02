@@ -25,10 +25,7 @@
   ]},
   "history_minute": {"status":"success","data":[
     {"epochTime":1790826360,"open":"810.00","high":"811.00","low":"809.50","close":"810.50","volume":"1500"},
-    {"time":"2026-10-01T09:15:00","open":"809.00","high":"810.20","low":"808.80","close":"810.00","volume":"1500"}
-  ]},
-  "history_day": {"status":"success","data":[
-    {"epochTime":1790812800,"open":"808","high":"815","low":"805","close":"812","volume":"8000000"}
+    {"epochTime":1790826300,"open":"809.00","high":"810.20","low":"808.80","close":"810.00","volume":"1500"}
   ]},
   "index_list": {"status":"success","data":[
     {"exchange":"NSE","tradingSymbol":"NIFTY 50","idxname":"Nifty 50","token":"26000"},

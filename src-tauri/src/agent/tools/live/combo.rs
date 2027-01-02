@@ -10,7 +10,6 @@ use super::{
 };
 use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
-use crate::agent::contract::viz::no_sink_message;
 use crate::agent::tools::account::{current_mode, CURRENCY};
 use crate::agent::tools::answer::{tool_answer, Label};
 use crate::agent::tools::instrument::normalise_quote;
@@ -695,7 +694,7 @@ async fn deliver(
         .viz
         .emit("stream_combo", LIVE_COMBO_VIZ, safe, &label, source)
     {
-        let message = no_sink_message("live combination card");
+        let message = ctx.viz.not_drawn("live combination card", &label);
         return Ok(tool_answer("stream_combo", &message, notices, &[]));
     }
     let labels: [Label<'_>; 2] = [

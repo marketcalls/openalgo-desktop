@@ -214,8 +214,8 @@ async fn test_two_exit_smart_orders_do_not_reverse_the_position() {
                 exchange: "NSE".into(),
                 product: "MIS".into(),
                 action: "SELL".into(),
-                quantity: 0,
-                position_size: 0,
+                quantity: 0.into(),
+                position_size: 0.into(),
                 ..Default::default()
             })
             .await
@@ -389,7 +389,7 @@ async fn test_a_leg_never_waits_for_another_order_on_its_position() {
             exchange: "NSE".into(),
             action: "BUY".into(),
             product: "CNC".into(),
-            quantity: 1,
+            quantity: 1.into(),
             pricetype: "LIMIT".into(),
             price: Some(d("95")),
             triggerprice_sl: Some(d("95")),

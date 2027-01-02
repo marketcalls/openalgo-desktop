@@ -32,7 +32,7 @@ const AFTER_CONNECT: &str =
 base-uri 'self'; form-action 'self'";
 
 /// The policy for a page loaded with this `Host` header.
-pub(crate) fn policy(cfg: &ServerConfig, host_header: Option<&str>) -> String {
+pub fn policy(cfg: &ServerConfig, host_header: Option<&str>) -> String {
     policy_for(cfg, host_header, crate::edition::SERVER)
 }
 
