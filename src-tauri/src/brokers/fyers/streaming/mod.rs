@@ -275,6 +275,17 @@ struct TopicState {
     values: Vec<Option<i32>>,
     multiplier: u16,
     precision: u8,
+    /// The exchange's number of the instrument, as the first answer names it.
+    exchange_token: Option<u32>,
+}
+
+/// The part every first answer ends with.
+struct Trailing {
+    /// The multiplier and the precision, when both are there.
+    scale: Option<(u16, u8)>,
+    exchange_token: Option<u32>,
+    /// Whether the part is whole: only then is the next record's place known.
+    whole: bool,
 }
 
 /// Bytes cursor that never panics.
@@ -312,19 +323,22 @@ impl<'a> Cursor<'a> {
     fn skip(&mut self, n: usize) {
         self.off = (self.off + n).min(self.b.len());
     }
-    /// The part every first answer ends with: two unused bytes, the
-    /// multiplier, the precision and three strings (exchange, exchange token,
-    /// symbol). The two numbers when both are there, and whether the part is
-    /// whole: only then is the next record's place known.
-    fn trailing(&mut self) -> (Option<(u16, u8)>, bool) {
+    /// Two unused bytes, the multiplier, the precision and three strings
+    /// (exchange, exchange token, symbol).
+    fn trailing(&mut self) -> Trailing {
         self.skip(2);
         let scale = self.u16_be().zip(self.u8());
-        let whole = scale.is_some()
-            && (0..3).all(|_| {
-                self.u8()
-                    .is_some_and(|len| self.bytes(usize::from(len)).is_some())
-            });
-        (scale, whole)
+        let strings = if scale.is_some() { 3 } else { 0 };
+        let strings: Vec<&[u8]> = (0..strings)
+            .map_while(|_| self.u8().and_then(|len| self.bytes(usize::from(len))))
+            .collect();
+        Trailing {
+            scale,
+            exchange_token: strings
+                .get(1)
+                .and_then(|text| std::str::from_utf8(text).ok()?.parse().ok()),
+            whole: strings.len() == 3,
+        }
     }
     fn values(&mut self, count: usize) -> Vec<Option<i32>> {
         (0..count)
@@ -497,19 +511,20 @@ impl HsmFeed {
         let mut values = c.values(count as usize);
         values.resize(kind.field_len().max(values.len()), None);
         values.truncate(kind.field_len());
-        let (scale, whole) = c.trailing();
+        let end = c.trailing();
         // An index cut short here still gives its price, as on the web.
-        if !whole && kind != Topic::Index {
+        if !end.whole && kind != Topic::Index {
             return false;
         }
         // web `_price_scale` defaults.
-        let (multiplier, precision) = scale.unwrap_or((1, 2));
+        let (multiplier, precision) = end.scale.unwrap_or((1, 2));
         let state = TopicState {
             name,
             kind,
             values,
             multiplier,
             precision,
+            exchange_token: end.exchange_token,
         };
         self.emit(&state, SNAPSHOT, out);
         let first_quote = (kind == Topic::Scrip
@@ -529,7 +544,7 @@ impl HsmFeed {
         if let Some(depth) = first_quote.and_then(|n| self.sibling(&n, "sf|", "dp|")) {
             self.emit(depth, SNAPSHOT, out);
         }
-        whole
+        end.whole
     }
 
     /// The live state of the scrip's other feed (`sf|<seg>|<token>` and
@@ -749,6 +764,7 @@ fn index_tick(sub: &TopicSub, st: &TopicState, now: i64) -> NormalizedTick {
     // web `map_to_openalgo_quote`: an index record's feed time goes out as
     // `exchange_time` too.
     t.extras.exchange_time_ms = field(st, 2).map(|s| i64::from(s) * 1000);
+    t.extras.index_token = st.exchange_token;
     t.derive_change();
     t
 }

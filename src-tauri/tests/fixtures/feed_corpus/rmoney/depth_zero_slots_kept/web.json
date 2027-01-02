@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "rmoney",
   "inputs_sha256": "ee195d0ec60aa1a4b90243a3c236e3827a2c97c8f72be118bd53d856c4f02870",
   "instruments": [

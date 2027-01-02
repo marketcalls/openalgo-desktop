@@ -1,0 +1,44 @@
+# HSM data feed: the first answers of NIFTY and of an option in one message. The index's ends like the option's: two unused bytes, multiplier, precision and three strings (built as web test/test_fyers_hsm_index_first_answer.py builds them).
+00000600000000  # length (unused), type 6 (data feed), padding
+0002  # scrip count
+531500  # snapshot record (83), topic id 21 (little-endian)
+1269667c6e73655f636d7c4e69667479203530  # topic name if|nse_cm|Nifty 50
+06  # field count 6
+002527ea  # ltp 2435050
+00251430  # prev_close_price 2430000
+6ae19a51  # exch_feed_time 1793170001
+00253b59  # high_price 2440025
+00251093  # low_price 2429075
+00251818  # open_price 2431000
+0000 0001 02  # two unused bytes, multiplier 1, precision 2
+034e5345  # NSE
+053236303030  # 26000
+0d4e4946545935302d494e444558  # NIFTY50-INDEX
+531600  # snapshot record (83), topic id 22 (little-endian)
+0f73667c6e73655f666f7c3431323334  # topic name sf|nse_fo|41234
+15  # field count 21
+00004876  # ltp 18550
+00001d4c  # vol_traded_today 7500
+6ae19a50  # last_traded_time 1793170000
+6ae19a51  # exch_feed_time 1793170001
+00000041  # bid_size 65
+00000082  # ask_size 130
+00004871  # bid_price 18545
+00004880  # ask_price 18560
+00000041  # last_traded_qty 65
+00016378  # tot_buy_qty 91000
+000157c0  # tot_sell_qty 88000
+0000465a  # avg_trade_price 18010
+0013d620  # OI 1300000
+00004268  # low_price 17000
+00004a51  # high_price 19025
+80000000  # Yhigh (absent)
+80000000  # Ylow (absent)
+00000005  # lower_ckt 5
+0000ef33  # upper_ckt 61235
+0000445c  # open_price 17500
+0000448e  # prev_close_price 17550
+0000 0001 02  # two unused bytes, multiplier 1, precision 2
+034e5345  # NSE
+053431323334  # 41234
+114e49465459323644454332353030304345  # NIFTY26DEC25000CE

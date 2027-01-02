@@ -96,8 +96,9 @@ pub(crate) enum Source {
     /// The book packet's own time (web Fyers TBT `feed_time`).
     BookTime(Unit),
     /// The broker token less its first ten digits, the exchange's token
-    /// (web Fyers `exchange_token` from the fytoken, fyers_mapping.py:82);
-    /// none for an index (the web sends a placeholder `""`).
+    /// (web Fyers `exchange_token` from the fytoken, fyers_mapping.py:83).
+    /// For an index the number its own packet names, and none where the
+    /// packet names none (the web sends a placeholder `""`).
     ExchangeToken,
     /// The broker's trading symbol (web Fyers TBT, fyers_mapping.py:305).
     BrokerSymbol,

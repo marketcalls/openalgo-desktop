@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "nubra",
   "inputs_sha256": "9450273488a03ac52b1cf643c7d400511d9a71919ebcc2592082ae8dfc3cf9ae",
   "instruments": [

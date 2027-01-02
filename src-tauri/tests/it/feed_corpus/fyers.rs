@@ -34,6 +34,7 @@ corpus_cases!(
         quote_ltp_snapshot_update,
         depth_before_first_quote,
         index_quote,
+        index_then_an_option_in_one_message,
         order_lifecycle,
         tbt_50_depth,
         hsm_reconnect,

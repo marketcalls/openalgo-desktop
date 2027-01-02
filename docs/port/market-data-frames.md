@@ -238,9 +238,11 @@ Deliberate differences, each a web defect or a desktop rule:
 - `token` (Arrow, both HDFC, Rupeezy, Upstox) is the instrument's broker
   token from the symbol master, as text. Fyers names its frames as its web
   adapter does: the exchange's token (the fytoken less its first ten
-  digits, `Source::ExchangeToken`, fyers_mapping.py:82) on HSM frames and
+  digits, `Source::ExchangeToken`, fyers_mapping.py:83) on HSM frames and
   the ticker (`NSE:SBIN-EQ`, the master's `brsymbol`) on TBT 50-level
-  frames; an index has no `token` (the web's `""` placeholder).
+  frames. An index's is the one its own first answer names
+  (`QuoteExtras::index_token`, web openalgo#2932), kept with its later prices;
+  an answer that names none has no `token` (the web's `""` placeholder).
 - Fyers' `update_type` (`BrokerField::UpdateType`, text; a depth packet's
   own on the Depth frame built on it, `NormalizedDepth::broker_fields`) and its 50-level
   frame's `total_buy_qty`, `total_sell_qty`, `feed_time` (the TBT

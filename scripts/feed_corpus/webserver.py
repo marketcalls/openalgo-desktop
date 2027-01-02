@@ -100,8 +100,11 @@ class _Bus:
 
     async def recv_multipart(self):
         if not self.queue:
+            # A quiet bus has no answer: the listener keeps its receive open
+            # until its wait ends (web openalgo#3039), sees that it was
+            # stopped and cancels it.
             self.server.proxy.running = False
-            raise TimeoutError
+            await asyncio.Event().wait()
         index, topic, data = self.queue.pop(0)
         self.server.current = index
         return [topic, data]
@@ -172,6 +175,9 @@ class WebServer:
                 # The bus topic of a device sign-out (web 2d9f2fc1a), which
                 # `zmq_listener` checks before market data; no replay sends it.
                 "DEVICE_REVOKE_TOPIC": DEVICE_REVOKE_TOPIC,
+                # A publication is there at once or never, so the listener's
+                # wait for one (0.3 s on the web) is none here.
+                "BUS_WAIT_SECONDS": 0,
             },
         )
         ns["logger"] = _Logger()

@@ -385,12 +385,11 @@ fn value(source: Source, fr: &Frame<'_>) -> Option<Value> {
         Source::BookTime(unit) => book_for(fr.update, fr.depth)
             .and_then(|b| b.time_ms)
             .map(|ms| time(ms, unit)),
+        Source::ExchangeToken if fr.update.key.is_index() => {
+            q.extras.index_token.map(|n| Value::from(n.to_string()))
+        }
         Source::ExchangeToken => {
-            let token = fr
-                .update
-                .token
-                .as_deref()
-                .filter(|_| !fr.update.key.is_index())?;
+            let token = fr.update.token.as_deref()?;
             Some(Value::from(token.get(10..).unwrap_or(token)))
         }
         Source::BrokerSymbol => fr.update.broker_symbol.as_deref().map(Value::from),

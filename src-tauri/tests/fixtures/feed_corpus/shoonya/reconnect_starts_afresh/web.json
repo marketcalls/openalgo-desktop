@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "shoonya",
   "inputs_sha256": "2dd2570ecabba240d212ede37e6aabad8194a9ed7019708a461366ff2b3d0bc6",
   "instruments": [

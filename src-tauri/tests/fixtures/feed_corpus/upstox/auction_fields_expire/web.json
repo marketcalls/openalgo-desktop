@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "upstox",
   "inputs_sha256": "e69c26aaabb37ac34f386bfc9857bf240dc5e2ad3677eb7333c67a9c7ca6bac8",
   "instruments": [

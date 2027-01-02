@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "kotak",
   "inputs_sha256": "30d97e1f331c5c8ae6929d4f095a8c1e6c9f7d7f238a4974d3bd04491c89313f",
   "instruments": [

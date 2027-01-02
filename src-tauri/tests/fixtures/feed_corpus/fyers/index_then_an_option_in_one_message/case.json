@@ -1,0 +1,191 @@
+{
+  "broker": "fyers",
+  "summary": "An index and an option answered in one message: the index's first answer is read to its end, so the option behind it gets its first price and its later ones, and the index's frames name the exchange token that answer carried.",
+  "scenarios": [
+    "index",
+    "first-full-packet",
+    "partial-packet"
+  ],
+  "instruments": [
+    {
+      "symbol": "NIFTY",
+      "exchange": "NSE_INDEX",
+      "token": "101000000026000",
+      "brsymbol": "NSE:NIFTY50-INDEX",
+      "brexchange": "NSE",
+      "name": "Nifty 50",
+      "instrumenttype": "INDEX"
+    },
+    {
+      "symbol": "NIFTY29DEC2625000CE",
+      "exchange": "NFO",
+      "token": "101126122941234",
+      "brsymbol": "NSE:NIFTY26DEC25000CE",
+      "brexchange": "NSE",
+      "name": "NIFTY",
+      "instrumenttype": "CE",
+      "expiry": "29-DEC-26",
+      "strike": 25000,
+      "lotsize": 65
+    }
+  ],
+  "provenance": {
+    "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
+    "method": "web-script",
+    "sources": [
+      "broker/fyers/streaming/fyers_hsm_websocket.py::FyersHSMWebSocket._parse_index_snapshot",
+      "broker/fyers/streaming/fyers_hsm_websocket.py::FyersHSMWebSocket._parse_update_data",
+      "broker/fyers/streaming/fyers_mapping.py::FyersDataMapper.map_to_openalgo_quote",
+      "test/test_fyers_hsm_index_first_answer.py"
+    ],
+    "notes": [
+      "Web openalgo#2932: until then the web read an index's answer only up to its prices and dropped every symbol behind it.",
+      "change 10.0 = 185.5 - 175.5; percent 5.7 (5.698). After the update 10.5, 5.98 (5.983). Index 60.5 = 24360.5 - 24300.0; percent 0.25 (0.249)."
+    ]
+  },
+  "deviations": [
+    {
+      "key": "timestamp",
+      "kind": "web-defect",
+      "reason": "The web's Fyers adapter stamps timestamp with int(time.time()), epoch seconds; feed timestamps are epoch milliseconds (docs/prompt/websockets-format.md), as the desktop sends them.",
+      "ref": "fyers_mapping.py:178; fyers_adapter.py:553",
+      "approval": "alias-unit",
+      "allows": [
+        [
+          "<receipt_s>",
+          "<receipt_ms>"
+        ]
+      ]
+    },
+    {
+      "key": "bid_price",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "ask_price",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "bid_size",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "ask_size",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "volume",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "oi",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "upper_circuit",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "lower_circuit",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "last_traded_time",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "avg_trade_price",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "last_trade_quantity",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "total_buy_quantity",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    },
+    {
+      "key": "total_sell_quantity",
+      "kind": "web-defect",
+      "reason": "An HSM index record carries no trade, book, volume, OI or circuit; the web's quote mapper sends each as 0 (fyers_data.get(..., 0)), the desktop leaves them out, as web openalgo#2376 asks of a field the stream does not carry.",
+      "ref": "fyers_mapping.py:150-176",
+      "approval": "index-quote-zero-left-out",
+      "allows": [
+        "zero-left-out"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "tradesmart",
   "inputs_sha256": "dd97c95afe4ed1b36c18815c6eceb480be068d2e62eb7bbe14c61328d540dc12",
   "instruments": [

@@ -45,8 +45,8 @@
     {
       "key": "token",
       "kind": "web-defect",
-      "reason": "An HSM index record has no exchange token; the web sends a placeholder \"\" (fyers_mapping.py:82, exchange_token default). A value the stream does not carry is left out (lead approval 2026-11-09).",
-      "ref": "fyers_mapping.py:82; lead 2026-11-09",
+      "reason": "This first answer ends after its prices, so it names no exchange token; the web sends a placeholder \"\" (fyers_mapping.py:151, exchange_token default). A value the stream does not carry is left out (lead approval 2026-11-09). A whole answer names it: index_then_an_option_in_one_message.",
+      "ref": "fyers_mapping.py:151; lead 2026-11-09",
       "approval": "leave-out-unsent",
       "allows": [
         [

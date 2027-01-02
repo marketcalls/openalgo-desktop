@@ -1,4 +1,4 @@
-# HSM data feed: an index-feed snapshot for NIFTY (no multiplier, precision or strings follow an index record).
+# HSM data feed: an index-feed snapshot for NIFTY (cut short after its prices: the multiplier, the precision and the three strings are missing).
 00000600000000  # length (unused), type 6 (data feed), padding
 0001  # scrip count
 531500  # snapshot record (83), topic id 21 (little-endian)

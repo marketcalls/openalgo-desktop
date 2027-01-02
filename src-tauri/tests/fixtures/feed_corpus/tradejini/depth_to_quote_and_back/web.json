@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "tradejini",
   "inputs_sha256": "12023d29029e48b6a694ffc98cda4033aa6447796e1f68ad58e034b00f85af5d",
   "instruments": [

@@ -211,6 +211,11 @@ pub struct QuoteExtras {
     /// kept like the circuits.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trade_clock_s: Option<u32>,
+    /// The exchange's own number of an index, where the broker's first
+    /// answer names it and its web adapter passes it on with every packet
+    /// (Fyers' `token`). It is the packet's, as its time is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index_token: Option<u32>,
     /// What this packet says is gone (`clear`): not kept from earlier
     /// packets, where a `None` keeps the last value.
     #[serde(skip)]
@@ -291,8 +296,8 @@ impl QuoteExtras {
     }
 
     /// These fields, each replaced by `newer`'s where it carries one and
-    /// dropped where `newer` clears it; the packet's own time is `newer`'s,
-    /// none included.
+    /// dropped where `newer` clears it; the packet's own time and an index's
+    /// token are `newer`'s, none included.
     pub fn overlay(self, newer: Self) -> Self {
         use ExtraField as X;
         let gone = newer.cleared;
@@ -350,6 +355,7 @@ impl QuoteExtras {
                 newer.trade_clock_s,
                 self.trade_clock_s,
             ),
+            index_token: newer.index_token,
             cleared: ClearedExtras::default(),
         }
     }

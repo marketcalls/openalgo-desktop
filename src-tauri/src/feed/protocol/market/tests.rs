@@ -1081,8 +1081,9 @@ fn a_frame_without_a_book_names_no_levels() {
 }
 
 /// Fyers' `token` is the exchange's token (the fytoken less its first ten
-/// digits) on HSM frames and the ticker on TBT 50-level frames, and none on
-/// an index (the web's `""` placeholder, declared by the Fyers lane).
+/// digits) on HSM frames and the ticker on TBT 50-level frames. An index has
+/// the one its own first answer names (web openalgo#2932), and none without
+/// (the web's `""` placeholder, declared by the Fyers lane).
 #[test]
 fn fyers_names_its_frames_by_the_token_the_web_uses() {
     let mut u = update(equity());
@@ -1097,6 +1098,12 @@ fn fyers_names_its_frames_by_the_token_the_web_uses() {
     let mut i = update(index());
     i.token = u.token.clone();
     assert!(render(&i, Mode::Quote, "fyers").get("token").is_none());
+    if let Some(q) = i.quote.as_mut() {
+        q.extras.index_token = Some(26000);
+    }
+    for mode in [Mode::Ltp, Mode::Quote] {
+        assert_eq!(render(&i, mode, "fyers")["token"], "26000", "{:?}", mode);
+    }
 }
 
 /// Tradejini's Quote and Depth frames carry `last_trade_time` as that

@@ -1,0 +1,295 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
+  "adapter": "fyers",
+  "inputs_sha256": "f25bd5fab21ede87324a7c1f7c8ca658652550c860d907a4d072bd5cf1928042",
+  "instruments": [
+    {
+      "symbol": "NIFTY",
+      "exchange": "NSE_INDEX",
+      "token": "101000000026000",
+      "brsymbol": "NSE:NIFTY50-INDEX",
+      "brexchange": "NSE",
+      "name": "Nifty 50",
+      "instrumenttype": "INDEX"
+    },
+    {
+      "symbol": "NIFTY29DEC2625000CE",
+      "exchange": "NFO",
+      "token": "101126122941234",
+      "brsymbol": "NSE:NIFTY26DEC25000CE",
+      "brexchange": "NSE",
+      "name": "NIFTY",
+      "instrumenttype": "CE",
+      "expiry": "29-DEC-26",
+      "strike": 25000,
+      "lotsize": 65
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 3,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY",
+              "exchange": "NSE_INDEX",
+              "status": "success",
+              "mode": "Quote",
+              "depth": 5,
+              "broker": "fyers"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "fyers"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 5,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY29DEC2625000CE",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "Quote",
+              "depth": 5,
+              "broker": "fyers"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "fyers"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 2,
+      "published": [],
+      "deliveries": []
+    },
+    {
+      "line": 7,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_INDEX_NIFTY_QUOTE",
+          "exchange": "NSE_INDEX",
+          "symbol": "NIFTY",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "token": "26000",
+            "ltp": 24350.5,
+            "open": 24310.0,
+            "high": 24400.25,
+            "low": 24290.75,
+            "close": 24300.0,
+            "bid_price": 0.0,
+            "ask_price": 0.0,
+            "bid_size": 0,
+            "ask_size": 0,
+            "volume": 0,
+            "oi": 0,
+            "upper_circuit": 0.0,
+            "lower_circuit": 0.0,
+            "last_traded_time": 0,
+            "exchange_time": 1793170001,
+            "avg_trade_price": 0.0,
+            "last_trade_quantity": 0,
+            "total_buy_quantity": 0,
+            "total_sell_quantity": 0,
+            "change": 50.5,
+            "change_percent": 0.21,
+            "percent_change": 0.21,
+            "timestamp": "<receipt_s>",
+            "data_type": "Quote",
+            "update_type": "snapshot",
+            "subscription_mode": 2
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY29DEC2625000CE_QUOTE",
+          "exchange": "NFO",
+          "symbol": "NIFTY29DEC2625000CE",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY29DEC2625000CE",
+            "exchange": "NFO",
+            "token": "41234",
+            "ltp": 185.5,
+            "open": 175.0,
+            "high": 190.25,
+            "low": 170.0,
+            "close": 175.5,
+            "bid_price": 185.45,
+            "ask_price": 185.6,
+            "bid_size": 65,
+            "ask_size": 130,
+            "volume": 7500,
+            "oi": 1300000,
+            "upper_circuit": 612.35,
+            "lower_circuit": 0.05,
+            "last_traded_time": 1793170000,
+            "exchange_time": 1793170001,
+            "avg_trade_price": 180.1,
+            "last_trade_quantity": 65,
+            "total_buy_quantity": 91000,
+            "total_sell_quantity": 88000,
+            "change": 10.0,
+            "change_percent": 5.7,
+            "percent_change": 5.7,
+            "timestamp": "<receipt_s>",
+            "data_type": "Quote",
+            "last_trade_time": 1793170000,
+            "average_price": 180.1,
+            "last_quantity": 65,
+            "update_type": "snapshot",
+            "subscription_mode": 2
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "fyers",
+          "serves": [
+            2
+          ]
+        },
+        {
+          "client": "b",
+          "publication": 1,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "fyers",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "line": 10,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_INDEX_NIFTY_QUOTE",
+          "exchange": "NSE_INDEX",
+          "symbol": "NIFTY",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "token": "26000",
+            "ltp": 24360.5,
+            "open": 24310.0,
+            "high": 24400.25,
+            "low": 24290.75,
+            "close": 24300.0,
+            "bid_price": 0.0,
+            "ask_price": 0.0,
+            "bid_size": 0,
+            "ask_size": 0,
+            "volume": 0,
+            "oi": 0,
+            "upper_circuit": 0.0,
+            "lower_circuit": 0.0,
+            "last_traded_time": 0,
+            "exchange_time": 1793170001,
+            "avg_trade_price": 0.0,
+            "last_trade_quantity": 0,
+            "total_buy_quantity": 0,
+            "total_sell_quantity": 0,
+            "change": 60.5,
+            "change_percent": 0.25,
+            "percent_change": 0.25,
+            "timestamp": "<receipt_s>",
+            "data_type": "Quote",
+            "update_type": "live",
+            "subscription_mode": 2
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY29DEC2625000CE_QUOTE",
+          "exchange": "NFO",
+          "symbol": "NIFTY29DEC2625000CE",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY29DEC2625000CE",
+            "exchange": "NFO",
+            "token": "41234",
+            "ltp": 186.0,
+            "open": 175.0,
+            "high": 190.25,
+            "low": 170.0,
+            "close": 175.5,
+            "bid_price": 185.45,
+            "ask_price": 185.6,
+            "bid_size": 65,
+            "ask_size": 130,
+            "volume": 7500,
+            "oi": 1300000,
+            "upper_circuit": 612.35,
+            "lower_circuit": 0.05,
+            "last_traded_time": 1793170000,
+            "exchange_time": 1793170001,
+            "avg_trade_price": 180.1,
+            "last_trade_quantity": 65,
+            "total_buy_quantity": 91000,
+            "total_sell_quantity": 88000,
+            "change": 10.5,
+            "change_percent": 5.98,
+            "percent_change": 5.98,
+            "timestamp": "<receipt_s>",
+            "data_type": "Quote",
+            "last_trade_time": 1793170000,
+            "average_price": 180.1,
+            "last_quantity": 65,
+            "update_type": "live",
+            "subscription_mode": 2
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "fyers",
+          "serves": [
+            2
+          ]
+        },
+        {
+          "client": "b",
+          "publication": 1,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "fyers",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

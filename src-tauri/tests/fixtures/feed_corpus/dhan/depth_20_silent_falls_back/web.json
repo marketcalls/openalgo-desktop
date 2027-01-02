@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "59a10bb488eda1c590c1013a6da795e5a1c4a957",
+  "web_sha": "2d85231a28695c92f863bc1c14b284baf87a3529",
   "adapter": "dhan",
   "inputs_sha256": "2566075dacc1cd4fe3a7b88a65cb0437ba829c0119afa50a9b34a0b36cbea2e7",
   "instruments": [

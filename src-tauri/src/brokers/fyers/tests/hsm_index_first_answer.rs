@@ -74,6 +74,26 @@ fn a_later_update_of_a_symbol_after_an_index_is_published() {
     );
 }
 
+/// The exchange token an index's first answer names goes with that price and
+/// with every later one, as the web's frames name it since openalgo#2932.
+#[test]
+fn an_index_keeps_the_exchange_token_its_first_answer_named() {
+    let mut f = subscribed();
+    let mut token = |record: Vec<u8>| {
+        let events = f.parse(&Message::Binary(data_frame(&[record])));
+        match events.as_slice() {
+            [FeedEvent::Tick(t)] => t.extras.index_token,
+            other => panic!("unexpected {:?}", other),
+        }
+    };
+    let whole = index(1, NIFTY, 2_512_345);
+    assert_eq!(token(whole.clone()), Some(3045));
+    assert_eq!(token(update(1, &[2_512_400])), Some(3045));
+    // An answer cut short before it names none, and nothing is made up.
+    let cut = whole.len() - "SBIN-EQ".len() - "3045".len() - 2;
+    assert_eq!(token(whole[..cut].to_vec()), None);
+}
+
 /// A message that ends inside the index's last part still gives its price,
 /// and so do the symbols before it.
 #[test]
