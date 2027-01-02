@@ -90,6 +90,8 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         uses: ./.github/actions/linux-tauri-deps
+      - if: runner.os == 'Linux'
+        uses: ./.github/actions/build-swap
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.99.1
@@ -129,6 +131,8 @@ jobs:
         run: |
           often=()
           if [ "$COUNT" -gt 1 ]; then often=(--stress-count "$COUNT"); fi
+          # A line a minute on memory for as long as it compiles.
+          if [ "$RUNNER_OS" = Linux ]; then vmstat -S M -t 60 30 & fi
           cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci --no-tests=fail --status-level pass "${often[@]}" -E "$FILTER"
 
   # The server build (ci.yml's server-build on x64): no window crate's system
@@ -162,16 +166,7 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest
-      # On 2 January 2027 two runners were lost one after the other while they
-      # compiled the crate and its tests side by side (run 53235500820).
-      - name: Swap for the compilation
-        run: |
-          df -h / /mnt
-          sudo fallocate -l 12G /mnt/build-swap
-          sudo chmod 600 /mnt/build-swap
-          sudo mkswap /mnt/build-swap
-          sudo swapon /mnt/build-swap
-          free -h
+      - uses: ./.github/actions/build-swap
       - name: Clippy (server)
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked --no-default-features --features server -- -D warnings
