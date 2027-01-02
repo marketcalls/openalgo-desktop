@@ -11,15 +11,16 @@
 //! the server build the engine is in this process and a request from a socket is
 //! not answered at all (`super::reachable`).
 
-use super::{gone, reachable, router_of, token};
+use super::caller::JobPage;
+use super::{gone, reachable, router_of};
 use crate::server::envelope::{error, json_response};
 use crate::server::routes::{Access, RouteSpec};
 use crate::state::AppState;
-use crate::trading::script_jobs::{BarsQuery, Stop, MAX_ANSWER_BYTES};
+use crate::trading::script_jobs::{BarsQuery, Stop};
 use axum::{
-    body::Bytes,
-    extract::{rejection::BytesRejection, DefaultBodyLimit, Path, Query, State},
-    http::{HeaderMap, Method, StatusCode},
+    body::to_bytes,
+    extract::{Query, Request, State},
+    http::{Method, StatusCode},
     response::Response,
     routing::{get, post, MethodRouter},
 };
@@ -48,7 +49,7 @@ pub fn table() -> Vec<RouteSpec> {
             reachable(post(here))
         }),
         page("/openscript/job/host/{job}/result", Method::POST, || {
-            reachable(post(result).layer(DefaultBodyLimit::max(MAX_ANSWER_BYTES)))
+            reachable(post(result))
         }),
     ]
 }
@@ -62,8 +63,8 @@ fn ok(body: Value) -> Response {
     json_response(StatusCode::OK, body)
 }
 
-pub async fn spec(State(ctx): Ctx, Path(job): Path<String>, headers: HeaderMap) -> Response {
-    match ctx.trading.jobs.page_job(&job, &token(&headers)) {
+pub async fn spec(State(ctx): Ctx, page: JobPage) -> Response {
+    match ctx.trading.jobs.page_job(&page.job, &page.token) {
         Some(answer) => ok(answer),
         None => gone(),
     }
@@ -79,12 +80,7 @@ pub struct Wanted {
     warm: u8,
 }
 
-pub async fn bars(
-    State(ctx): Ctx,
-    Path(job): Path<String>,
-    headers: HeaderMap,
-    Query(wanted): Query<Wanted>,
-) -> Response {
+pub async fn bars(State(ctx): Ctx, page: JobPage, Query(wanted): Query<Wanted>) -> Response {
     let query = BarsQuery {
         symbol: wanted.symbol,
         exchange: wanted.exchange,
@@ -92,15 +88,15 @@ pub async fn bars(
         warm: wanted.warm == 1,
     };
     let jobs = &ctx.trading.jobs;
-    match jobs.page_bars(&ctx, &job, &token(&headers), query).await {
+    match jobs.page_bars(&ctx, &page.job, &page.token, query).await {
         None => gone(),
         Some(Ok(answer)) => ok(answer),
         Some(Err(why)) => error(StatusCode::BAD_GATEWAY, why),
     }
 }
 
-pub async fn here(State(ctx): Ctx, Path(job): Path<String>, headers: HeaderMap) -> Response {
-    if ctx.trading.jobs.page_here(&job, &token(&headers)) {
+pub async fn here(State(ctx): Ctx, page: JobPage) -> Response {
+    if ctx.trading.jobs.page_here(&page.job, &page.token) {
         ok(json!({"status": "success"}))
     } else {
         gone()
@@ -115,12 +111,8 @@ struct Said {
     stopped: Option<String>,
 }
 
-fn read(body: Result<Bytes, BytesRejection>, limit: usize) -> Result<Value, Stop> {
-    let body = body.map_err(|_| Stop::TooLarge)?;
-    if body.len() > limit {
-        return Err(Stop::TooLarge);
-    }
-    let said: Said = serde_json::from_slice(&body).map_err(|e| {
+fn read(body: &[u8]) -> Result<Value, Stop> {
+    let said: Said = serde_json::from_slice(body).map_err(|e| {
         tracing::error!("A script job's answer could not be read: {}", e);
         Stop::Failed
     })?;
@@ -131,17 +123,14 @@ fn read(body: Result<Bytes, BytesRejection>, limit: usize) -> Result<Value, Stop
     }
 }
 
-pub async fn result(
-    State(ctx): Ctx,
-    Path(job): Path<String>,
-    headers: HeaderMap,
-    body: Result<Bytes, BytesRejection>,
-) -> Response {
-    let (jobs, token) = (&ctx.trading.jobs, token(&headers));
-    let Some(limit) = jobs.page_answer_limit(&job, &token) else {
-        return gone();
+/// The body is read here and not by an extractor, so that no more of it is ever
+/// held than this job's own answer may have.
+pub async fn result(State(ctx): Ctx, page: JobPage, request: Request) -> Response {
+    let answer = match to_bytes(request.into_body(), page.limit).await {
+        Ok(body) => read(&body),
+        Err(_) => Err(Stop::TooLarge),
     };
-    if jobs.page_answer(&job, &token, read(body, limit)) {
+    if ctx.trading.jobs.page_answer(&page.job, &page.token, answer) {
         ok(json!({"status": "success"}))
     } else {
         gone()

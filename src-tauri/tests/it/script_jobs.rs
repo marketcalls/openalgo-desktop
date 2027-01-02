@@ -5,7 +5,7 @@
 //! `trading_runner/embedded_jobs.rs`.
 
 use crate::broker_support;
-use crate::webui_support::{ist, H};
+use crate::webui_support::{counted_body, ist, H};
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::NaiveDate;
@@ -19,6 +19,7 @@ use openalgo_desktop_lib::trading::script_jobs::{
 };
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -293,6 +294,44 @@ async fn only_a_jobs_own_secret_opens_its_routes() {
     for job in jobs {
         assert_eq!(job.await.unwrap(), Err(Stop::Cancelled));
     }
+}
+
+/// The routes are public and an answer may have 16 MB: a stranger's is refused
+/// before any of it is read, and a page's own is read no further than its job's
+/// answer may go.
+#[tokio::test]
+async fn a_strangers_body_is_not_read_and_a_pages_own_only_to_its_limit() {
+    let app = App::new();
+    let job = app.start(backtest(), &CancellationToken::new());
+    let page = app.page(0).await;
+    let send = |id: &str, token: &str| {
+        let (body, asked) = counted_body(16);
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/openscript/job/host/{id}/result"))
+            .header("x-runner-token", token)
+            .header("content-type", "application/json")
+            .extension(InProcessRunnerCall)
+            .body(body)
+            .unwrap();
+        (request, asked)
+    };
+    for (id, token) in [
+        (page.id.as_str(), ""),
+        (page.id.as_str(), "nonsense"),
+        ("backtest-unknown", page.token.as_str()),
+    ] {
+        let (request, asked) = send(id, token);
+        assert_eq!(app.h.json(request).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "{id} with {token:?}");
+    }
+    // Nothing a stranger sends ends the job.
+    assert_eq!(app.ask(&page, Method::GET, "spec", None).await.0, 200);
+
+    let (request, asked) = send(&page.id, &page.token);
+    app.h.json(request).await;
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(job.await.unwrap(), Err(Stop::TooLarge));
 }
 
 /// Without a window the engine is in this process: a request from a socket is

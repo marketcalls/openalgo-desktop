@@ -18,6 +18,7 @@
 //! its in-process calls ([`InProcessRunnerCall`], [`page_router`]): no
 //! request from a socket reaches them.
 
+mod caller;
 pub mod jobs;
 
 use super::{Access, RouteSpec};
@@ -32,10 +33,11 @@ use crate::trading::names::{
 use crate::trading::runner::{books, schedule, store, PageState, Refusal};
 use axum::{
     extract::{Path, Query, State},
-    http::{HeaderMap, Method, StatusCode},
+    http::{Method, StatusCode},
     response::Response,
     routing::{delete, get, post, MethodRouter},
 };
+use caller::RunPage;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -607,45 +609,32 @@ pub async fn positions(State(ctx): Ctx, Path(name): Path<String>) -> Response {
 
 // ------------------------------------------------------------ the page
 
-fn token(headers: &HeaderMap) -> String {
-    headers
-        .get(TOKEN_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string()
-}
-
 fn gone() -> Response {
     err(403, "This strategy page is not running any more.")
 }
 
-pub async fn host_spec(State(ctx): Ctx, Path(run): Path<String>, headers: HeaderMap) -> Response {
-    match ctx.trading.runner.page_spec(&run, &token(&headers)) {
+pub async fn host_spec(State(ctx): Ctx, page: RunPage) -> Response {
+    match ctx.trading.runner.page_spec(&page.run, &page.token) {
         None => gone(),
         Some(Ok(v)) => ok(v),
         Some(Err(r)) => refused(r),
     }
 }
 
-pub async fn host_bars(State(ctx): Ctx, Path(run): Path<String>, headers: HeaderMap) -> Response {
-    match ctx.trading.runner.page_bars(&run, &token(&headers)).await {
+pub async fn host_bars(State(ctx): Ctx, page: RunPage) -> Response {
+    match ctx.trading.runner.page_bars(&page.run, &page.token).await {
         None => gone(),
         Some(Ok(v)) => ok(v),
         Some(Err(r)) => refused(r),
     }
 }
 
-pub async fn host_inbox(
-    State(ctx): Ctx,
-    Path(run): Path<String>,
-    headers: HeaderMap,
-    Query(q): Q,
-) -> Response {
+pub async fn host_inbox(State(ctx): Ctx, page: RunPage, Query(q): Q) -> Response {
     let after = q.get("after").and_then(|a| a.parse().ok()).unwrap_or(0);
     match ctx
         .trading
         .runner
-        .page_inbox(&run, &token(&headers), after)
+        .page_inbox(&page.run, &page.token, after)
         .await
     {
         None => gone(),
@@ -653,12 +642,7 @@ pub async fn host_inbox(
     }
 }
 
-pub async fn host_intents(
-    State(ctx): Ctx,
-    Path(run): Path<String>,
-    headers: HeaderMap,
-    body: SilentJson,
-) -> Response {
+pub async fn host_intents(State(ctx): Ctx, page: RunPage, body: SilentJson) -> Response {
     let Some(body) = body.into_object() else {
         return err(400, "Send the intents of one confirmed bar.");
     };
@@ -674,7 +658,7 @@ pub async fn host_intents(
     match ctx
         .trading
         .runner
-        .page_intents(&run, &token(&headers), incarnation, intents)
+        .page_intents(&page.run, &page.token, incarnation, intents)
         .await
     {
         None => gone(),
@@ -683,12 +667,7 @@ pub async fn host_intents(
     }
 }
 
-pub async fn host_log(
-    State(ctx): Ctx,
-    Path(run): Path<String>,
-    headers: HeaderMap,
-    body: SilentJson,
-) -> Response {
+pub async fn host_log(State(ctx): Ctx, page: RunPage, body: SilentJson) -> Response {
     let body = body.into_object();
     let lines: Vec<String> = body
         .as_ref()
@@ -708,7 +687,7 @@ pub async fn host_log(
     if ctx
         .trading
         .runner
-        .page_log(&run, &token(&headers), &lines, state)
+        .page_log(&page.run, &page.token, &lines, state)
     {
         ok(json!({"status": "success"}))
     } else {
@@ -716,12 +695,7 @@ pub async fn host_log(
     }
 }
 
-pub async fn host_ended(
-    State(ctx): Ctx,
-    Path(run): Path<String>,
-    headers: HeaderMap,
-    body: SilentJson,
-) -> Response {
+pub async fn host_ended(State(ctx): Ctx, page: RunPage, body: SilentJson) -> Response {
     let message = body
         .into_object()
         .and_then(|b| b.get("message").and_then(Value::as_str).map(str::to_string))
@@ -729,7 +703,7 @@ pub async fn host_ended(
     if ctx
         .trading
         .runner
-        .page_ended(&run, &token(&headers), &message)
+        .page_ended(&page.run, &page.token, &message)
     {
         ok(json!({"status": "success"}))
     } else {

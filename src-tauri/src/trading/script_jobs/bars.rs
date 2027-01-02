@@ -37,7 +37,7 @@ fn rows_of(reply: Reply) -> Result<Vec<Value>, String> {
 
 /// The bars of `series` over `span`. An error is the broker's own sentence, or
 /// the app's: with none stored there is nobody else to ask.
-pub(super) async fn read(ctx: &AppState, series: &Series, span: Span) -> Result<Bars, String> {
+pub async fn read(ctx: &AppState, series: &Series, span: Span) -> Result<Bars, String> {
     let ask = |source: &'static str| {
         history(
             ctx,

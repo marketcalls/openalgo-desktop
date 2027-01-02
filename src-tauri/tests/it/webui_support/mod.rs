@@ -16,6 +16,7 @@ use openalgo_desktop_lib::services::auth_service::AuthService;
 use openalgo_desktop_lib::state::{AppState, OpenOptions};
 use serde_json::Value;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tower::ServiceExt;
 
@@ -111,6 +112,18 @@ impl H {
         let (s, _, b) = self.send(req).await;
         (s, serde_json::from_slice(&b).unwrap_or(Value::Null))
     }
+}
+
+/// A body of `pieces` megabytes, and how many of them anything has asked for.
+pub fn counted_body(pieces: usize) -> (Body, Arc<AtomicUsize>) {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = asked.clone();
+    let megabytes = (0..pieces).map(move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, std::io::Error>(vec![b' '; 1024 * 1024])
+    });
+    let body = Body::from_stream(futures_util::stream::iter(megabytes));
+    (body, asked)
 }
 
 pub fn req(method: Method, path: &str, body: Option<Value>) -> Request<Body> {

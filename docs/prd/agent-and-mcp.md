@@ -313,7 +313,7 @@ change decide what is sent.
 
 ### Backtests
 
-- **FR-AI-360** A script the Agent runs, such as a backtest, gets bars and nothing else: no order, no API key, no address on the internet and no file. It runs in a page of its own, which reaches the app through four routes that take a secret for that one run, or in the server's own process, where no request from outside reaches it. (`src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/server/routes/openscript_runner/jobs.rs`)
+- **FR-AI-360** A script the Agent runs, such as a backtest, gets bars and nothing else: no order, no API key, no address on the internet and no file. It runs in a page of its own, which reaches the app through four routes that take a secret for that one run and read nothing of a request without it, or in the server's own process, where no request from outside reaches it. The built-in tunnel answers none of the four. (`src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/server/routes/openscript_runner/jobs.rs`)
 - **FR-AI-361** Live runs come first. A script the Agent runs has places of its own, so it never takes the place of a live run and never ends one, whatever it does: when it takes too long or grows too large it is stopped alone, and the live runs have their next bar on time. (`src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/trading/runner/embedded/role.rs`)
 - **FR-AI-362** A script the Agent runs ends with what asked for it: with Stop, a sign-out, a start fresh and the app's end, and at its time limit. Its page is closed then and its place is free. None starts while nobody is signed in. (`src-tauri/src/trading/script_jobs/mod.rs`)
 

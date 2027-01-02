@@ -473,6 +473,10 @@ the engine embedded in the process in the server build.
   its job, reads bars (Historify, then the broker) and answers through four
   routes of its own, `/openscript/job/host/<job>/{spec,bars,here,result}`, with
   a secret for that one job. No route there takes an order.
+  Whose request it is, a job's page here or a live run's below, is settled
+  from the path and the header before any of its body is read
+  (`server/routes/openscript_runner/caller.rs`), and the built-in tunnel
+  answers neither channel.
   What a job is given and answers, and how long it may take, belong to its
   kind (the trait `JobKind`), below ceilings of the host's: 300 seconds,
   100,000 bars of a series, five other series and an answer of 16 MB.

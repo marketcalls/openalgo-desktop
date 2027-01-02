@@ -22,7 +22,7 @@
 mod bars;
 mod kind;
 
-pub use bars::{Bars, BROKER, HISTORIFY};
+pub use bars::{read as read_bars, Bars, BROKER, HISTORIFY};
 pub use kind::{Asked, Bounds, JobKind, Places, Series, Span, Stop};
 pub use kind::{MAX_ANSWER_BYTES, MAX_BARS, MAX_OTHER_SERIES, MAX_TIME, MAX_WAIT};
 

@@ -6168,6 +6168,9 @@ Feature: The Agent and the chart Assistant
   # Source: src-tauri/src/trading/script_jobs/mod.rs
   # Test: src-tauri/tests/it/script_jobs.rs "only_a_jobs_own_secret_opens_its_routes"
   # Test: src-tauri/tests/it/script_jobs.rs "a_request_from_outside_reaches_no_job"
+  # Test: src-tauri/tests/it/script_jobs.rs "a_strangers_body_is_not_read_and_a_pages_own_only_to_its_limit"
+  # Test: src-tauri/tests/it/trading_runner/strangers.rs "a_strangers_body_is_not_read_on_the_live_runs_channel"
+  # Test: src-tauri/src/server/tunnel/tests.rs "only_the_public_routes_are_reachable_by_their_exact_shape"
   # Test: src-tauri/tests/it/script_jobs.rs "more_bars_or_series_than_a_job_may_read_are_refused_and_not_cut"
   # Test: src-tauri/src/server/tests.rs "public_route_list_is_exactly_the_reviewed_one"
   @FR-AI-360
@@ -6175,6 +6178,7 @@ Feature: The Agent and the chart Assistant
     Given a backtest that is running
     Then its page gets its script, its bars and one answer with its own secret
     And no other secret, and no signed-in page, opens them
+    And nothing sent with another secret is read, and the built-in tunnel answers none of them
     And there is no route on which it could place an order or read the account
 
   # Source: src-tauri/src/trading/script_jobs/mod.rs
