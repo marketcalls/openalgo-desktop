@@ -1,5 +1,5 @@
 //! Programs as they are started and ended, with the fake engine
-//! (`tests/fake_engine`) under the real guard, on each system as it is there.
+//! (`tests/programs/fake_engine`) under the real guard, on each system as it is there.
 
 use super::env::Surroundings;
 use super::*;
@@ -128,12 +128,12 @@ pub(crate) fn surroundings(more: &[(&str, &OsStr)]) -> Surroundings {
 }
 
 /// Programs with a root of their own.
-struct Bench {
+pub(crate) struct Bench {
     programs: Arc<Programs>,
     root: tempfile::TempDir,
 }
 
-fn bench() -> Bench {
+pub(crate) fn bench() -> Bench {
     let root = tempfile::tempdir().unwrap();
     Bench {
         programs: programs_in(root.path()),
@@ -163,6 +163,15 @@ impl Bench {
             .unwrap()
     }
 
+    /// Start it with a file in its folder, which `arg` names.
+    pub(crate) async fn start_given(&self, fake: &Fake, arg: &str, text: &str) -> Running {
+        let room = self.room("chat 1").await;
+        let file = room.folders().unwrap().give("given.json", text).unwrap();
+        let env = given(&room);
+        let command = fake.command(&[arg, file.to_str().unwrap()]);
+        self.programs.start(room, command, env, ANY).await.unwrap()
+    }
+
     async fn room(&self, of: &str) -> Room {
         let place = self.programs.place().unwrap();
         self.programs.room(place, Some(of.into())).await.unwrap()
@@ -184,14 +193,14 @@ fn given(room: &Room) -> Environment {
     env::for_program(Some(&SPEC), &here, OsStr::new("/bin"), &folder, room.mark())
 }
 
-async fn line(running: &mut Running) -> String {
+pub(crate) async fn line(running: &mut Running) -> String {
     match tokio::time::timeout(LONG, running.next()).await.unwrap() {
         Some(Did::Wrote(line)) => String::from_utf8(line).unwrap(),
         other => panic!("no line but {other:?}"),
     }
 }
 
-async fn end_of(running: &mut Running) -> Ended {
+pub(crate) async fn end_of(running: &mut Running) -> Ended {
     loop {
         match tokio::time::timeout(LONG, running.next()).await.unwrap() {
             Some(Did::Ended(ended)) => return ended,

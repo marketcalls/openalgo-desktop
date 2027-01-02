@@ -209,7 +209,7 @@ pub const MAX_REPLY_BYTES: usize = 64 * 1024 * 1024;
 
 /// The reply as JSON, read up to [`MAX_REPLY_BYTES`]; `None` when it could
 /// not be read whole (cut off, over the limit, not JSON).
-async fn read_capped(mut resp: reqwest::Response) -> Option<Value> {
+pub(crate) async fn read_capped(mut resp: reqwest::Response) -> Option<Value> {
     let mut buf: Vec<u8> = Vec::new();
     loop {
         match resp.chunk().await {

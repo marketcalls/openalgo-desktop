@@ -689,7 +689,7 @@ fn the_server_has_no_code_that_starts_an_engine() {
         let finder = regex::bytes::Regex::new(&regex::escape(text)).unwrap();
         finder.is_match(&program)
     };
-    for name in ["engine-guard", "OPENALGO_ENGINE_MARK"] {
+    for name in ["engine-guard", "engine-bridge", "OPENALGO_ENGINE_MARK"] {
         assert!(!has(name), "{name} is in the server build");
     }
     // The look itself works.

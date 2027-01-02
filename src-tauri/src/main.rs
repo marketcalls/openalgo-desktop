@@ -1,6 +1,7 @@
 // Prevents additional console window on Windows in release
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use openalgo_desktop_lib::agent::engines::bridge::child as bridge;
 use openalgo_desktop_lib::agent::engines::programs::guard;
 use openalgo_desktop_lib::mcp::stdio;
 use std::ffi::OsString;
@@ -22,6 +23,11 @@ fn main() {
         // (crate::agent::engines::programs::guard).
         if command == guard::COMMAND {
             std::process::exit(guard::main(rest));
+        }
+        // `openalgo-desktop engine-bridge`: OpenAlgo's tools, as an AI engine
+        // starts them (crate::agent::engines::bridge::child).
+        if command == bridge::COMMAND {
+            std::process::exit(bridge::main());
         }
     }
     openalgo_desktop_lib::run()

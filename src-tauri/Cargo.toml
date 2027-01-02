@@ -313,7 +313,7 @@ runner-window = ["desktop"]
 tauri-mock = ["tauri?/test"]
 # Exposes brokers::mock (MockBroker, MockFeed) to integration test crates.
 test-support = []
-# The program that stands in for an AI engine (tests/fake_engine), built only
+# The program that stands in for an AI engine (tests/programs/fake_engine), built only
 # by the dev-dependency above; no build of the app names this feature.
 fake-engine = []
 # CI's native E2E test build only (src/e2e.rs). Neither builds without
@@ -337,7 +337,7 @@ required-features = ["server"]
 # Stands in for an AI engine in the tests (agent::engines); never in a release.
 [[bin]]
 name = "fake-engine"
-path = "tests/fake_engine/main.rs"
+path = "tests/programs/fake_engine/main.rs"
 required-features = ["fake-engine"]
 test = false
 doc = false

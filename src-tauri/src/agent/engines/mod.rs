@@ -8,12 +8,15 @@
 //! - `spec`: what OpenAlgo knows of an engine before it is found; `claude`:
 //!   Claude Code. [`ALL`] has every engine there is.
 //! - `programs/`: finding, starting and ending programs.
+//! - `bridge/`: OpenAlgo's tools for an engine, for one answer.
 //! - `owner`: [`Engines`], what the app holds of all this.
 //!
 //! Engines run in the desktop app only. The server build has the words for
 //! the page and no code that starts a program: `programs` is not in it, and
 //! `tests/it/server_binary.rs` looks at the built file.
 
+#[cfg(feature = "desktop")]
+pub mod bridge;
 #[cfg(feature = "desktop")]
 mod claude;
 #[cfg(feature = "desktop")]

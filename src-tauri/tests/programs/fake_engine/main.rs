@@ -11,6 +11,9 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
+use tools::Tools;
+
+mod tools;
 
 fn plan(own: &Path) -> Value {
     let mut file = own.as_os_str().to_os_string();
@@ -32,6 +35,7 @@ fn main() {
         .iter()
         .find_map(|a| plan.get(a))
         .unwrap_or_else(|| &plan["*"]);
+    let mut tools = None;
     for step in steps.as_array().cloned().unwrap_or_default() {
         let (name, with) = match &step {
             Value::String(name) => (name.clone(), Value::Null),
@@ -42,7 +46,30 @@ fn main() {
                 .unwrap(),
             other => panic!("not a step: {other}"),
         };
-        take(&own, &args, &name, &with);
+        match name.as_str() {
+            "start_tools" => tools = Some(Tools::start(&config(&args))),
+            "tell_tools" | "call" | "call_and_go_on" => {
+                let tools = tools.as_mut().expect("it has started no tools");
+                use_tools(tools, &name, with);
+            }
+            _ => take(&own, &args, &name, &with),
+        }
+    }
+}
+
+/// The file that names the tools.
+fn config(args: &[String]) -> PathBuf {
+    let at = args.iter().position(|a| a == "--mcp-config");
+    PathBuf::from(&args[at.expect("it was given no tools") + 1])
+}
+
+fn use_tools(tools: &mut Tools, name: &str, with: Value) {
+    match name {
+        "tell_tools" => say(&json!(tools.names()).to_string()),
+        "call" => say(&tools.ask("tools/call", with)["result"].to_string()),
+        _ => {
+            tools.send("tools/call", with);
+        }
     }
 }
 
@@ -126,6 +153,8 @@ fn leave_child(own: &Path, with: &Value) {
     }
     let child = child.spawn().unwrap();
     say(&format!("child {}", child.id()));
+    // Left behind on purpose: nobody waits for it.
+    std::mem::forget(child);
 }
 
 /// Stand in for the app: start a program under the real guard as the app
