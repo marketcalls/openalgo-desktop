@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MarketDataManager } from './MarketDataManager'
 
 interface Deferred<T> {
@@ -348,5 +350,131 @@ describe('MarketDataManager unsubscribe', () => {
     expect(sent).toEqual([])
     offB()
     expect(sent).toEqual([frame('Quote')])
+  })
+})
+
+// The web's cases (openalgo#3041), with the code and reason the desktop's feed
+// closes with.
+describe('MarketDataManager reconnect', () => {
+  interface Closed {
+    code: number
+    reason: string
+    wasClean: boolean
+  }
+
+  class FakeSocket {
+    static OPEN = 1
+    static CONNECTING = 0
+    static made: FakeSocket[] = []
+    readyState = 1
+    sent: string[] = []
+    onopen: (() => Promise<void>) | null = null
+    onclose: ((event: Closed) => void) | null = null
+    onmessage: ((event: { data: string }) => void) | null = null
+    constructor() {
+      FakeSocket.made.push(this)
+    }
+    send(message: string) {
+      this.sent.push(message)
+    }
+    close() {}
+    accept() {
+      this.onmessage?.({ data: JSON.stringify({ type: 'auth', status: 'success' }) })
+    }
+    subscribed() {
+      const sent = this.sent.map((message) => JSON.parse(message))
+      return sent.filter((message) => message.action === 'subscribe')
+    }
+  }
+
+  const SIGN_IN_ENDED: Closed = { code: 4401, reason: 'authentication expired', wasClean: true }
+
+  let currentKey = ''
+
+  async function openSocket(): Promise<FakeSocket> {
+    await vi.waitFor(() => expect(FakeSocket.made.at(-1)?.onopen).toBeTruthy())
+    const socket = FakeSocket.made.at(-1) as FakeSocket
+    await socket.onopen?.()
+    return socket
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    FakeSocket.made = []
+    currentKey = 'old-key'
+    vi.stubGlobal('WebSocket', FakeSocket)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL) => {
+        const answers: Record<string, object> = {
+          '/auth/csrf-token': { csrf_token: 'csrf' },
+          '/api/websocket/config': { status: 'success', websocket_url: 'ws://127.0.0.1:1' },
+          '/api/websocket/apikey': { status: 'success', api_key: currentKey },
+        }
+        return Promise.resolve(new Response(JSON.stringify(answers[String(input)])))
+      })
+    )
+  })
+
+  afterEach(() => {
+    MarketDataManager.resetInstance()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('signs in with the current key and its symbols after the feed ends a replaced one', async () => {
+    const manager = MarketDataManager.getInstance()
+    manager.subscribe('SBIN', 'NSE', 'LTP', () => {})
+    void manager.connect()
+    const first = await openSocket()
+    expect(JSON.parse(first.sent[0])).toMatchObject({ api_key: 'old-key' })
+    first.accept()
+    expect(first.subscribed()).toHaveLength(1)
+
+    currentKey = 'new-key'
+    first.onclose?.(SIGN_IN_ENDED)
+    await vi.advanceTimersByTimeAsync(1000)
+
+    const second = await openSocket()
+    expect(FakeSocket.made).toHaveLength(2)
+    expect(JSON.parse(second.sent[0])).toMatchObject({ api_key: 'new-key' })
+    second.accept()
+    expect(second.subscribed()).toEqual(first.subscribed())
+  })
+
+  it('stays closed when the page disconnected before the feed closed it', async () => {
+    const manager = MarketDataManager.getInstance()
+    void manager.connect()
+    const first = await openSocket()
+
+    manager.disconnect()
+    first.onclose?.(SIGN_IN_ENDED)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(FakeSocket.made).toHaveLength(1)
+  })
+
+  // A refused sign-in would otherwise be tried again for ever.
+  it.each([
+    { code: 1000, reason: '', wasClean: true },
+    { code: 4401, reason: 'auth timeout', wasClean: true },
+    { code: 4401, reason: 'Invalid API key', wasClean: true },
+  ])('stays closed after the clean close $code "$reason"', async (closed) => {
+    void MarketDataManager.getInstance().connect()
+    const first = await openSocket()
+
+    first.onclose?.(closed)
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    expect(FakeSocket.made).toHaveLength(1)
+  })
+
+  it('knows the close by the code and reason the feed gives', () => {
+    const feed = (file: string) =>
+      readFileSync(join(process.cwd(), 'src-tauri/src/feed/server', file), 'utf8')
+    expect(feed('mod.rs')).toContain(`AUTH_TIMEOUT_CODE: u16 = ${SIGN_IN_ENDED.code};`)
+    expect(feed('conn.rs')).toContain(
+      `close_after_control(AUTH_TIMEOUT_CODE, "${SIGN_IN_ENDED.reason}")`
+    )
   })
 })

@@ -278,3 +278,55 @@ async fn the_page_is_sent_no_mode_when_it_cannot_be_read() {
     assert_eq!(v["order_mode"], Value::Null, "{v}");
     assert_eq!(v["has_api_key"], true);
 }
+
+/// Web `test_regenerating_moves_openalgos_own_connection_before_the_feed_closes_it`
+/// (openalgo#3041): there OpenAlgo's own prices come over the live feed with
+/// the API key, so a new key has to move that connection. Here stops,
+/// strategies and resting Sandbox orders read the broker's feed in the
+/// process and sign in nowhere: a new key leaves what they hold as it is,
+/// and the next price reaches them.
+#[tokio::test]
+async fn a_new_key_takes_no_price_from_openalgo_itself() {
+    use crate::brokers::common::streaming::{
+        FeedEvent, FeedMode, FeedSubscription, NormalizedTick,
+    };
+    let h = H::new();
+    h.setup();
+    h.connect_broker();
+    let feed = h.ctx().websocket.clone();
+    let mut prices = feed.subscribe_ticks();
+    feed.subscribe(vec![FeedSubscription {
+        symbol: "SBIN".into(),
+        exchange: "NSE".into(),
+        token: "1".into(),
+        brsymbol: "SBIN".into(),
+        brexchange: "NSE".into(),
+        mode: FeedMode::Ltp,
+        depth: 5,
+    }])
+    .await
+    .unwrap();
+    let held = feed.subscriptions();
+    let generation = h.ctx().bus.session_generation();
+
+    let before = row(&h).0;
+    let (s, _) = post(&h, "/apikey", json!({}), &h.session(true)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_ne!(row(&h).0, before, "the key was replaced");
+
+    assert_eq!(held.len(), 1);
+    assert_eq!(feed.subscriptions(), held);
+    assert_eq!(h.ctx().bus.session_generation(), generation);
+    feed.emit(Arc::new(FeedEvent::Tick(NormalizedTick {
+        symbol: "SBIN".into(),
+        exchange: "NSE".into(),
+        mode: 1,
+        ltp: 812.5,
+        ..Default::default()
+    })));
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), prices.recv())
+        .await
+        .expect("the next price")
+        .unwrap();
+    assert!(matches!(&*event, FeedEvent::Tick(t) if t.ltp == 812.5));
+}

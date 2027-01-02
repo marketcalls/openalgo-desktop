@@ -145,3 +145,87 @@ async fn a_stale_request_ends_nothing() {
     }
     assert_eq!(h.ctx().sessions.len(), before);
 }
+
+/// Web `test_a_login_from_before_the_rollover_is_signed_out` (openalgo#3041):
+/// the session status, which hands the page the API key, answers a login from
+/// before the boundary exactly what it answers no login, while the broker
+/// session of today runs. A login from today is the control.
+#[tokio::test]
+async fn the_session_status_of_an_expired_login_is_a_signed_out_one() {
+    const STATUS: &str = "/auth/session-status";
+    for (now, login) in stale() {
+        let h = H::new();
+        let key = h.setup();
+        let expired = signed_in_at(&h, login, now);
+        h.connect_broker();
+        let today = signed_in_at(&h, now, now);
+
+        let (_, _, body) = h.send(json_get(STATUS, Some(&expired))).await;
+        let (_, _, anonymous) = h.send(json_get(STATUS, None)).await;
+        assert_eq!(body, anonymous, "a login from {login} at {now}");
+        let told: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            (&told["authenticated"], &told["logged_in"]),
+            (&json!(false), &json!(false))
+        );
+        for private in ["api_key", "user", "broker", "active_sessions"] {
+            assert!(told.get(private).is_none(), "{private} in {told}");
+        }
+
+        // Asking ended nothing for the login of today.
+        let (_, told) = h.json(json_get(STATUS, Some(&today))).await;
+        assert_eq!(
+            (&told["api_key"], &told["broker"]),
+            (&json!(key), &json!("zerodha"))
+        );
+    }
+}
+
+/// Web `test_only_a_login_from_today_can_start_a_broker_login`
+/// (openalgo#3041), on the desktop's own sign-in routes. There is no route
+/// that joins a stored broker session: it resumes with the password only.
+#[tokio::test]
+async fn an_expired_login_starts_no_broker_login() {
+    let h = H::new();
+    h.setup();
+    h.save_broker_credentials();
+    let (now, yesterday) = (ist(2026, 10, 30, 10, 0), ist(2026, 10, 29, 10, 0));
+    let expired = signed_in_at(&h, yesterday, now);
+    let id = expired.trim_start_matches("session=");
+    let token = h.ctx().sessions.get(id, yesterday).unwrap().csrf_token;
+    h.connect_broker();
+    let today = signed_in_at(&h, now, now);
+    let started = || -> i64 {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM pending_oauth", [], |r| r.get(0))
+            .unwrap()
+    };
+
+    let start = "/zerodha/initiate-oauth";
+    for (name, request) in [
+        ("start", in_app(json_get(start, None))),
+        (
+            "pasted address",
+            post_json("/auth/broker/oauth/manual", json!({"broker": "zerodha"})),
+        ),
+        ("form", post_json("/angel/callback", json!({"pin": "1234"}))),
+    ] {
+        let (parts, body) = request.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        let again = || Request::from_parts(parts.clone(), Body::from(bytes.clone()));
+        let (s, _, told) = h.send(with_session(again(), &expired, Some(&token))).await;
+        let (anonymous, _, same) = h.send(again()).await;
+        assert!(!s.is_success(), "{name}: {s}");
+        assert_eq!((s, told), (anonymous, same), "{name}");
+    }
+    assert_eq!(started(), 0);
+
+    let (s, headers, _) = h
+        .send(with_session(in_app(json_get(start, None)), &today, None))
+        .await;
+    assert_eq!(s, StatusCode::FOUND);
+    let to = headers[header::LOCATION].to_str().unwrap();
+    assert!(to.starts_with("https://kite.zerodha.com/"), "{to}");
+    assert_eq!(started(), 1, "the login of today starts one");
+    assert!(h.ctx().get_broker_session().is_some());
+}

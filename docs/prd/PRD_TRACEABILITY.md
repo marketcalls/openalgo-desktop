@@ -570,7 +570,8 @@ scenarios that name an automated test; the others are tagged
 | FR-MKT-19 | `src-tauri/src/services/market_calendar_service.rs` | [market_data](../bdd/market_data.feature) | 3 of 3 |
 | FR-MKT-20 | `src-tauri/src/services/market_calendar_service.rs` | [market_data](../bdd/market_data.feature) | 1 of 1 |
 | FR-MKT-21 | `src-tauri/src/feed/server/mod.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 3 of 3 |
-| FR-MKT-22 | `src-tauri/src/feed/server/mod.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |
+| FR-MKT-22 | `src-tauri/src/feed/server/mod.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 2 of 2 |
+| FR-MKT-48 | `src/lib/MarketDataManager.ts` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |
 | FR-MKT-23 | `src-tauri/src/feed/auth.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |
 | FR-MKT-24 | `src-tauri/src/feed/auth.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |
 | FR-MKT-25 | `src-tauri/src/feed/server/mod.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |

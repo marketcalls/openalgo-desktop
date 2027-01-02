@@ -17,6 +17,7 @@
 import { fetchCSRFToken } from '@/api/client'
 import { readJsonReply } from '@/lib/jsonReply'
 import { DepthFallback, type FeedSymbol } from './depthFallback'
+import { mustSignInAgain } from './feedSignIn'
 
 export interface DepthLevel {
   price: number
@@ -475,7 +476,8 @@ export class MarketDataManager {
         // Auto-reconnect if not clean close and not paused
         if (
           this.autoReconnect &&
-          !event.wasClean &&
+          !this.userDisconnected &&
+          (!event.wasClean || mustSignInAgain(event)) &&
           this.connectionState !== 'paused' &&
           this.reconnectAttempts < this.maxReconnectAttempts
         ) {

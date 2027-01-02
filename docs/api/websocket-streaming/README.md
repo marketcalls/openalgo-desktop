@@ -290,8 +290,9 @@ working.
 In the desktop, a connection that authenticated before you signed out,
 switched brokers or regenerated the key is closed (4401). OpenAlgo web closes
 it when the broker session changes (a broker login with a new token, a
-logout, the session's end), with code 1012 (`Broker credentials changed`) and
-no error frame, and keeps it open after a new API key. The Python SDK and
+logout, the session's end) or the API key is replaced, with code 1012
+(`Broker credentials changed`) and no error frame. OpenAlgo's own pages
+connect again by themselves and go on with their prices. The Python SDK and
 the `/charts` terminal connect again by themselves, but authenticate and
 subscribe again without help only after a broker login or a broker switch.
 After a regenerated key the key they hold no longer works: restart the script

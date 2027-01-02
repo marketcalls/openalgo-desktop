@@ -48,6 +48,32 @@ Feature: The live price feed on port 8765
       | the broker session ends                |
       | the trader logs in to the broker again |
 
+  # Source: src/lib/MarketDataManager.ts
+  # Test: src/lib/MarketDataManager.test.ts "signs in with the current key and its symbols after the feed ends a replaced one"
+  # Test: src/lib/MarketDataManager.test.ts "stays closed when the page disconnected before the feed closed it"
+  # Test: src/lib/MarketDataManager.test.ts "stays closed after the clean close $code \"$reason\""
+  # Test: src/lib/MarketDataManager.test.ts "knows the close by the code and reason the feed gives"
+  @FR-MKT-48
+  Scenario Outline: What an open page does when the feed closes its connection
+    Given a page shows live prices
+    When <event>
+    Then the page <does>
+
+    Examples:
+      | event                                                 | does                                                        |
+      | the trader regenerates the API key                    | signs in with the new key and shows the same symbols again  |
+      | the trader logs in to the broker again                | signs in again and shows the same symbols                   |
+      | the trader leaves the page, then the feed closes it   | stays disconnected                                          |
+      | the feed closes it because it never signed in         | stays disconnected                                          |
+
+  # Source: src-tauri/src/websocket/manager.rs
+  # Test: src-tauri/src/server/tests/apikey_page.rs "a_new_key_takes_no_price_from_openalgo_itself"
+  @FR-MKT-22
+  Scenario: A new API key takes no price from stops, strategies and Sandbox orders
+    Given OpenAlgo itself follows the price of SBIN
+    When the trader regenerates the API key
+    Then OpenAlgo still holds SBIN, and its next price arrives
+
   # Source: src-tauri/src/feed/auth.rs
   # Test: src-tauri/tests/it/feed_app.rs "failed_feed_keys_are_counted_like_api_keys"
   @FR-MKT-23

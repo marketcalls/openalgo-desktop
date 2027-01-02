@@ -244,11 +244,15 @@ Feature: Signing in to OpenAlgo
   # Source: src-tauri/src/session/boundary.rs
   # Test: src-tauri/src/server/tests/session_rollover.rs "a_cookie_from_before_the_boundary_is_not_signed_in"
   # Test: src-tauri/src/server/tests/session_rollover.rs "a_stale_session_cannot_keep_the_live_update_socket"
+  # Test: src-tauri/src/server/tests/session_rollover.rs "the_session_status_of_an_expired_login_is_a_signed_out_one"
+  # Test: src-tauri/src/server/tests/session_rollover.rs "an_expired_login_starts_no_broker_login"
   @FR-SEC-14
   Scenario: Yesterday's cookie is refused even before the daily job runs
     Given a computer that slept through 03:00 IST
     When a page sends the cookie from before 03:00 IST
     Then it is not signed in
+    And it is not given the API key
+    And it cannot begin a broker login
     And its live connection is not kept
 
   # Source: src-tauri/src/services/auth_service.rs

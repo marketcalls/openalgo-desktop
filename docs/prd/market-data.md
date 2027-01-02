@@ -64,6 +64,7 @@ candles ([historify.md](historify.md)).
 
 - **FR-MKT-21** A feed client signs in with the OpenAlgo API key; one that does not within 15 seconds is closed with 4401. (`src-tauri/src/feed/server/mod.rs`)
 - **FR-MKT-22** Clients are closed with 4401 when what they signed in with ends: the API key is regenerated, or the broker session starts or ends. (`src-tauri/src/feed/server/mod.rs`)
+- **FR-MKT-48** An open page goes on with its live prices after a new API key or a broker login: it signs in again with the key of today and asks for the same symbols. It does not try again where signing in again would not help, nor after it let go of the feed itself. (`src/lib/MarketDataManager.ts`, `src/lib/feedSignIn.ts`)
 - **FR-MKT-23** Wrong keys sent to the feed count against the caller's failure budget as they do for the REST API, and a valid key is never refused for them. (`src-tauri/src/feed/auth.rs`)
 - **FR-MKT-24** While OpenAlgo is locked the feed refuses every sign-in and says to sign in to OpenAlgo; the key is not checked and nothing is counted. (`src-tauri/src/feed/auth.rs`)
 - **FR-MKT-25** A web page from another site cannot open the feed: the handshake is refused with HTTP 403. (`src-tauri/src/feed/server/mod.rs`)
@@ -88,10 +89,10 @@ candles ([historify.md](historify.md)).
 ### When a session ends
 
 - **FR-MKT-37** Nothing from before a broker reconnect or a new session is shown as current: every field is unknown again until the new connection sends it. (`src-tauri/src/feed/bridge/snapshot.rs`)
-- **FR-MKT-38** The app's pages merge prices only within one feed session, and drop an old book when a new session starts. (`src/lib/MarketDataManager.ts`)
+- **FR-MKT-38** The app's pages merge prices only within one feed session, and drop an old book when a new session starts. (`src/lib/MarketDataManager.ts`, `src/lib/feedSignIn.ts`)
 - **FR-MKT-39** The broker feed reconnects by itself, waiting 500 ms and then longer up to 30 seconds, and subscribes everything again; a feed silent for 90 seconds is treated as broken. (`src-tauri/src/websocket/manager.rs`)
 - **FR-MKT-40** When the broker refuses the login, the feed stops trying and asks the trader to log in to the broker again. (`src-tauri/src/websocket/manager.rs`)
-- **FR-MKT-41** When the app's own pages cannot reach the feed three times in a row, they poll quotes every 5 seconds until it is back. (`src/lib/MarketDataManager.ts`)
+- **FR-MKT-41** When the app's own pages cannot reach the feed three times in a row, they poll quotes every 5 seconds until it is back. (`src/lib/MarketDataManager.ts`, `src/lib/feedSignIn.ts`)
 - **FR-MKT-42** Where the broker streams no depth for an instrument, the app's pages get its quote instead and know that depth is not available. (`src/lib/depthFallback.ts`)
 
 ### Staying up under load

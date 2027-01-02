@@ -164,9 +164,9 @@ differently, it is on purpose:
   is not running.
 - **Sign-outs close the feed.** A client that authenticated before you
   signed out, switched brokers or made a new API key is closed (code
-  4401) and connects and authenticates again. The web closes it too when
-  the broker session changes (code 1012), but keeps it connected after a
-  new API key. The Python SDK and the `/charts` terminal connect again by
+  4401) and connects and authenticates again. The web closes it too, with
+  code 1012. OpenAlgo's own pages pick up their live prices again by
+  themselves. The Python SDK and the `/charts` terminal connect again by
   themselves, and pick up where they were after a broker login or a broker
   switch. After a new API key, restart your script with the new key, or
   reload the `/charts` page; after a sign-out or a broker logout, sign in

@@ -145,10 +145,10 @@ async fn app_auth_uses_the_stored_api_key_and_broker_session() {
 /// regenerated, when the broker session ends (logout, a switch) and when a
 /// new one starts, so a client keyed before the change cannot keep
 /// streaming market data or order updates. A client that has not
-/// authenticated is left alone. The web (openalgo#2277) closes such
-/// clients only when the broker token changes, with 1012 and no error
-/// frame, and keeps them through a regenerated key; this is a deliberate
-/// difference.
+/// authenticated is left alone, and the replaced key signs in nowhere. The
+/// web closes such clients when the broker token changes (openalgo#2277) and,
+/// since openalgo#3041, when the key is regenerated, each time with 1012 and
+/// no error frame; the frame and the code are a deliberate difference.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authenticated_clients_are_closed_when_their_authentication_ends() {
     use openalgo_desktop_lib::events::SessionEndReason;
@@ -179,15 +179,21 @@ async fn authenticated_clients_are_closed_when_their_authentication_ends() {
         v
     );
     let mut idle = Client::connect(&url).await;
+    let replaced = key;
     let key = ApiKeyService::regenerate(&ctx, "alice").unwrap();
     assert_eq!(keyed.recv().await, closed);
+    // The page connects again on this code with this reason only
+    // (src/lib/MarketDataManager.ts).
     assert_eq!(
-        keyed
-            .expect_close(Duration::from_secs(5))
-            .await
-            .map(|c| c.0),
-        Some(4401)
+        keyed.expect_close(Duration::from_secs(5)).await,
+        Some((4401, "authentication expired".to_string()))
     );
+    let mut late = Client::connect(&url).await;
+    let v = late
+        .request(json!({"action": "authenticate", "api_key": replaced.expose()}))
+        .await;
+    assert_eq!(v["code"], "AUTHENTICATION_ERROR", "the old key: {}", v);
+    drop(late);
     // Not authenticated: untouched.
     let v = idle.request(json!({"action": "ping"})).await;
     assert_eq!(v["type"], "pong", "{}", v);
