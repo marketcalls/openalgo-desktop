@@ -2,7 +2,7 @@
 //! to the bot in its answer.
 
 use super::{Action, By, Done, Request, Told, NOTHING};
-use crate::agent::bots::store as bots;
+use crate::agent::bots::store::{self as bots, Owner};
 use crate::agent::contract::tool::Card;
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::reordering::visible;
@@ -13,6 +13,7 @@ use crate::agent::routines::reports::places;
 use crate::agent::routines::running::trading_day;
 use crate::agent::routines::store::{self, ReportPlace, ReportTo, Routine, Trigger};
 use crate::agent::routines::triggers::described as when;
+use crate::agent::transfer::store::is_from_file;
 use crate::error::Result;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
@@ -214,6 +215,22 @@ pub(super) fn bot_names(conn: &Connection, user: &str) -> Result<BTreeMap<Option
     let builtin = bots::get(conn, None, user)?;
     let all = builtin.into_iter().chain(bots::list(conn, user)?);
     Ok(all.map(|bot| (bot.id, bot.name)).collect())
+}
+
+/// Whether the list has one of a bot that holds what came from a file: its
+/// name may be the file's.
+pub(super) fn names_a_files(conn: &Connection, by: &By) -> Result<bool> {
+    let all = store::of_user(conn, by.user())?;
+    let bots: BTreeMap<Option<i64>, Owner> = all
+        .into_iter()
+        .map(|one| (one.owner.bot, one.owner))
+        .collect();
+    for owner in bots.values() {
+        if is_from_file(conn, owner)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Every automation of the trader's, those of the chat's bot first.

@@ -19,7 +19,8 @@
 //! The trader is shown a card that the call itself drew: it is carried out
 //! and taken back ([`question`]), so the card is what is stored and not what
 //! the model says of it, with what stands now beside it. A pause or a resume
-//! sets nothing else, so a card that says "resume" is a resume. The card's
+//! sets nothing else, so a card that says "resume" is a resume. One that came
+//! in with a file is turned on by the trader, whichever bot's chat asks. The card's
 //! mark names the change whole, and [`carry_out`] lets through no other.
 
 mod shown;
@@ -38,6 +39,7 @@ use crate::agent::bots::memory::text::mask as masked;
 use crate::agent::contract::tool::{Asked as Question, Card, ToolCtx};
 use crate::agent::events;
 use crate::agent::tools::websearch::watched;
+use crate::agent::transfer::store::is_from_file;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use crate::state::AppState;
@@ -82,6 +84,8 @@ const SEARCHES: &str = "It may search the web, and this chat may not, so OpenAlg
 const SENDS: &str = "Its reports also leave OpenAlgo, so OpenAlgo asks first.";
 const READS: &str =
     "It reads a web page, and this chat may not go on the web, so OpenAlgo asks first.";
+const FROM_FILE: &str =
+    "Its bot holds what came from a file you imported, so OpenAlgo asks before this is turned on.";
 const MORE: &str =
     "It would run more often, or more times a day, than you set or than a bot may set without you.";
 
@@ -198,6 +202,21 @@ impl Done {
     /// The automation the call was about.
     fn about(&self) -> Option<&Routine> {
         self.after.as_ref().or(self.before.as_ref())
+    }
+
+    /// [`Done::why`], and for one that is turned on from another bot's chat:
+    /// what came in with a file is turned on by the trader alone. That bot's
+    /// own chats ask anyway.
+    fn waits(&self, tx: &Connection, by: &By, request: &Request) -> Result<Option<&'static str>> {
+        let why = self.why(by, request);
+        let resumed = self
+            .after
+            .as_ref()
+            .filter(|_| request.action == Action::Resume);
+        Ok(match resumed {
+            Some(routine) if why.is_none() && is_from_file(tx, &routine.owner)? => Some(FROM_FILE),
+            _ => why,
+        })
     }
 
     /// Why the change itself waits for the trader, whatever the chat has read:
@@ -431,7 +450,8 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
         let Ok(done) = apply(&tx, &by, &request, now, now)? else {
             return Ok(None);
         };
-        let Some(reason) = outside.map(|why| why.reason()).or(done.why(&by, &request)) else {
+        let waits = done.waits(&tx, &by, &request)?;
+        let Some(reason) = outside.map(|why| why.reason()).or(waits) else {
             return Ok(None);
         };
         let card = shown::card(&tx, &by, &request, &done)?;
@@ -462,6 +482,12 @@ pub async fn carry_out(app: &Arc<AppState>, by: By, request: Request) -> Said<To
         }
         let conn = ctx.sqlite.conn()?;
         if action == Action::List {
+            // What another bot's are called may be a file's words.
+            if let Some(chat) = by.asker.conversation {
+                if shown::names_a_files(&conn, &by)? {
+                    lasting::remember_outside(&conn, chat)?;
+                }
+            }
             return shown::list(&conn, &by).map(|reply| {
                 Ok(Told {
                     reply,
@@ -482,7 +508,9 @@ pub async fn carry_out(app: &Arc<AppState>, by: By, request: Request) -> Said<To
             Some(approved) if approved != mark(&shown::card(&tx, &by, &request, &done)?, at) => {
                 return Ok(Err(MOVED_ON.into()))
             }
-            None if asks || done.why(&by, &request).is_some() => return Ok(Err(ASK_FIRST.into())),
+            None if asks || done.waits(&tx, &by, &request)?.is_some() => {
+                return Ok(Err(ASK_FIRST.into()))
+            }
             _ => {}
         }
         let used_today = match &done.after {

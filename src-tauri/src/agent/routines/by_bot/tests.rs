@@ -3,12 +3,13 @@
 //! need no model.
 
 use super::*;
-use crate::agent::bots::lasting::remember_outside;
+use crate::agent::bots::lasting::{has_read_outside, remember_outside};
 use crate::agent::bots::store::Owner;
 use crate::agent::bots::{self, Bot};
 use crate::agent::conversations::store::create_conversation;
 use crate::agent::routines::pages::Check;
 use crate::agent::routines::schedule::from_ist;
+use crate::agent::transfer::store::mark_from_file;
 use crate::agent::websearch::settings;
 use crate::brokers::BrokerRegistry;
 use crate::db::sqlite::DbConn;
@@ -631,6 +632,29 @@ async fn another_bots_is_only_switched() {
         list
     );
     assert_eq!(lines.len(), 5, "and what may be done with another bot's");
+}
+
+/// What another bot got from a file is turned on with the trader's approval
+/// alone, also from a chat that has read nothing from outside; and a chat that
+/// was told its name has read the file's words.
+#[tokio::test]
+async fn another_bots_from_a_file_waits_for_the_trader() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    b.move_to(id, b.other);
+    let other = Owner {
+        user: USER.into(),
+        bot: Some(b.other),
+    };
+    mark_from_file(&b.conn(), &other, b.t.ctx.now()).unwrap();
+    b.done(request(Action::Pause, id, json!({}))).await;
+    b.approved(request(Action::Resume, id, json!({})), FROM_FILE)
+        .await;
+    assert!(b.all()[0].fields.enabled);
+    assert!(!has_read_outside(&b.conn(), b.chat).unwrap());
+    let list = b.call(&request(Action::List, 0, json!({})), None).await;
+    assert!(list.is_ok());
+    assert!(has_read_outside(&b.conn(), b.chat).unwrap());
 }
 
 /// "in 30 minutes" is so long after the trader was asked, however long they
