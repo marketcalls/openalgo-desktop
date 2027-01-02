@@ -29,7 +29,7 @@ use crate::agent::conversations::store::{
 use crate::agent::routines::store::{self as routines, reports::from_file};
 use crate::agent::settings::store::write_all_in;
 use crate::agent::skills::store::add_in;
-use crate::agent::watches::store::{self as watches, NewWatch, Target};
+use crate::agent::watches::store::{self as watches, NewWatch};
 use crate::db::sqlite::write_transaction;
 use crate::error::AppError;
 use crate::state::AppState;
@@ -227,7 +227,7 @@ impl Writer<'_> {
                 conversation: chat,
                 symbol: &watch.symbol,
                 exchange: &watch.exchange,
-                target: &Target::Price(watch.level),
+                target: &watches::Target::Price(watch.level),
                 note: &watch.note,
                 price: None,
                 expires_at: watch.expires_at,
