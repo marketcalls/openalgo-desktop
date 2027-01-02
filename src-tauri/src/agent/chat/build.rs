@@ -360,6 +360,9 @@ fn bot_of(
         };
     }
     let mut scope = bot.scope(groups, bound);
+    if key.chat_app {
+        scope.withheld = chat_apps::NOT_OFFERED;
+    }
     scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
     Ok((bot, scope, before))
 }

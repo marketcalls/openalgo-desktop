@@ -458,6 +458,7 @@ pub fn build_system_prompt(p: &SystemPrompt<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agent::chat_apps::NOT_OFFERED;
     use serde_json::Value;
 
     fn fixture() -> Value {
@@ -494,28 +495,28 @@ mod tests {
         }
     }
 
-    /// What the recorded run `run` is narrowed to: the toolkits of its bot.
+    /// What the recorded run `run` is narrowed to: the toolkits of its bot,
+    /// less those a chat app's turn is not offered.
     fn narrowed(run: &Value) -> BotScope {
         let chosen = run["toolkits"].as_array().map(|keys| {
             let keys = keys.iter().map(|key| key.as_str().unwrap().to_string());
             keys.collect()
         });
+        let chat_app = run["chat_app"].as_bool().unwrap_or(false);
         BotScope {
             toolkits: chosen,
+            withheld: if chat_app { NOT_OFFERED } else { &[] },
             ..Default::default()
         }
     }
 
     /// Every prompt the web rendered is rendered here byte for byte, those of
-    /// bots with a few toolkits included.
+    /// bots with a few toolkits and of a chat app's turn included.
     #[test]
     fn every_web_prompt_is_reproduced() {
         let (mut whole, mut narrow) = (0, 0);
         for case in fixture()["rendered"].as_array().unwrap() {
             let run = &case["run"];
-            if run["chat_app"] == true {
-                continue;
-            }
             let extra: Vec<PromptSection> = serde_json::from_value(
                 run.get("extra_sections")
                     .cloned()
@@ -559,7 +560,7 @@ mod tests {
                 assert!(prompt.starts_with(web.split("\n\n").next().unwrap()));
             }
         }
-        assert!(whole >= 11 && narrow >= 5, "{whole} and {narrow}");
+        assert!(whole >= 13 && narrow >= 7, "{whole} and {narrow}");
     }
 
     /// D-013: the web's 40,000 budget could drop THIS SESSION, the section

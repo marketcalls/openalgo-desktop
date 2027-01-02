@@ -39,7 +39,7 @@ impl Live {
     }
 }
 
-pub(super) fn sbin() -> Reply {
+pub(crate) fn sbin() -> Reply {
     Reply::Calls(vec![(
         "c9",
         "place_order",

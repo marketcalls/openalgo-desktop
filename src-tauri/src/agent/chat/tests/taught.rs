@@ -1,6 +1,7 @@
 //! What an answer is told of its tools is what it is offered, whoever starts
 //! it and whatever its bot may use (the web's `TestPromptTies` in
-//! `test_agent_bots.py`, over whole answers).
+//! `test_agent_bots.py`, over whole answers). The chat apps' answers are
+//! looked at the same way in `chat_apps::tests::offered`.
 
 use super::bots::{approval, ask, change, live, made, said, sbin};
 use super::live::idle;
@@ -65,7 +66,7 @@ fn offered(request: &Value) -> BTreeSet<String> {
 }
 
 /// The toolkits of a bot that was given `chosen`, and what every bot has.
-pub(super) fn of_a_bot(chosen: &[&str]) -> BotScope {
+pub(crate) fn of_a_bot(chosen: &[&str]) -> BotScope {
     let bot = Bot {
         toolkits: Some(chosen.iter().map(|key| key.to_string()).collect()),
         ..Bot::default()
@@ -75,7 +76,7 @@ pub(super) fn of_a_bot(chosen: &[&str]) -> BotScope {
 
 /// The prompt of `request` teaches the tools it offers and names no other,
 /// but where the web's own words to such a run do; its prompt and its tools.
-pub(super) fn right(
+pub(crate) fn right(
     request: &Value,
     surface: Surface,
     scope: &BotScope,

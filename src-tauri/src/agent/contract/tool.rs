@@ -137,6 +137,9 @@ pub struct BotScope {
     pub bot_id: Option<i64>,
     /// The toolkits it may use; none is every one.
     pub toolkits: Option<BTreeSet<String>>,
+    /// Those this run is not offered all the same, whatever its bot may use
+    /// (the web's `offered_toolkits`).
+    pub withheld: &'static [&'static str],
     /// The connectors it may reach; none is every one switched on.
     pub connectors: Option<BTreeSet<String>>,
     /// Its orders and account reads go to the sandbox, whatever analyzer
@@ -151,7 +154,7 @@ impl BotScope {
     /// Whether the run may use the toolkit `key`: what decides which tools it
     /// is offered, and what it is told of them.
     pub fn may_use(&self, key: &str) -> bool {
-        self.toolkits.as_ref().is_none_or(|t| t.contains(key))
+        !self.withheld.contains(&key) && self.toolkits.as_ref().is_none_or(|t| t.contains(key))
     }
 
     /// Whether the bot may reach the connector `key`.

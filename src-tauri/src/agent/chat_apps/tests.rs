@@ -5,6 +5,7 @@ mod bridge;
 mod connecting;
 mod deciding;
 mod discord;
+mod offered;
 pub(crate) mod own_bots;
 mod pairing;
 mod questions;

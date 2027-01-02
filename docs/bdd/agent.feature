@@ -5868,6 +5868,18 @@ Feature: The Agent and the chart Assistant
     When the answer goes to the phone
     Then the message holds the figures once, as the table that OpenAlgo makes of the view
 
+  # Source: src-tauri/src/agent/chat_apps/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/offered.rs "an_answer_in_a_chat_app_is_not_offered_the_view_it_cannot_show"
+  # Test: src-tauri/src/agent/chat_apps/tests/offered.rs "a_bot_with_a_list_of_tools_loses_that_one_alone"
+  # Test: src-tauri/src/agent/chat_apps/tests/offered.rs "an_answer_that_was_approved_on_a_phone_has_what_its_question_had"
+  # Test: src-tauri/src/agent/prompts/mod.rs "every_web_prompt_is_reproduced"
+  @FR-AI-288
+  Scenario: A view the bot would write itself
+    Given a bot that has every tool
+    When the trader asks it from a phone
+    Then the model is not offered the tool that draws a view it writes, and is told nothing of it
+    And asked in the same chat in OpenAlgo, it has that tool again
+
   # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
   # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_picture_a_connector_made_follows_the_words_in_telegram"
   # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_gets_a_file_at_an_address_of_its_own"
