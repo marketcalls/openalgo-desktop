@@ -140,15 +140,31 @@ of `logs.db` (`src-tauri/src/db/sqlite/monitor/ai_client_lines.rs`).
   cannot be told from its text. No other line is touched, one that speaks of the
   component included.
 - **The bytes too.** The connection writes zeros over what it removes
-  (`secure_delete`), and the write-ahead log is emptied after it.
-- **Once.** It is recorded in the same transaction. A failure does not stop the
-  start; the next start tries again.
+  (`secure_delete`). Lines that had gone with their age before (30 days) had left
+  their bytes behind, in free pages and in unused parts of pages other tables
+  have taken since, so the file is then written anew (`VACUUM`,
+  `ai_client_lines/rebuild.rs`) and its write-ahead log emptied. Every table of
+  `logs.db` has an `INTEGER PRIMARY KEY`, so each row keeps its id.
+- **In the start.** A rebuild holds every writer of the file up, and a log line
+  gives up after five seconds, so it is not done later. The trader has no window
+  meanwhile: 1 second at 100 MB, 2 to 3 at 200 MB, 15 to 18 at 500 MB on an M1
+  laptop (Python's SQLite 3.50.4). Nothing but the order logs makes the file that
+  large, as only they are kept without an end.
+- **When it does not begin.** For a file over 1 GB, and without 2.5 times its size
+  free beside it and 1.25 times in SQLite's folder for temporary files (or where
+  that cannot be read). A later start looks again, which costs nothing. The
+  server image gives `/tmp` 64 MB, so there only a `logs.db` up to about 50 MB is
+  rebuilt.
+- **Once.** It is recorded when both are done. A failure does not stop the start;
+  the next start tries again. The rebuild begins at most three times, each
+  counted before it begins, so that one the app was killed in counts too. After
+  that the file is left as it is: what may be in it then are bytes of removed
+  lines, in a file only the trader's account can read. A kill in the middle loses
+  no row, as the new pages take effect together.
 - **Said.** How many went, never what they held.
-- **Not reached.** Lines that were older than 30 days had been removed before, by
-  their age and without writing over them, so parts of them can stand in unused
-  places of the file until those are used again. What an older version wrote to
-  standard output is in the system's own log on a server (`journalctl`,
-  `docker logs`), which OpenAlgo cannot clean.
+- **Not reached.** What an older version wrote to standard output is in the
+  system's own log on a server (`journalctl`, `docker logs`), which OpenAlgo
+  cannot clean.
 - Tests: on a `logs.db` in the shape each of 1.0.4 to 1.0.16 left
   (`ai_client_lines/tests.rs`; the two shapes are read from the tags' sources).
 

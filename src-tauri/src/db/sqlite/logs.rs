@@ -62,13 +62,14 @@ pub fn redact(mut v: Value) -> Value {
 
 impl LogsDb {
     pub fn new(path: &Path) -> Result<Self> {
+        let is_new = !path.exists();
         let pool = super::open_pool(path, 4, super::Durability::LOGS)?;
         pool.get()?.execute_batch(SCHEMA)?;
         super::monitor::migrate(&*pool.get()?)?;
         crate::mcp::store::migrate_audit(&*pool.get()?)?;
         crate::device_auth::store::migrate_audit(&*pool.get()?)?;
         crate::agent::safety::audit::store::migrate(&*pool.get()?)?;
-        super::monitor::remove_ai_client_lines(&*pool.get()?);
+        super::monitor::remove_ai_client_lines(&*pool.get()?, path, is_new);
         Ok(Self {
             pool,
             failed_log_writes: AtomicU64::new(0),

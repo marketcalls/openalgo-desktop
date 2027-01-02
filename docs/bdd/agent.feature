@@ -5289,6 +5289,36 @@ Feature: The Agent and the chart Assistant
     Then OpenAlgo starts as usual
     And the log says that the next start tries again, and nothing of what the lines hold
 
+  # Source: src-tauri/src/db/sqlite/monitor/ai_client_lines/rebuild.rs
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "nothing_is_left_of_lines_that_went_before"
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "a_kill_in_the_middle_loses_nothing"
+  @FR-AI-346
+  Scenario: Lines of that component that went with their age
+    Given a data folder of version 1.0.16 whose clean-up removed lines of that component when they were 30 days old
+    And their text is still in unused places of the file
+    When version 2.0.0 opens it for the first time
+    Then the file of the logs is written anew, and their text is no longer in it
+    And every line of the order log is there, also when OpenAlgo was closed in the middle of it
+
+  # Source: src-tauri/src/db/sqlite/monitor/ai_client_lines/rebuild.rs
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "it_does_not_begin_without_the_room_or_for_a_large_file"
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "it_is_tried_three_times"
+  # Test: src-tauri/src/db/sqlite/monitor/ai_client_lines/tests.rs "a_file_in_use_is_not_done"
+  @FR-AI-346
+  Scenario Outline: The file of the logs cannot be written anew
+    Given a data folder of version 1.0.16 with lines of that component
+    And <why>
+    When version 2.0.0 opens it
+    Then the lines are removed and OpenAlgo starts as usual
+    And <later>
+
+    Examples:
+      | why                                                          | later                                           |
+      | the file is larger than 1 GB                                 | a later start looks at its size again           |
+      | there is too little free space for a second one              | the next start looks again                      |
+      | another program reads the file                               | the next start tries again                      |
+      | writing it anew did not come to its end at the third start   | it is left as it is, and no later start tries   |
+
   # Source: src-tauri/src/agent/routines/running.rs
   # Test: src-tauri/src/agent/routines/running/tests.rs "after_a_stop_the_newest_time_runs_once_and_one_too_late_is_missed"
   # Test: src-tauri/src/agent/chat/tests/routines.rs "nothing_runs_while_nobody_is_signed_in"

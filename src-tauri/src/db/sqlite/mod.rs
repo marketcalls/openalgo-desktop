@@ -11,6 +11,7 @@ pub mod auth;
 pub mod chart_prefs;
 pub mod credentials;
 pub mod data_migrations;
+mod disk_room;
 mod durability;
 pub mod key_vault;
 pub mod logs;
