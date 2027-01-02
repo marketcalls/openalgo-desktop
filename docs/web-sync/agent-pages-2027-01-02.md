@@ -7,6 +7,8 @@ web's commits:
 | --- | --- | --- |
 | `fb89f3e65` (#2779), the colour of the trader's own messages | yes | `src/lib/agent/userBubble.ts`, `src/components/agent/config/ColorUserBubblesRow.tsx`, the setting in `agent/settings/schema.rs` |
 | `6601794f6` (#2795), one row at the top of the chat list | yes | `src/components/agent/SidebarTopRow.tsx` |
+| `701f3032f` (#2864), the column of 55rem, the model's menu and the page on a phone | yes | `src/pages/agent/AgentChat.tsx`, `src/index.css`, `src/components/agent/ModelPicker.tsx` |
+| the charts of the usage page, on the dashboard library | yes | `src/lib/agent/usageCharts.ts`, `src/components/agent/config/UsagePanel.tsx` |
 
 ## The colour of the trader's own messages
 
@@ -22,3 +24,18 @@ and scroll with a long one, pinned, and are gone while a search shows what it
 found. What a search finds still opens a chat again when the message is not among
 those loaded (the web only scrolls), and still names OpenAlgo for a question it
 asked itself.
+
+## The page's column, and the page on a phone
+
+The answers and the message box stand in one column of 55rem. Below 768 pixels
+the list is above the conversation and the model's menu is in the message box;
+every `max-md:` rule of the web's `AgentChat.tsx` and `ConversationSidebar.tsx`
+is here (a row's own are in `BotSection.tsx`). The model's menu has no engines,
+pinned models or sign-in rows, which the desktop does not have. `.check-pop` of
+the web's stylesheet is not carried: no page of the web uses it.
+
+## The usage page's charts
+
+They were drawn with Plotly while the dashboard library was not in the desktop.
+They are the web's now, file for file, and a chart that cannot be drawn leaves
+its table, as there.

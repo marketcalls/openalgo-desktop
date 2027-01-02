@@ -191,7 +191,7 @@ function PickerTrigger({
         size={12}
         strokeWidth={2}
         aria-hidden
-        className="ms-1 shrink-0 opacity-60 transition-transform group-aria-expanded:rotate-180 motion-reduce:transition-none"
+        className="chevron-turn ms-1 shrink-0 opacity-60 group-aria-expanded:rotate-180"
       />
     </DropdownMenuTrigger>
   )
@@ -281,7 +281,7 @@ function FollowRow({ label, followModel, checked, onPick }: FollowRowProps) {
             </span>
           ) : null}
         </span>
-        <DropdownMenuPrimitive.ItemIndicator className="flex shrink-0 text-primary">
+        <DropdownMenuPrimitive.ItemIndicator className="icon-swap-in flex shrink-0 text-primary">
           <Check size={14} aria-hidden />
         </DropdownMenuPrimitive.ItemIndicator>
       </DropdownMenuPrimitive.RadioItem>
@@ -528,7 +528,7 @@ function ModelRowItem({
           aria-hidden
         />
       ) : (
-        <DropdownMenuPrimitive.ItemIndicator className="ms-auto flex shrink-0 text-primary">
+        <DropdownMenuPrimitive.ItemIndicator className="icon-swap-in ms-auto flex shrink-0 text-primary">
           <Check size={14} aria-hidden />
         </DropdownMenuPrimitive.ItemIndicator>
       )}

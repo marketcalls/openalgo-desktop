@@ -1725,6 +1725,18 @@ Feature: The Agent and the chart Assistant
     Then a new chat with "Options desk" opens
     And pressing "Search chats" opens the list again with the trader in the search
 
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.model.test.tsx "moves with its model when the page is made narrow"
+  # Test: e2e/agent-page.spec.ts "has the chats above the chat, at most 45% high, and a message box in view"
+  # Test: e2e/agent-page.spec.ts "folds the chats into two icons over the header, which keeps them room"
+  # Test: e2e/agent-page.spec.ts "has the model's menu in the message box"
+  @FR-AI-317
+  Scenario: The Agent page on a phone
+    Given the trader opens the Agent page of a server on a phone
+    Then the list of conversations stands above the conversation, at most 45% of the height
+    And the model's menu is in the message box
+    And folding the list leaves two icons, "Show conversations" and "Search chats", in the header
+
   # Source: src/lib/agent/userBubble.ts
   # Test: src/lib/agent/userBubble.test.ts "reads at both ends of the gradient on %s"
   # Test: src/components/agent/Message.bubble.test.tsx "wears the bot's colour, with text that reads on it"

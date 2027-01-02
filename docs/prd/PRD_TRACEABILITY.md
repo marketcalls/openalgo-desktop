@@ -297,6 +297,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-298 | `src-tauri/src/agent/data/drawn.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-315 | `src/lib/agent/userBubble.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-316 | `src/components/agent/SidebarTopRow.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-317 | `src/pages/agent/AgentChat.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
