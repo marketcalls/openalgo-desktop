@@ -3,6 +3,7 @@
 //! `test_agent_bot_file.py`).
 
 mod automations;
+mod chat_apps;
 mod export;
 mod files;
 mod forgotten;
