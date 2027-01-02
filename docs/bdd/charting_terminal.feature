@@ -511,6 +511,28 @@ Feature: The charting terminal
     Then those sizes and the exchange's session are used
     And for an instrument the master does not know, the result says that the sizes were assumed
 
+  # Source: src/lib/trading/backtestFaults.ts
+  # Test: src/lib/trading/backtestFaults.test.ts "are refused %s, before any history is read"
+  # Test: src/lib/trading/backtestFaults.test.ts "is refused where the script or an input turns it on"
+  # Test: src/lib/trading/backtestFaults.test.ts "is refused where %s closes the position"
+  # Test: src/lib/trading/backtestFaults.test.ts "shows nothing where a sell stands in for the close, in lots of %i"
+  # Test: src/lib/trading/backtestFaults.test.ts "is refused as %s, before any history is read"
+  # Test: src/lib/trading/backtestFaults.test.ts "is refused in %s for a word nobody knows"
+  @FR-CHT-38
+  Scenario Outline: A strategy whose figures would be wrong is not backtested
+    When the trader backtests a strategy that <what>
+    Then no figure is shown
+    And the panel says why, and <what to write instead>
+
+    Examples:
+      | what                                              | what to write instead                                       |
+      | sets a stop or a target with order.bracket()      | how to check both on every bar and close on them            |
+      | has closeOnSessionEnd = true                      | a window to hold the position in that ends before the day   |
+      | closes a position of 2 lots of 65 with close()    | to count in units, with qty = 130                           |
+      | sells what it holds in lots                       | to count in units                                           |
+      | sends a stop and a limit in one order             | to send the stop alone                                      |
+      | reads its commissionType from an input, misspelt  | the words it takes                                          |
+
   # Source: src/lib/trading/terminal.ts
   # Test: src/lib/trading/terminalModeSwitch.test.ts "does not draw the old mode's position when its answer arrives late"
   # Test: src/lib/trading/terminalModeSwitch.test.ts "sends nothing for a position of the other mode, and says so"

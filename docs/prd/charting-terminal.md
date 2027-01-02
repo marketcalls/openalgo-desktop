@@ -76,6 +76,7 @@ sent ([orders.md](orders.md)), device sign-in itself
 - **FR-CHT-35** Unsaved edits survive closing the panel, changing script and reloading the page, and are thrown away only when the trader says so. (`src/lib/trading/openscriptDrafts.ts`)
 - **FR-CHT-36** A backtest runs a saved strategy over the broker's history in the background, places no order, and says so in words when there are no bars or more than 100,000. (`src/lib/trading/backtestRun.ts`)
 - **FR-CHT-37** A backtest counts with the instrument's own tick size, lot size and session, and says when it had to assume them. (`src/lib/trading/instrumentFacts.ts`)
+- **FR-CHT-38** A strategy the engine compiles and would backtest wrongly is refused, with the reason and what to write instead, and no figure of it is shown: a stop or target by `exit()` or `order.bracket()`, `closeOnSessionEnd = true`, closing a position counted in lots, a stop and a limit in one order, and an option an input gives a word the engine does not know. (`src/lib/trading/backtestFaults.ts`)
 
 ## Limits and defaults
 

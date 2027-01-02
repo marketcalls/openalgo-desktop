@@ -141,6 +141,22 @@ A strategy is backtested in the **Backtest** panel of `/charts`:
 The backtest uses the same engine and the same compiled program as a live run,
 so the two cannot drift.
 
+Some strategies compile and would be backtested wrongly, because
+openalgo-script 0.9.0 takes what they ask for and does something else. OpenAlgo
+refuses these and shows no figure, with a sentence on what to write instead:
+
+| In the strategy | What the engine does | Write instead |
+| --- | --- | --- |
+| `exit()`, `order.bracket()` | Never fills the stop or the target | Check both on every bar and call `close()` |
+| `closeOnSessionEnd = true` | Closes nothing | `if not session.isIn("0915-1505")` with `close()` |
+| `close()`, `order.reverse()` or an opposing order with `qtyType = "lots"` | Closes with the wrong quantity, or leaves both trades open | `qtyType = "units"`, with the lots times the lot size |
+| `stop` and `limit` in one order | Fills at the open, before the price reaches the stop | The stop alone |
+| `commissionType`, `fillOn` or `product` from an input, with another word | Passes it over | One of the words it takes |
+
+A close fills at the open of the next bar, so `if session.isLastBar` with
+`close()` fills on the next day. Close in a window that ends before the session
+does.
+
 ## Running one as a strategy
 
 A strategy that compiles can run on its own, on one instrument, placing

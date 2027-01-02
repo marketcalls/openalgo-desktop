@@ -1,14 +1,24 @@
 version 1
 
-// INTRADAY, FLAT BY THE CLOSE: enter only inside a window, square off on the
-// session's last bar. This is the shape most intraday strategies actually take,
-// and both halves of it are easy to get wrong.
+// INTRADAY, FLAT BY THE CLOSE: enter only inside one window, hold only inside
+// another. This is the shape most intraday strategies actually take, and both
+// halves of it are easy to get wrong.
 //
-// THE WINDOW IS NOT THE SESSION. `session.isIn("0925-1500")` is a window the
-// script states; the session is the instrument's own hours. They are different
-// on purpose: entries stop at 15:00 here so a position has half an hour to be
-// managed, while the square off rides on `session.isLastBar`, which is the
-// session's.
+// TWO WINDOWS, BOTH STATED HERE. Entries stop at 15:00 so that a position has
+// time to work, and nothing is held once the second window ends.
+//
+// THE SECOND WINDOW ENDS BEFORE THE SESSION DOES, ON PURPOSE. A close decided on
+// one bar fills at the open of the next. Written on `session.isLastBar`, which
+// reads like the right name for it, the next bar is TOMORROW'S: the backtest
+// holds the position overnight and sells at the next day's open, and a live
+// order goes out after the market has shut. Here the first bar outside the
+// window is the one that opens at 15:05, it is over at 15:10 on 5 minute bars,
+// and the order fills then. On longer bars end the window earlier: two bars
+// before the session ends is the latest that works.
+//
+// `closeOnSessionEnd = true` ON `strategy(...)` IS NOT A WAY ROUND THIS. It
+// compiles and the engine does nothing with it, so the app refuses a backtest
+// that asks for it.
 //
 // The spec is `"HHMM-HHMM"` with an optional day list, days 1 for Monday
 // through 7 for Sunday: `"0925-1500:12345"` is weekdays only. NOTHING CHECKS
@@ -18,13 +28,7 @@ version 1
 // look for entries in the trade list. A window whose end is before its start
 // crosses midnight, which is what an overnight commodity session needs.
 //
-// SQUARING OFF ON `session.isLastBar` RATHER THAN ON A CLOCK. It is true on the
-// last bar of the SCHEDULED session even when trading stopped early, and it
-// does not wait for a new bar to appear, which would arrive after the close and
-// leave the position overnight. That is the difference between an intraday
-// strategy and an intraday strategy that occasionally is not one.
-//
-// THE SQUARE OFF IS UNCONDITIONAL AND COMES FIRST. `close()` on a flat position
+// THE SQUARE OFF COMES FIRST AND TESTS NOTHING ELSE. `close()` on a flat position
 // sends nothing, so there is no need to test `pos.isFlat` before it, and every
 // test added there is another way to end the day holding something.
 //
@@ -37,6 +41,7 @@ version 1
 fast = input(9, "Fast length", min = 1, max = 200)
 slow = input(21, "Slow length", min = 2, max = 400)
 window = input("0925-1500", "Entry window")
+holding = input("0915-1505", "Hold only inside")
 lots = input(1, "Quantity", min = 1)
 
 strategy("Intraday crossover", overlay = true, qty = lots)
@@ -55,9 +60,9 @@ canEnter = session.isIn(window)
 goLong = crossUp(fastLine, slowLine) and canEnter
 goShort = crossDown(fastLine, slowLine) and canEnter
 
-// A VALUE, NOT A CALL. `session.isLastBar` is a `series bool`; writing
-// `session.isLastBar()` is OS2010, because a bool cannot be called.
-if session.isLastBar
+// True on every bar outside the window, so a close that did not fill is sent
+// again on the next one.
+if not session.isIn(holding)
     close()
 
 if goLong and not pos.isLong

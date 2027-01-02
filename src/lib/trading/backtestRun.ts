@@ -42,6 +42,7 @@
  */
 
 import { apiClient } from '@/api/client'
+import { faultsIn, inWords, lotFaultIn } from './backtestFaults'
 import { foldBacktest } from './backtestFold'
 import { runOnWorker, workersAvailable } from './backtestWorker'
 import type {
@@ -364,8 +365,29 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     )
   }
 
+  let program: unknown
+  try {
+    program = JSON.parse(compiled.program)
+  } catch {
+    return refused('The compiled strategy could not be read back.')
+  }
+  const inputs = (request.inputs ?? {}) as Record<string, unknown>
+
   // Never rejects: a failure is an absence, which the lines below handle.
   const factsPending = factsFor(request.symbol, request.exchange)
+
+  // Desktop: what the engine takes and does not carry out is not run at all
+  // (`backtestFaults.ts`), and no history is read for it. The facts only tell
+  // which hours to name.
+  const faultsWith = (facts: InstrumentFacts | undefined) =>
+    faultsIn(program, inputs, runInstrumentFrom(request.interval, facts))
+  if (faultsWith(undefined).length > 0) {
+    return refused(
+      faultsWith(await factsPending)
+        .map(inWords)
+        .join(' ')
+    )
+  }
 
   let rows: HistoryRow[]
   try {
@@ -406,12 +428,8 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     : await contractFor(request.symbol, request.exchange, request.apiKey, request.signal)
   const instrument = runInstrumentFrom(request.interval, facts)
 
-  let program: unknown
-  try {
-    program = JSON.parse(compiled.program)
-  } catch {
-    return refused('The compiled strategy could not be read back.')
-  }
+  const lots = lotFaultIn(program, inputs, contract.lotSize)
+  if (lots !== null) return refused(inWords(lots))
 
   const priced = {
     currency: contract.currency,
@@ -422,7 +440,6 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     pointValue: contract.pointValue,
     digits: contract.digits,
   }
-  const inputs = (request.inputs ?? {}) as Record<string, unknown>
 
   const served = await servedFor(program, inputs, instrument, priced, request)
   if (typeof served === 'string') return refused(served)

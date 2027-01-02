@@ -467,6 +467,7 @@ scenarios that name an automated test; the others are tagged
 | FR-CHT-35 | `src/lib/trading/openscriptDrafts.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
 | FR-CHT-36 | `src/lib/trading/backtestRun.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
 | FR-CHT-37 | `src/lib/trading/instrumentFacts.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
+| FR-CHT-38 | `src/lib/trading/backtestFaults.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
 
 ## [Flow](flow.md)
 

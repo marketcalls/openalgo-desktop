@@ -19,6 +19,7 @@
  */
 
 import type { RunRecord } from 'openalgo-script'
+import { wrongIn } from './backtestFaults'
 import type { BacktestMessage, BacktestReply, RunStop } from './backtestWorkerProtocol'
 
 type Engine = typeof import('openalgo-script')
@@ -113,6 +114,10 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
     if (!out.ok) {
       return { ok: false, code: out.diagnostic.code, message: out.diagnostic.message }
     }
+
+    // Desktop: no figure of a run whose orders were not filled as they were sent.
+    const wrong = wrongIn(message.program, message.inputs, message.contract.lotSize, out.record)
+    if (wrong !== null) return { ok: false, code: '', message: wrong }
 
     const report = out.record.report
     return {

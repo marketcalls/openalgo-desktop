@@ -307,9 +307,15 @@ refuses to build.
 
 ### `OS3002`: `order.bracket` has no `stop` or `target`
 
+Do not reach for this call at all in a strategy for this app: spelled right, it
+compiles, and **the app refuses to backtest it**, because the engine never fills
+the stop or the target. The same holds for `exit`. Check both on each bar and call `close`
+instead, as `examples/stop-and-target.oscript` does. What follows is how to read
+the error in a script somebody brings.
+
 ```
 order.bracket("Break", stop = stopAt, target = targetAt)      // OS3002, twice
-order.bracket("Break", loss = stopDistance, profit = target)  // correct
+order.bracket("Break", loss = stopDistance, profit = target)  // compiles
 ```
 
 `profit` and `loss` are **distances from the entry**, in the instrument's own
@@ -322,6 +328,10 @@ absolute spelling lives on `exit`. Giving both for the same side is `OS3010`.
 if session.isLastBar()    // OS2010: series bool, not a function
 if session.isLastBar      // correct
 ```
+
+Correct, and too late for a square off: a `close()` decided there fills on the
+next day's first bar. See "Intraday, flat by the close" in
+[`strategies.md`](./strategies.md).
 
 Read a signature from [`library.md`](./library.md) rather than from a habit of
 adding parentheses. `bar.isFirst`, `pos.isFlat`, `pos.isLong`, `pos.isShort`,

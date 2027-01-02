@@ -265,16 +265,17 @@ const SHAPES = [
   },
   {
     what: 'an entry with a stop and a target',
-    // `loss` and `profit` rather than `stop` and `target`: the call has no
-    // arguments by those names, and writing them is OS3002. An example that
-    // lost this has lost the only thing it was teaching.
-    needs: ['strategy(', 'order.bracket(', 'loss =', 'profit ='],
+    // Desktop: checked on each bar and closed with `close`. The web's example
+    // calls `order.bracket`, which the backtest engine never fills and a live
+    // run cannot send.
+    needs: ['strategy(', 'pos.avgPrice - stopDistance', 'pos.avgPrice + targetDistance', 'close(tag ='],
     kind: 'strategy',
   },
   {
     what: 'an intraday strategy that is flat by the close',
-    // `session.isLastBar` with no parentheses: it is a value, not a call.
-    needs: ['strategy(', 'session.isIn(', 'session.isLastBar', 'close()'],
+    // Desktop: the square off rides on a window that ends before the session.
+    // The web's example closes on `session.isLastBar`, which fills the next day.
+    needs: ['strategy(', 'canEnter = session.isIn(', 'if not session.isIn(', 'close()'],
     kind: 'strategy',
   },
   {

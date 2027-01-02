@@ -131,6 +131,13 @@ instrument and timeframe rather than changing the script.
 `reference/strategies.md` ends with the four steps between a compile and money,
 and they are not optional.
 
+**Three things compile and are not backtested**, because the engine takes them
+and does not do what they say: `exit` and `order.bracket`, `closeOnSessionEnd =
+true`, and closing a position counted in lots. The app refuses such a run rather
+than show figures that are wrong. Write the stop, the target and the square off
+as rules checked on each bar, and count in units. `reference/strategies.md` has
+each under "What the app will not backtest".
+
 **A backtest on `/charts` is not a live run.** A strategy started from the
 Strategies panel runs on the same engine, but the app sends each order it
 decides as a single order counted in units or lots: a bar that calls `exit` or

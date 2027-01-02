@@ -9,8 +9,8 @@ which file answers it, plus the decisions each shape forces.
 | long only | `long-only.oscript` | when to be out, since there is no short to flip into |
 | short only | `short-only.oscript` | the same, mirrored, and the borrow is not modelled |
 | stop and reverse | `stop-and-reverse.oscript` | the size of the turning order |
-| a stop and a target | `stop-and-target.oscript` | distances, and the size that makes the stop cost what you meant (backtest only: see below) |
-| intraday, flat by the close | `intraday-session.oscript` | the window is not the session |
+| a stop and a target | `stop-and-target.oscript` | two rules checked on each bar, and the size that makes the stop cost what you meant |
+| intraday, flat by the close | `intraday-session.oscript` | a close fills a bar later, so it has to be decided before the last one |
 | a study, no orders | `study-bands.oscript` | whether this should be placing orders at all |
 | another timeframe, labels on a crossing | `mtf-ema-crossover.oscript` | which bars the average runs on, and when a coarse bar counts |
 
@@ -121,22 +121,24 @@ its first bar.
 
 ## A stop and a target
 
-Attach them at the entry, not on the next bar. A strategy that enters and then
-waits for a bar to send its stop is holding an unprotected position in between,
-and the bar that gaps is the bar it happens on.
+Check both on every bar and close on them. That is the one spelling the backtest
+and a live run both carry out:
 
 ```
-order.bracket("Break", loss = stopDistance, profit = targetDistance)
+stopped = close <= pos.avgPrice - stopDistance
+reached = close >= pos.avgPrice + targetDistance
+if pos.isLong and (stopped or reached)
+    close(tag = "Break")
 ```
 
-`profit` and `loss` are **distances from the entry**, in the instrument's own
-price units. There is no `stop` or `target` argument on this call.
+`stopDistance` and `targetDistance` are `var`s, set on the bar that gives the
+signal, so the stop stays where it was put. They are distances from
+`pos.avgPrice`, which is what was paid.
 
-This is a backtest shape. A live run on the desktop sends single orders and
-cancellations, so it cannot send a stop and a target as one order: the bar that
-calls `order.bracket` or `exit` is refused whole and the run stops (see the list
-below). A strategy meant to run live checks its stop and its target on each bar
-and calls `close(tag)` itself.
+The order fills at the next bar's open, so a fast bar is sold below the stop and
+the loss can be larger than planned. Say so when you explain a result. **Do not
+write `exit` or `order.bracket`**: they compile, and the app refuses to backtest
+either (see "What the app will not backtest" below).
 
 Then size from the risk, rather than fixing the quantity and letting the loss be
 whatever the stop distance makes it:
@@ -150,19 +152,24 @@ units = max(1, floor(risk / stopDistance))
 
 ## Intraday, flat by the close
 
-Two different clocks, and confusing them is the mistake:
+Two windows, both stated by the script:
 
 ```
-canEnter = session.isIn("0925-1500")   // a window THIS SCRIPT states
-if session.isLastBar                   // the INSTRUMENT's own session
+canEnter = session.isIn("0925-1500")   // when it may open a position
+if not session.isIn("0915-1505")       // when it may hold one
     close()
 ```
 
-`session.isLastBar` is true on the last bar of the **scheduled** session even
-when trading stopped early, and it does not wait for a new bar to appear, which
-would arrive after the close. It is a value, not a call.
+**A close fills at the open of the next bar**, so it has to be decided before the
+session's last one. `if session.isLastBar` with `close()` reads right and is a
+bar too late: the next bar is tomorrow's, the backtest holds the position
+overnight, and a live order goes out after the market has shut. End the second
+window at least two bars before the session ends.
 
-Put the square off first and leave it unconditional. `close()` on a flat
+`closeOnSessionEnd = true` on `strategy(...)` does not do this either: it
+compiles, the engine does nothing with it, and the app refuses to backtest it.
+
+Put the square off first and leave it without any other test. `close()` on a flat
 position sends nothing, so no test is needed before it, and every test added
 there is another way to end the day holding something.
 
@@ -192,13 +199,30 @@ should be there:
 The full marked list is in [`library.md`](./library.md), and it is generated
 from the compiler, so it is right for the version actually installed.
 
+## What the app will not backtest
+
+The engine compiles each of these without a word and then does something else
+than the script says. The app refuses the run, on `/charts` and for the Agent
+alike, and says what to write, because a wrong figure looks like any other:
+
+- **`exit` and `order.bracket`.** The stop and the target are kept and never
+  filled, so a position that fell through its stop is still open at the end.
+  Check both on each bar and call `close`, as above.
+- **`closeOnSessionEnd = true`.** Nothing is closed at the end of the session.
+  Use a window the script states, as above. `false` is the default and fine.
+- **Closing what is counted in lots** (`qtyType = "lots"`, where a lot is more
+  than one unit). `close()` and `order.reverse()` sell the lots a second time
+  over: one lot of 65 is closed by selling 4,225. A `sell` that stands in for the
+  close leaves both trades open in the report. Count in units: `qtyType =
+  "units"` with `qty = 65` for one lot of 65, and a multiple of it for more.
+
 ## What a live run on the desktop will not send
 
 A strategy started from the Strategies panel runs live in the app's hidden
 runner window, on the same engine as the backtest, and the app turns each order
 it decides into a single order for the deployment's instrument. Two shapes that
-compile and backtest on `/charts` do not trade there. Neither is refused when
-the run starts; each is met on the bar that asks for it:
+compile do not trade there. Neither is refused when the run starts; each is met
+on the bar that asks for it:
 
 - **`exit` and `order.bracket`.** The app cannot send a stop and a target as
   one order. The bar that asks for one is refused whole: nothing that bar asked
@@ -212,7 +236,7 @@ the run starts; each is met on the bar that asks for it:
   and the run goes on without it.
 
 OpenAlgo web's server runner refuses both of these, and a few shapes more, when
-the strategy is started. Change the script, or keep it for backtests.
+the strategy is started. Change the script.
 
 ---
 
