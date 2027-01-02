@@ -294,7 +294,8 @@ mod tests {
             carried,
             [
                 ("list_chart_indicators", "501198289"),
-                ("save_openscript", "08a402652")
+                ("save_openscript", "08a402652"),
+                ("read_chart", "cfe9d8d70")
             ]
         );
     }
