@@ -608,31 +608,41 @@ async fn an_order_number_of_another_book_ends_nothing() {
 
 /// An order that ended while nothing listened: at the next sign-in its book
 /// is read, whether or not the broker's stream is up by then, and one it does
-/// not show goes on being watched.
+/// not show goes on being watched. So too where the stream was down before the
+/// trader signed out, and no change of it says that something was missed.
 #[tokio::test]
 async fn an_end_that_was_missed_is_read_from_the_book() {
-    let mut d = desk(vec![says("Hi."), says("It is done.")]).await;
-    d.book("open");
-    let chat = d.ask(None, "hi").await;
-    d.watch_order(chat, "2504", false);
-    d.watch_order(chat, "777", false);
-    d.h.ctx().sessions.clear();
-    d.nothing_comes(1).await;
-    d.book("cancelled");
-    d.h.ctx()
-        .runtime
-        .pretend_order_source(OrderSource::NotStarted);
-    sign_in_again(&mut d.h);
-    d.asked(2).await;
-    assert!(d
-        .opening(chat)
-        .await
-        .1
-        .contains("2504 (BUY 50 SBIN, NSE) is cancelled"));
-    assert_eq!(d.one(chat).await["orderid"], "777");
-    // Read again, the book tells nothing new.
-    d.orders().read_again();
-    d.nothing_comes(2).await;
+    for down_before in [false, true] {
+        let mut d = desk(vec![says("Hi."), says("It is done.")]).await;
+        d.book("open");
+        let chat = d.ask(None, "hi").await;
+        d.watch_order(chat, "2504", false);
+        d.watch_order(chat, "777", false);
+        let down = |d: &Desk| {
+            let runtime = &d.h.ctx().runtime;
+            runtime.pretend_order_source(OrderSource::NotStarted);
+        };
+        if down_before {
+            down(&d);
+            d.nothing_comes(1).await;
+        }
+        d.h.ctx().sessions.clear();
+        d.nothing_comes(1).await;
+        d.book("cancelled");
+        down(&d);
+        sign_in_again(&mut d.h);
+        d.asked(2).await;
+        let (_, told) = d.opening(chat).await;
+        assert!(
+            told.contains("2504 (BUY 50 SBIN, NSE) is cancelled"),
+            "{}",
+            told
+        );
+        assert_eq!(d.one(chat).await["orderid"], "777");
+        // Read again, the book tells nothing new.
+        d.orders().read_again();
+        d.nothing_comes(2).await;
+    }
 }
 
 /// A paused one does not start, and its order's end is not lost.

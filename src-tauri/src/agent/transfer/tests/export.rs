@@ -7,6 +7,7 @@ use crate::agent::bots::learned_skills::{store as skills, Rules};
 use crate::agent::bots::memory::store::{self as notes, Actor, Change};
 use crate::agent::chatgpt::custody::Began;
 use crate::agent::conversations::store as chats;
+use crate::agent::mcp::permissions::{Permission, Permissions};
 use crate::agent::mcp::store::{self as connectors, AuthMethod, Draft, Tested};
 use crate::agent::models::secrets;
 use crate::agent::routines::checks::asked;
@@ -457,6 +458,32 @@ async fn one_bot_goes_alone_with_what_it_uses() {
     let (_, builtin) = exported(&h, "?bot=builtin").await;
     assert_eq!(part(&builtin, "manifest.json")["counts"]["bots"], 1);
     assert_eq!(part(&builtin, "bots/builtin/bot.json")["builtin"], true);
+}
+
+/// What a connector's tools may do goes as the trader set it, for each that
+/// has a setting of its own and for the others.
+#[tokio::test]
+async fn a_file_says_what_the_trader_let_a_connector_do() {
+    let h = desk().await;
+    seeded(&h);
+    for (default, own) in [
+        (Permission::Ask, Permission::Allow),
+        (Permission::Block, Permission::Ask),
+        (Permission::Allow, Permission::Block),
+    ] {
+        let set = Permissions {
+            default,
+            own: BTreeMap::from([("quotes".to_string(), own)]),
+            ..Permissions::default()
+        };
+        connectors::set_permissions(h.ctx(), "beta_news", |_| Ok(set)).unwrap();
+        let (_, file) = exported(&h, "").await;
+        let listed = part(&file, "connectors.json");
+        let all = listed["connectors"].as_array().unwrap();
+        let beta = all.iter().find(|c| c["key"] == "beta_news").unwrap();
+        assert_eq!(beta["default_permission"], default.as_str());
+        assert_eq!(beta["tool_permissions"], json!({"quotes": own.as_str()}));
+    }
 }
 
 /// More than a file may hold is cut at its oldest end, and what an import
