@@ -381,6 +381,33 @@ fn trade_book_uses_fill_fields() {
     assert_eq!((bare.quantity, bare.traded), (75, Traded::NotTold));
 }
 
+/// Web `test/test_angel_tradebook_mapping.py` (openalgo#3044): one
+/// getTradeBook row as Angel sent it on 21 December 2026. It names the filled
+/// quantity `fillsize` and sends no `quantity`, which the web read until then,
+/// so every fill showed 0 there; here it was read from the start.
+#[test]
+fn a_fill_reports_its_fillsize_as_the_quantity() {
+    let fill = |quantity: serde_json::Value| {
+        let mut row = serde_json::json!({
+            "tradingsymbol": "NIFTY22DEC2625600CE", "exchange": "NFO",
+            "producttype": "MIS", "transactiontype": "BUY",
+            "fillprice": 93.25, "tradevalue": 6061.25,
+            "orderid": "261221000000001", "filltime": "10:55:41",
+        });
+        for (name, value) in quantity.as_object().unwrap() {
+            row[name] = value.clone();
+        }
+        let row: AngelTrade = serde_json::from_value(row).unwrap();
+        map_trades(vec![row], &master()).remove(0)
+    };
+    let trade = fill(serde_json::json!({"fillsize": "65"}));
+    assert_eq!((trade.quantity, trade.average_price), (65, 93.25));
+    assert_eq!(trade.order_id, "261221000000001");
+    assert_eq!(trade.traded, Traded::Fill(65));
+    assert_eq!(fill(serde_json::json!({"fillsize": 130})).quantity, 130);
+    assert_eq!(fill(serde_json::json!({"quantity": "30"})).quantity, 30);
+}
+
 #[test]
 fn positions_and_funds_m2m() {
     let p = map_positions(data(fixture!("positions.json")), &master());
