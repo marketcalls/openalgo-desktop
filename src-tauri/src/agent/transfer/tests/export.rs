@@ -273,7 +273,9 @@ fn automated(h: &Harness, bot: Option<i64>) {
     let conn = h.ctx().sqlite.conn().unwrap();
     let values = json!({"name": "Open check", "task": "Check the open",
                         "schedule": "weekdays at 09:20"});
-    let made = routines::make(&conn, &of(bot), &asked(values), at(17, 0));
+    // Made now: the clock runs a time that came while OpenAlgo was closed,
+    // and the run opens a chat that the web's file has not.
+    let made = routines::make(&conn, &of(bot), &asked(values), h.ctx().now());
     made.unwrap().unwrap();
     let new = NewWatch {
         user: USER,
