@@ -22,6 +22,7 @@ mod automation_events;
 mod automation_pages;
 mod beside_chart;
 mod bot_routines;
+mod bot_setup;
 mod bots;
 mod cards;
 mod check_backs;

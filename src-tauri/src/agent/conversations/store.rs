@@ -181,6 +181,8 @@ pub struct Conversation {
     pub routine_id: Option<i64>,
     /// Where it was begun, when that is not the Agent page ([`beside_chart`]).
     pub opened_on: Option<String>,
+    /// Opened for its bot to set itself up in ([`crate::agent::bots::setup`]).
+    pub setting_up: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -198,8 +200,9 @@ impl Conversation {
             kind: r.get(7)?,
             routine_id: r.get(8)?,
             opened_on: r.get(9)?,
-            created_at: r.get(10)?,
-            updated_at: r.get(11)?,
+            setting_up: r.get(10)?,
+            created_at: r.get(11)?,
+            updated_at: r.get(12)?,
         })
     }
 
@@ -217,6 +220,7 @@ impl Conversation {
             "kind": self.kind,
             "routine_id": self.routine_id,
             "opened_on": self.opened_on,
+            "setting_up": self.setting_up,
             "created_at": iso(&self.created_at),
             "updated_at": iso(&self.updated_at),
         })
@@ -224,7 +228,7 @@ impl Conversation {
 }
 
 const CONVERSATION_COLUMNS: &str = "id, user_id, title, surface, agno_session_id, bot_id, \
-     model_id, kind, routine_id, opened_on, created_at, updated_at";
+     model_id, kind, routine_id, opened_on, setting_up, created_at, updated_at";
 
 /// One message row.
 #[derive(Debug, Clone, PartialEq)]
@@ -353,6 +357,7 @@ pub fn insert_conversation(
         kind: None,
         routine_id: None,
         opened_on: opened_on.map(str::to_string),
+        setting_up: false,
         created_at: ts.clone(),
         updated_at: ts,
     })

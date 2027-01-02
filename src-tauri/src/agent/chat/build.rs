@@ -9,7 +9,7 @@ use super::{operator_history, paused_state, still_answering, Caller, Refusal, NO
 use crate::agent::also_send;
 use crate::agent::attachments::Carried;
 use crate::agent::bots::service::{of_turn, unreadable};
-use crate::agent::bots::{self, Bot};
+use crate::agent::bots::{self, setup, Bot};
 use crate::agent::check_backs;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
@@ -193,12 +193,16 @@ pub async fn conversation_for(
 ) -> Result<(Conversation, bool), Refusal> {
     let title: String = message.chars().take(80).collect();
     let raw = body.get("conversation_id");
+    let sets_up = setup::asked(body, surface)?;
     if matches!(raw, None | Some(Value::Null)) || raw == Some(&Value::String(String::new())) {
         let bot = match surface {
             Surface::Chat | Surface::Voice => bots::named(body.get("bot_id"))?,
             Surface::Chart => None,
         };
-        let opened = conversations::open(app, &caller.user, &title, surface.as_str(), bot).await?;
+        let opened = match sets_up {
+            true => setup::service::open(app, &caller.user, &title, bot).await?,
+            false => conversations::open(app, &caller.user, &title, surface.as_str(), bot).await?,
+        };
         return Ok((opened, true));
     }
     let id = whole_number(raw)
@@ -206,6 +210,9 @@ pub async fn conversation_for(
     let conv = owned_conversation(app, id, &caller.user)
         .await?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    if sets_up && !conv.setting_up {
+        return Err(setup::refused(setup::NEW_CHAT_ONLY));
+    }
     if conv.title.as_deref().unwrap_or("").is_empty() {
         let (user, now) = (caller.user.clone(), app.now());
         let _ = app
@@ -355,6 +362,9 @@ fn bot_of(
         };
     }
     let mut scope = bot.scope(groups, bound);
+    let typed_here =
+        key.surface == Surface::Chat && key.started_for.or(before.started_for).is_none();
+    scope.setting_up = typed_here && key.conversation.setting_up && setup::unfinished(&bot);
     scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
     Ok((bot, scope, before))
 }
@@ -525,14 +535,14 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answ
             notice: None,
         });
     }
-    let quick = quick_model::for_question(
-        app,
-        &model,
-        key.conversation.id,
-        &key.question,
-        key.files.count,
-    )
-    .await;
+    // A bot sets itself up with the model it will run on (the web's order).
+    let quick = match r.scope.setting_up {
+        true => None,
+        false => {
+            let (chat, files) = (key.conversation.id, key.files.count);
+            quick_model::for_question(app, &model, chat, &key.question, files).await
+        }
+    };
     let is_quick = quick.is_some();
     let model = quick.unwrap_or(model);
     let notice = spend_cap::check(app, &model).await?;
@@ -772,6 +782,7 @@ fn extra_sections(
         .flat_map(|s| s.sections(app, surface, caps, &r.scope))
         .collect();
     extra.extend(r.bot.section());
+    extra.extend(r.scope.setting_up.then(setup::section));
     extra.extend(r.kept.iter().cloned());
     extra.extend(web_sources_section(&r.web_sources));
     extra

@@ -12,6 +12,7 @@
  * | `instrument` | `openalgo-charts`, through `CandleViz` | as above |
  * | `live_quotes` | the shared market data feed | the trading surfaces |
  * | `live_combo` | the shared market data feed | as above |
+ * | `bot_setup` | a card a new bot's proposal is saved from | desktop only |
  * | `setting_off` | a card that opens the page of a switch that is off | new here |
  * | `snapshot` | a card for what a read returned; the live quotes card once it goes live | new here |
  * | `data_view` | the rows of a read `show_data` chose a view for | new here |
@@ -37,6 +38,7 @@
 
 import { lazy, type ReactNode, Suspense, useMemo } from 'react'
 import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
+import { BOT_SETUP_VIZ } from '@/lib/agent/setupProposal'
 import { ViewHostContext } from '@/lib/agent/viewHost'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
@@ -50,6 +52,7 @@ import { PayoffCard } from './PayoffCard'
 import { PlotlyViz } from './PlotlyViz'
 import { SavableCard } from './SavableCard'
 import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
+import { SetupProposalCard } from './SetupProposalCard'
 import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
@@ -105,6 +108,8 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
     return <SettingOffCard spec={item.spec} className={className} />
   if (item.kind === CONNECTOR_SIGN_IN_VIZ)
     return <ConnectorSignInCard spec={item.spec} className={className} />
+  if (item.kind === BOT_SETUP_VIZ)
+    return <SetupProposalCard spec={item.spec} className={className} />
   const drawn = drawCard(item, streaming, className)
   if (drawn === null) return null
   const card = (

@@ -2,7 +2,8 @@
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
 //! ([`bots`]) and what each of them keeps ([`bot_memory`],
 //! [`bot_skills`]) and did ([`bot_journal`]), when it asks first
-//! ([`levels`]), what waits on the trader ([`inbox`]),
+//! ([`levels`]), what a new one proposes to be ([`setup`]),
+//! what waits on the trader ([`inbox`]),
 //! messages sent while a conversation answers ([`follow_ups`]),
 //! its summary and fresh start ([`long_chats`]), the configuration routes
 //! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
@@ -43,6 +44,7 @@ pub mod long_chats;
 pub mod media;
 pub mod orders;
 pub mod routines;
+pub mod setup;
 pub mod skills;
 pub mod transfer;
 pub mod usage;
@@ -82,6 +84,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(bot_skills::table());
     routes.extend(bot_journal::table());
     routes.extend(levels::table());
+    routes.extend(setup::table());
     routes.extend(skills::table());
     routes.extend(transfer::table());
     routes.extend(config::table());

@@ -465,6 +465,57 @@ Feature: The Agent and the chart Assistant
     Then that order is placed once, where it was going when it was asked for
     And the answer goes on without the chart's tools
 
+  # Source: src-tauri/src/agent/bots/setup/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_pick_opens_a_chat_that_sets_the_bot_up_until_it_has_instructions"
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_bot_that_cannot_set_itself_up_opens_no_chat"
+  # Test: src/pages/agent/AgentChat.bots.test.tsx "opens its first chat on the jobs it can set itself up for, and a pick asks it to"
+  @FR-AI-320
+  Scenario: A new bot sets itself up for a job
+    Given a bot has no description and no instructions
+    When the trader opens its first chat and picks "Options: chains, Greeks and strategies"
+    Then a chat opens in which the bot asks what it needs and proposes what it would be
+    And once it has instructions, that chat is an ordinary one
+
+  # Source: src-tauri/src/agent/bots/setup/service.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "nothing_is_saved_until_the_trader_saves_it"
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_part_is_changed_or_left_out"
+  # Test: src/components/agent/viz/SetupProposalCard.test.tsx "saves the text on the card, as proposed or as the trader changed it"
+  @FR-AI-321
+  Scenario: The trader saves what a new bot proposes
+    Given a new bot has proposed its name, its instructions and an automation on a card
+    When the trader changes the name and saves it, saves the instructions and leaves the automation out
+    Then the bot has that name and those instructions, word for word as the card showed them
+    And it has no automation, and none of the parts can be answered again
+
+  # Source: src-tauri/src/agent/bots/setup/service.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "only_the_newest_card_is_answered_and_never_over_the_traders_own_words"
+  # Test: src/components/agent/viz/SetupProposalCard.test.tsx "saves nothing from a card that no longer waits"
+  @FR-AI-321
+  Scenario: The trader wrote the bot's instructions themselves in the meantime
+    Given a card with proposed instructions waits in a new bot's chat
+    When the trader writes instructions in the bot's panel and then saves the card's
+    Then the card says that the bot has instructions already, and theirs stay
+
+  # Source: src-tauri/src/agent/bots/setup/proposal.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "orders_and_trading_are_no_part_of_a_proposal"
+  # Test: src-tauri/src/agent/bots/setup/tests.rs "a_proposal_gives_no_tool"
+  # Test: src-tauri/src/agent/bots/setup/tests.rs "a_proposed_automation_has_no_orders"
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "only_the_traders_typed_question_sets_a_bot_up"
+  @FR-AI-322
+  Scenario: A new bot asks for more than it has
+    Given a new bot sets itself up in its first chat
+    When it proposes order tools, or a tool it was not given
+    Then no card is shown, and the bot is told that these are given only in its panel
+
+  # Source: src-tauri/src/agent/bots/setup/service.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_card_says_when_the_chat_has_read_text_from_outside"
+  # Test: src/components/agent/viz/SetupProposalCard.test.tsx "says when text from outside may have asked for it"
+  @FR-AI-322
+  Scenario: A new bot read a web page before it proposed its setup
+    Given a new bot has read a web page in the chat it sets itself up in
+    When it proposes its instructions
+    Then the card says that the chat has read text from outside, which may have asked for them
+
   # Source: src-tauri/src/agent/tools/mod.rs
   # Test: src-tauri/src/agent/tools/chart/tests.rs "the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading"
   # Test: src-tauri/src/agent/skills/tests.rs "the_skills_section_lists_both_skills_on_chat_and_beside_the_chart"

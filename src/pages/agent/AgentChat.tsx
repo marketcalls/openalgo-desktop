@@ -92,6 +92,7 @@ import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
 import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
+import { SetupJobNote } from '@/components/agent/SetupJobNote'
 import { SpokenLine } from '@/components/agent/SpokenLine'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
@@ -107,6 +108,7 @@ import { type PanelView, viewForSettings } from '@/lib/agent/panelPages'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import { useStampedIds } from '@/lib/agent/timeStamps'
 import { type AgentMessage, useAgentStream } from '@/lib/agent/useAgentStream'
+import { useBotSetup } from '@/lib/agent/useBotSetup'
 import { useCardAnswer } from '@/lib/agent/useCardAnswer'
 import { useChatBot } from '@/lib/agent/useChatBot'
 import { useChatModel } from '@/lib/agent/useChatModel'
@@ -552,14 +554,23 @@ export default function AgentChat() {
   const { queue: waiting, onFollowUp } = followUps
   const { readAgain } = waiting
 
+  const newChat = conversationId === null && messages.length === 0
+  const { offered, describing, describe, endDescribing } = useBotSetup(drawn, newChat)
   const handleSend = useCallback(
     (text: string, turn: ComposerTurn) => {
       lastWebSearch.current = turn.webSearch
-      void send(text, turn).then((kept) => {
+      endDescribing()
+      void send(text, describing ? { ...turn, setup: true } : turn).then((kept) => {
         if (kept) readAgain()
       })
     },
-    [readAgain, send]
+    [describing, endDescribing, readAgain, send]
+  )
+  const handleSetupPick = useCallback(
+    (job: string) => {
+      void send(job, { setup: true, webSearch: lastWebSearch.current })
+    },
+    [send]
   )
 
   const sendAnswer = useCallback(
@@ -818,7 +829,15 @@ export default function AgentChat() {
               answered itself - produces no messages at all, and showing the
               empty state over it loses the whole exchange. */}
           {messages.length === 0 && spokenLines.length === 0 ? (
-            <EmptyThread look={drawn} started={conversationId !== null} />
+            <EmptyThread
+              look={drawn}
+              started={conversationId !== null}
+              setup={
+                offered
+                  ? { describing, disabled: running, onPick: handleSetupPick, onOther: describe }
+                  : null
+              }
+            />
           ) : (
             <div className={cn(COLUMN, 'space-y-6 px-3 py-4 md:px-4')}>
               {/* A quiet record of what was actually said out loud, placed
@@ -884,6 +903,7 @@ export default function AgentChat() {
               onSteer={waiting.steer}
               onRestart={waiting.restart}
             />
+            {describing && <SetupJobNote botName={drawn.name} onBack={endDescribing} />}
             <Composer
               onSend={handleSend}
               onStop={handleStop}

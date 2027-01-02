@@ -167,24 +167,28 @@ pub struct Told {
     pub notice: Option<String>,
 }
 
+/// What the trader typed in the chat of a run, and nothing a model wrote: the
+/// words an automation's web searches may be built from.
+pub fn typed_in(ctx: &ToolCtx) -> String {
+    let typed = [ctx.operator_message.text(), ctx.operator_history.clone()];
+    let typed: Vec<&str> = typed
+        .iter()
+        .map(|said| said.trim())
+        .filter(|said| !said.is_empty())
+        .collect();
+    let typed = masked(&typed.join("\n"));
+    typed.chars().take(SEARCH_WORDS_CHARS).collect()
+}
+
 impl By {
     /// None in an answer OpenAlgo started itself: nobody there asked for it.
     pub fn of(ctx: &ToolCtx, approved: Option<&str>) -> Said<By> {
         if ctx.unattended.is_some() {
             return Err(ONLY_WHEN_ASKED.into());
         }
-        let typed = [ctx.operator_message.text(), ctx.operator_history.clone()];
-        let typed: Vec<&str> = typed
-            .iter()
-            .map(|said| said.trim())
-            .filter(|said| !said.is_empty())
-            .collect();
         Ok(By {
             asker: Asker::of(ctx, approved),
-            typed: masked(&typed.join("\n"))
-                .chars()
-                .take(SEARCH_WORDS_CHARS)
-                .collect(),
+            typed: typed_in(ctx),
             web_search: ctx.caps.web_search_enabled,
         })
     }

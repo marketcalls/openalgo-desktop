@@ -9,6 +9,7 @@ web's commits:
 | `6601794f6` (#2795), one row at the top of the chat list | yes | `src/components/agent/SidebarTopRow.tsx` |
 | `701f3032f` (#2864), the column of 55rem, the model's menu and the page on a phone | yes | `src/pages/agent/AgentChat.tsx`, `src/index.css`, `src/components/agent/ModelPicker.tsx` |
 | `303d84780` (#2750), a chat begun beside the chart goes on in the Agent page | yes, stricter | `src-tauri/src/agent/conversations/store/beside_chart.rs`, `src/components/trading/AgentPanel.tsx`, `src/components/agent/TradingTag.tsx` |
+| `4aea8bc6b` (#2669), a new bot sets itself up | yes, but the bot only proposes | `src-tauri/src/agent/bots/setup/`, `src-tauri/src/agent/tools/bot_setup.rs`, `src/components/agent/SetupCard.tsx`, `src/components/agent/viz/SetupProposalCard.tsx` |
 | the charts of the usage page, on the dashboard library | yes | `src/lib/agent/usageCharts.ts`, `src/components/agent/config/UsagePanel.tsx` |
 
 ## The colour of the trader's own messages
@@ -41,6 +42,35 @@ is asked on, never on that mark. Where the desktop is stricter than the web:
 
 Search marks what was said in such a chat with the same word as the list does.
 The panel is named Agent, as on the web; it was Assistant here until now.
+
+## A new bot sets itself up
+
+The card of five jobs, "Something else", the chat marked as the setup one
+(`setting_up`) and when setup is refused are the web's. What the bot may do
+there is not. The web's bot writes its own name, description and instructions
+with `profile_update`, and the trader reads afterwards what it wrote. Here the
+bot has one tool, `propose_setup`, which the web does not have:
+
+- It saves nothing. It draws a card with each part whole, and the trader saves,
+  changes or leaves out each one (`POST .../conversations/{id}/setup`, a route of
+  the signed-in trader's that no tool reaches). The change is the trader's in the
+  bot's history.
+- It can propose two things the web's cannot: which tools the bot keeps, of those
+  it has, and one automation at a set time, which is offered no orders.
+- It has no word for orders, trading, the sandbox, a model, a connector or a tool
+  the bot has not.
+- It is there only in an answer to what the trader typed in that chat, and only
+  until the bot has instructions; taking those away again does not bring it back.
+- The card says so where the chat has read text from outside, where the bot has an
+  uploaded skill on, and where it holds something from an imported file.
+
+A bot without its memory tools is offered setup too: the web refuses it, because
+its `profile_update` is one of them. The jobs' words are the web's, "Writing and
+testing strategies" among them, although the desktop's bots write OpenScript and
+flows and no Python.
+
+The proposal is kept with its chat (migration 180) and goes with it. An export
+does not carry it, and an imported chat is never a setup chat.
 
 ## The page's column, and the page on a phone
 

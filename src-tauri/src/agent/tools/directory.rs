@@ -98,6 +98,10 @@ const SENT_WHOLE: &[&str] = &[
 /// until they are turned on, and its own list leaves it out.
 const NAMED_BY_SKILLS: &[&str] = &["validate_flow"];
 
+/// Sent whole as well: the section a new bot is told to set itself up by
+/// names it (the desktop's own, [`super::bot_setup`]).
+const NAMED_BY_SETUP: &[&str] = &[super::bot_setup::TOOL];
+
 /// A call's tool, with the arguments meant for it.
 pub type Meant = (Arc<dyn AgentTool>, Map<String, Value>);
 
@@ -148,6 +152,7 @@ impl Directory {
                 && !t.ends_answer()
                 && !SENT_WHOLE.contains(&name)
                 && !NAMED_BY_SKILLS.contains(&name)
+                && !NAMED_BY_SETUP.contains(&name)
         };
         let behind = Arc::new(Behind {
             tools: tools.iter().filter(waits).cloned().collect(),

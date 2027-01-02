@@ -1,8 +1,40 @@
 import type { AnyBot } from '@/api/agent'
 import { BotAvatar } from '@/components/agent/BotAvatar'
+import { SetupCard } from '@/components/agent/SetupCard'
+
+interface EmptyThreadProps {
+  look: AnyBot
+  started: boolean
+  /** What a new bot's first chat offers; null for every other chat. */
+  setup: {
+    describing: boolean
+    disabled: boolean
+    onPick: (job: string) => void
+    onOther: () => void
+  } | null
+}
 
 /** What stands where the messages go while there are none. */
-export function EmptyThread({ look, started }: { look: AnyBot; started: boolean }) {
+export function EmptyThread({ look, started, setup }: EmptyThreadProps) {
+  if (setup) {
+    return (
+      <div className="flex min-h-full flex-col items-center justify-center gap-3 px-6 py-4 text-center">
+        <BotAvatar color={look.color} faceColor={look.face_color} shape={look.shape} size={64} />
+        {setup.describing ? (
+          <p className="max-w-sm text-sm leading-relaxed text-text-2">
+            Describe the job below, and {look.name} sets itself up for it.
+          </p>
+        ) : (
+          <SetupCard
+            botName={look.name}
+            disabled={setup.disabled}
+            onPick={setup.onPick}
+            onOther={setup.onOther}
+          />
+        )}
+      </div>
+    )
+  }
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
       <BotAvatar color={look.color} faceColor={look.face_color} shape={look.shape} size={64} />

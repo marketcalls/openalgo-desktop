@@ -19,7 +19,7 @@ use crate::agent::tools::memory;
 use genai::adapter::AdapterKind;
 
 const CHAT: &str = "/agent/api/chat/stream";
-const CHOSEN: &str = "gpt-fake";
+pub(crate) const CHOSEN: &str = "gpt-fake";
 pub(crate) const QUICK: &str = "gpt-fake-mini";
 
 /// The fake model, and a smaller one of the same provider. Both can reason.

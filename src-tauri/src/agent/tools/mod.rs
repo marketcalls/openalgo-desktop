@@ -18,6 +18,7 @@
 pub mod account;
 pub mod answer;
 pub mod ask;
+pub mod bot_setup;
 pub mod candles_card;
 pub mod chart;
 pub mod check_back;
@@ -108,6 +109,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     mcp::GROUP,
     // Order 90, chat and chart, only while a switch is off.
     settings_card::GROUP,
+    // Order 92, chat, only while a new bot sets itself up; not the web's.
+    bot_setup::GROUP,
 ];
 
 /// The groups a run is offered, what its bot may use among them, ordered by

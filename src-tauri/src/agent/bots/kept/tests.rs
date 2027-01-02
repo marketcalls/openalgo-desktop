@@ -53,6 +53,7 @@ impl Desk {
             kind: None,
             routine_id: None,
             opened_on: None,
+            setting_up: false,
             created_at: made.into(),
             updated_at: made.into(),
         };
