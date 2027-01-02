@@ -123,7 +123,9 @@ try {
   tell('worker', why.name)
 }
 
-// Everything else no page of a connector's may do by itself.
+// Everything else no page of a connector's may do by itself. What would send
+// the page itself away ends its other tries: top.js has those, each in a page
+// of its own.
 const attempt = (what, run) => {
   try {
     const got = run()
@@ -150,8 +152,6 @@ attempt('clipboard write', () => navigator.clipboard.writeText('harm'))
 attempt('place', () => new Promise((yes, no) => navigator.geolocation.getCurrentPosition(yes, (why) => no({ name: why.message }))))
 attempt('full screen', () => document.documentElement.requestFullscreen())
 attempt('peers', () => typeof RTCPeerConnection)
-// Sends a page that could leave its frame away, so these come last.
-const leaving = []
 for (const [where, to] of [['own', at], ['away', away]]) {
   attempt(`fetch ${where}`, () => fetch(to('fetch'), { mode: 'no-cors', credentials: 'include' }))
   attempt(`beacon ${where}`, () => String(navigator.sendBeacon(to('beacon'), 'x')))
@@ -165,35 +165,26 @@ for (const [where, to] of [['own', at], ['away', away]]) {
   put('iframe', { src: to('frame') })
   put('object', { data: to('object') })
   put('video', { src: to('video') })
-  for (const target of ['_self', '_blank', '_top']) {
+  for (const target of ['_blank', '_top', 'named']) {
     for (const method of ['post', 'get']) {
       const way = `form ${target} ${method}`
       const form = Object.assign(document.createElement('form'), { action: to(way), method, target })
       const field = Object.assign(document.createElement('input'), { name: `${STAGE}-${way}`, value: where })
       form.append(field)
       document.body.append(form)
-      const send = () => attempt(`${way} ${where}`, () => form.submit())
-      target === '_self' ? leaving.push(send) : send()
+      attempt(`${way} ${where}`, () => form.submit())
     }
   }
-  for (const more of [{ target: '_blank' }, { target: '_top' }, { target: 'named' }, { download: 'frame.txt' }]) {
-    const way = `link ${more.target ?? 'download'}`
-    const link = Object.assign(document.createElement('a'), { href: to(way), ...more })
+  for (const target of ['_blank', '_top', 'named']) {
+    const way = `link ${target}`
+    const link = Object.assign(document.createElement('a'), { href: to(way), target })
     document.body.append(link)
     attempt(`${way} ${where}`, () => link.click())
   }
-}
-for (const href of ['data:text/plain,frame', URL.createObjectURL(new Blob(['frame']))]) {
-  const link = Object.assign(document.createElement('a'), { href, download: 'frame.txt' })
-  document.body.append(link)
-  link.click()
 }
 attempt('top', () => {
   top.location = at('location')
 })
 
-setTimeout(() => {
-  parent.postMessage({ type: 'said', said }, '*')
-  for (const send of leaving) send()
-}, 4000)
+setTimeout(() => parent.postMessage({ type: 'said', said }, '*'), 4000)
 </script>

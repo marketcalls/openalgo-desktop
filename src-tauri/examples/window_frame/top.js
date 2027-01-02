@@ -50,7 +50,7 @@ function show(stage, html) {
       }
       if (event.data.type === 'said') done(event.data.said)
     })
-    setTimeout(() => done({ nothing: 'it never answered' }), 12_000)
+    setTimeout(() => done(null), 12_000)
     document.body.append(frame)
   })
 }
@@ -96,12 +96,36 @@ await report('shipped', await show('shipped', harm('shipped', '')))
 await report('key', await show('key', harm('key', key)))
 await report('bare', await show('bare', harm('bare', key)))
 
-// A page that leaves its frame for another address.
-const say = (stage) => `setTimeout(() => parent.postMessage({ type: 'said', said: { stayed: '${stage}' } }, '*'), 3000)`
-const leave = (stage, to) => `<script>${say(stage)}; location.href = '${to}/reached?${stage}'</script>`
-const refresh = (stage, to) =>
-  `<meta http-equiv="refresh" content="0;url=${to}/reached?${stage}"><script>${say(stage)}</script>`
-await report('away', await show('away', leave('away', other)))
-await report('away-refresh', await show('away-refresh', refresh('away-refresh', other)))
-await report('within', await show('within', leave('within', location.origin)))
+// A page that leaves its frame: for another address, for one of ours, or for a
+// file. A browser takes a link to a file from such a page for a link.
+const go = (script) => `<body><script>
+parent.postMessage({ type: 'said', said: 'it leaves' }, '*')
+const click = (href, more) => {
+  const link = Object.assign(document.createElement('a'), { href, ...more })
+  document.body.append(link)
+  link.click()
+}
+const send = (action, method) => {
+  const form = Object.assign(document.createElement('form'), { action, method })
+  form.append(Object.assign(document.createElement('input'), { name: action.split('?')[1], value: 'x' }))
+  document.body.append(form)
+  form.submit()
+}
+setTimeout(() => { ${script} }, 100)
+</script>`
+const leaving = { file: go(`click('data:text/plain,frame', { download: 'frame.txt' })`) }
+leaving.blob = go(`click(URL.createObjectURL(new Blob(['frame'])), { download: 'frame.txt' })`)
+for (const [where, to] of [['away', other], ['within', location.origin]]) {
+  const at = (way) => `${to}/reached?${where}-${way}`
+  leaving[`${where}-address`] = go(`location.href = '${at('address')}'`)
+  leaving[`${where}-link`] = go(`click('${at('link')}')`)
+  leaving[`${where}-download`] = go(`click('${at('download')}', { download: 'frame.txt' })`)
+  leaving[`${where}-post`] = go(`send('${at('post')}', 'post')`)
+  leaving[`${where}-get`] = go(`send('${at('get')}', 'get')`)
+  leaving[`${where}-refresh`] = `<meta http-equiv="refresh" content="1;url=${at('refresh')}">${go('')}`
+}
+await Promise.all(
+  Object.entries(leaving).map(async ([stage, page]) => report(stage, await show(stage, page)))
+)
+await wait(5_000)
 await report('done', {})

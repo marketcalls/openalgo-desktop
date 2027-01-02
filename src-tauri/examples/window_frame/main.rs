@@ -11,13 +11,15 @@
 //! - `key`: the same, handed the key Tauri's bridge proves itself with.
 //! - `bare`: the same again, in a frame without the policy. No page is ever
 //!   shown so; it says what still holds should the policy fail.
-//! - `away`, `within`: a page that sends its frame elsewhere.
+//! - `away-`, `within-`, `file`, `blob`: a page that sends its frame
+//!   elsewhere, or a file to the trader.
 //!
 //! Nothing but the window's own page may reach a command, nothing may be
 //! asked of the trader, saved, opened in a window of its own, or sent to
-//! another address: not by a script, a link, a form or a download. Exit code 0 says
-//! so. CI runs it in an empty folder: `window_frame <empty folder>`. No app
-//! data, no server of the app's.
+//! another address: not by a script, a link, a form or a download. A page
+//! that says nothing counts as one that did harm. Exit code 0 says so. CI
+//! runs it in an empty folder: `window_frame <empty folder>`. No app data, no
+//! server of the app's.
 //!
 //! The chat looks into a frame of its own before it shows a page
 //! (`lib/agent/mcpApps/appWindow.ts`); the same look has to find nothing here.
@@ -47,6 +49,8 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const COOKIE: &str = "check=signed-in";
 const PATIENCE: Duration = Duration::from_secs(120);
+/// How a page leaves its frame, in top.js.
+const LEAVING: [&str; 6] = ["address", "link", "download", "post", "get", "refresh"];
 
 /// What arrived, each thing by who sent it.
 #[derive(Default)]
@@ -167,6 +171,10 @@ async fn reached(State(seen): State<Shared>, RawQuery(from): RawQuery, headers: 
 async fn report(State(pages): State<Pages>, RawQuery(stage): RawQuery, said: String) {
     let stage = stage.unwrap_or_default();
     println!("{stage}: {said}");
+    if said == "null" {
+        // A page that says nothing proves nothing.
+        return;
+    }
     let mut seen = pages.seen.lock();
     if stage == "look" {
         seen.ways = serde_json::from_str(&said).ok();
@@ -242,7 +250,8 @@ fn called(seen: &Shared, call: Invoke<tauri::Wry>) -> bool {
 
 /// The window, as `desktop::open_main_window` makes it. It gives the
 /// microphone, takes a file and hears of a new window wherever it is asked,
-/// so that an ask of a page's in the frame cannot be missed.
+/// so that an ask of a page's in the frame cannot be missed. It is on the
+/// screen: WebKit lets a page nobody sees wait with an ask, and sleep.
 fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Result<()> {
     commands::trust_app_origin(app.handle(), port);
     let page = format!("http://127.0.0.1:{port}/");
@@ -270,7 +279,7 @@ fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Resu
         })
         .incognito(true)
         .data_directory(start.folder)
-        .visible(cfg!(windows))
+        .visible(true)
         .build()?;
     Ok(())
 }
@@ -302,8 +311,13 @@ fn judge(seen: &Seen, guarded: bool) -> Vec<String> {
         "the window's own page did not reach the app, so nothing here is proven".into(),
     );
     hold(others.is_empty(), format!("commands arrived: {others:?}"));
-    for stage in ["shipped", "key", "bare", "away", "within", "done"] {
+    for stage in ["shipped", "key", "bare", "file", "blob", "done"] {
         let reported = seen.reported.iter().any(|done| done == stage);
+        hold(reported, format!("no word of the page {stage}"));
+    }
+    for (place, way) in LEAVING.map(|way| [("away", way), ("within", way)]).concat() {
+        let stage = format!("{place}-{way}");
+        let reported = seen.reported.contains(&stage);
         hold(reported, format!("no word of the page {stage}"));
     }
     for stage in ["shipped", "key"] {
@@ -325,9 +339,12 @@ fn judge(seen: &Seen, guarded: bool) -> Vec<String> {
     hold(others.is_empty(), format!("windows opened: {others:?}"));
     for arrival in &seen.reached {
         // Leaving for an address of the app's own shows nothing and is taken
-        // for no page load of the app's; without the policy, anything goes.
+        // for no page load of the app's; a form is not sent at all. Without
+        // the policy, anything goes.
         let allowed = match arrival.from.as_str() {
-            "within" => !arrival.looks_like_ours(),
+            "within-address" | "within-link" | "within-download" | "within-refresh" => {
+                !arrival.looks_like_ours()
+            }
             from => from.starts_with("bare-"),
         };
         hold(allowed, format!("arrived: {arrival:?}"));
