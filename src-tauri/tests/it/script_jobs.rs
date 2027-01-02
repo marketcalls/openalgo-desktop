@@ -405,7 +405,7 @@ async fn bars_historify_does_not_have_come_from_the_broker() {
     use openalgo_desktop_lib::brokers::{mock::MockBroker, BrokerRegistry};
     use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
     use openalgo_desktop_lib::state::BrokerSession;
-    use openalgo_desktop_lib::symbols::SymbolResolver;
+    use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
     let symbols = SymbolResolver::new();
     let mock = Arc::new(MockBroker::with_symbols("zerodha", symbols.clone()));
     let h = H::with_brokers(
