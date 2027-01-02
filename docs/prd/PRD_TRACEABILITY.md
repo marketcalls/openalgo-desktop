@@ -297,7 +297,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-298 | `src-tauri/src/agent/data/drawn.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-300 | `src-tauri/src/agent/mcp/apps.rs`, `src-tauri/src/agent/mcp/listing.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-301 | `src-tauri/src/agent/tools/mcp/call.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-302 | `src-tauri/src/agent/tools/mcp/page.rs`, `src/components/agent/mcpApps/McpAppCard.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-302 | `src-tauri/src/agent/tools/mcp/page.rs`, `src/components/agent/mcpApps/McpAppCard.tsx` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-303 | `src-tauri/src/agent/apps/policy.rs`, `src-tauri/src/agent/apps/serving.rs`, `src-tauri/src/commands/frames.rs`, `src/lib/agent/mcpApps/frameHost.ts` | [agent](../bdd/agent.feature) | 5 of 5 |
 | FR-AI-304 | `src-tauri/src/agent/apps/requests.rs`, `src-tauri/src/agent/apps/approvals.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-305 | `src-tauri/src/agent/apps/link.rs`, `src/components/agent/mcpApps/McpAppCard.tsx`, `src/components/agent/mcpApps/useViewQuestions.ts`, `src/lib/agent/mcpApps/strayPress.ts` | [agent](../bdd/agent.feature) | 4 of 4 |

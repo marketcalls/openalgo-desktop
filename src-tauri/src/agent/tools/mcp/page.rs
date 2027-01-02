@@ -6,8 +6,8 @@
 //! for the chat with what the call gave it (`agent::apps::store`). The model
 //! reads the tool's answer all the same. Where no page is shown the note says
 //! so, so that it never tells the trader of a card that is not there: in a run
-//! with no chat or nothing to draw on, in an answer that also goes out as
-//! text, for a connector whose pages the trader switched off, past
+//! with no chat or nothing to draw on, in an answer that is read in a chat app
+//! or also goes out as text, for a connector whose pages the trader switched off, past
 //! [`MAX_TURN_APPS`] of them in an answer, and for a page that did not come,
 //! is too large or could not be kept.
 
@@ -79,7 +79,8 @@ async fn show(
     uri: &str,
     result: &ToolResult,
 ) -> Result<(), Left> {
-    let chat = chat_of(ctx).ok_or(Left::NotHere)?;
+    let chat = chat_of(ctx).filter(|_| !ctx.chat_app);
+    let chat = chat.ok_or(Left::NotHere)?;
     may_show(ctx, sent.spec).await?;
     if !ctx.viz.app_room() {
         return Err(Left::TooMany);

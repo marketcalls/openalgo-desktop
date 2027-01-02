@@ -396,12 +396,15 @@ async fn where_no_page_can_show_the_model_is_told_it_is_not_seen() {
     no_chat.conversation_id = None;
     let mut no_screen = c.turn();
     no_screen.viz = VizSink::none();
-    for turn in [no_chat, no_screen] {
+    let mut on_the_phone = c.turn();
+    on_the_phone.chat_app = true;
+    for turn in [no_chat, no_screen, on_the_phone] {
         let note = c.draw(&turn).await;
         assert!(
             note.contains("cannot show Acme's view") && note.contains(NEVER_SAY),
             "{note}"
         );
+        assert!(shown(&turn).is_empty());
     }
     c.d.patch("acme", json!({"show_views": false})).unwrap();
     let off = c.turn();

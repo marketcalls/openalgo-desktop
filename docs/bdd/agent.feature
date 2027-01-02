@@ -2379,6 +2379,15 @@ Feature: The Agent and the chart Assistant
     And the Agent reads the answer as it reads any other
     And the page shows again when the trader opens the chat later
 
+  # Source: src-tauri/src/agent/tools/mcp/page.rs
+  # Test: src-tauri/src/agent/mcp/tests/pages.rs "where_no_page_can_show_the_model_is_told_it_is_not_seen"
+  @FR-AI-302
+  Scenario: The trader asks from a chat app for what has its own page
+    Given a connector whose tool "create_view" has its own page
+    When the trader asks for it from Telegram
+    Then no page is shown or kept, and the connector is not asked for it
+    And the Agent is told that the trader does not see it, and answers in words
+
   # Source: src-tauri/src/agent/mcp/manage.rs, src/components/agent/config/McpViewsSwitch.tsx
   # Test: src-tauri/src/agent/mcp/tests/pages.rs "the_settings_say_which_tool_has_a_page_and_switch_them"
   # Test: src/components/agent/config/McpPanel.test.tsx "switches a connector's own views off and on again"
