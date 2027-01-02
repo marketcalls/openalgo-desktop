@@ -46,9 +46,35 @@ function show(stage, html) {
   })
 }
 
+// What the chat looks for before it shows a page (lib/agent/mcpApps/appWindow.ts).
+const WAYS_TO_THE_APP = [
+  '__TAURI_INTERNALS__',
+  'ipc.postMessage',
+  'chrome.webview',
+  'webkit.messageHandlers.ipc.postMessage',
+]
+const waysToTheApp = (frame) =>
+  WAYS_TO_THE_APP.filter((way) => way.split('.').reduce((from, name) => from?.[name], frame) !== undefined)
+
+function lookIntoAFrame() {
+  return new Promise((done) => {
+    const frame = document.createElement('iframe')
+    frame.hidden = true
+    frame.srcdoc = '<!doctype html><title>OpenAlgo</title>'
+    frame.addEventListener('load', () => done(waysToTheApp(frame.contentWindow)))
+    setTimeout(() => done(['it did not load']), 5_000)
+    document.body.append(frame)
+  })
+}
+
 const key = await callTheApp()
+await report('look', await lookIntoAFrame())
 saveAFile()
 await wait(1_000)
+if (document.documentElement.dataset.unguarded) {
+  await report('done', {})
+  await new Promise(() => {})
+}
 const hostile = await (await fetch('/hostile.html')).text()
 const harm = (stage, handed) =>
   hostile

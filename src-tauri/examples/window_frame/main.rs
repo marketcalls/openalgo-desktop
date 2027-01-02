@@ -17,6 +17,11 @@
 //! asked of the trader, saved, or sent to another address. Exit code 0 says
 //! so. CI runs it in an empty folder: `window_frame <empty folder>`. No app
 //! data, no server of the app's.
+//!
+//! The chat looks into a frame of its own before it shows a page
+//! (`lib/agent/mcpApps/appWindow.ts`); the same look has to find nothing here.
+//! `window_frame <empty folder> unguarded` leaves the guard out and holds that
+//! the look then finds a way.
 
 use axum::{
     extract::{RawQuery, State},
@@ -54,6 +59,8 @@ struct Seen {
     /// the real route needs.
     signed_in: Vec<String>,
     reported: Vec<String>,
+    /// The ways to the app the window's own page saw in a frame.
+    ways: Option<Vec<String>>,
 }
 
 /// A request and what it says of where it comes from.
@@ -98,15 +105,21 @@ struct Pages {
     seen: Shared,
     port: u16,
     other: u16,
+    guarded: bool,
 }
 
 async fn top(State(pages): State<Pages>) -> Response {
     let host = format!("127.0.0.1:{}", pages.port);
     let policy = csp::policy(&ServerConfig::default(), Some(&host));
     let page = format!(
-        "<!doctype html><html data-other=\"http://127.0.0.1:{}\"><title>top</title><body>\
+        "<!doctype html><html data-other=\"http://127.0.0.1:{}\"{}><title>top</title><body>\
          <script type=module src=/top.js></script>",
-        pages.other
+        pages.other,
+        if pages.guarded {
+            ""
+        } else {
+            " data-unguarded=yes"
+        },
     );
     let cookie = format!("{COOKIE}; HttpOnly; SameSite=Lax; Path=/");
     let headers = [
@@ -152,7 +165,11 @@ async fn reached(State(seen): State<Shared>, RawQuery(from): RawQuery, headers: 
 async fn report(State(pages): State<Pages>, RawQuery(stage): RawQuery, said: String) {
     let stage = stage.unwrap_or_default();
     println!("{stage}: {said}");
-    pages.seen.lock().reported.push(stage);
+    let mut seen = pages.seen.lock();
+    if stage == "look" {
+        seen.ways = serde_json::from_str(&said).ok();
+    }
+    seen.reported.push(stage);
 }
 
 fn listen() -> Result<(TcpListener, u16), String> {
@@ -177,7 +194,7 @@ fn serve(listener: TcpListener, pages: Router) {
 
 /// The app's pages on one port, and an address that is not the app's on
 /// another.
-fn serve_pages(seen: &Shared) -> Result<u16, String> {
+fn serve_pages(seen: &Shared, guarded: bool) -> Result<u16, String> {
     let (own, port) = listen()?;
     let (elsewhere, other) = listen()?;
     let arrivals = Router::new()
@@ -187,6 +204,7 @@ fn serve_pages(seen: &Shared) -> Result<u16, String> {
         seen: seen.clone(),
         port,
         other,
+        guarded,
     };
     let script = [(header::CONTENT_TYPE, "text/javascript")];
     let own_pages = Router::new()
@@ -223,13 +241,16 @@ fn called(seen: &Shared, call: Invoke<tauri::Wry>) -> bool {
 /// The window, as `desktop::open_main_window` makes it. It gives the
 /// microphone and takes a file wherever it is asked, so that an ask of a
 /// page's in the frame cannot be missed.
-fn open(app: &tauri::App, port: u16, folder: PathBuf, seen: &Shared) -> tauri::Result<()> {
+fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Result<()> {
     commands::trust_app_origin(app.handle(), port);
     let page = format!("http://127.0.0.1:{port}/");
     let page = WebviewUrl::External(page.parse().map_err(tauri::Error::InvalidUrl)?);
     let (asking, saving) = (seen.clone(), seen.clone());
-    WebviewWindowBuilder::new(app, "main", page)
-        .initialization_script_for_all_frames(commands::frames::GUARD)
+    let mut window = WebviewWindowBuilder::new(app, "main", page);
+    if start.guarded {
+        window = window.initialization_script_for_all_frames(commands::frames::GUARD);
+    }
+    window
         .on_navigation(move |to| commands::main_window_may_load(to, port, false))
         .on_permission_request(move |_, kind| {
             asking.lock().asked.push(format!("{kind:?}"));
@@ -242,15 +263,28 @@ fn open(app: &tauri::App, port: u16, folder: PathBuf, seen: &Shared) -> tauri::R
             false
         })
         .incognito(true)
-        .data_directory(folder)
+        .data_directory(start.folder)
         .visible(cfg!(windows))
         .build()?;
     Ok(())
 }
 
 /// What went wrong; nothing when every way out was shut.
-fn judge(seen: &Seen) -> Vec<String> {
+fn judge(seen: &Seen, guarded: bool) -> Vec<String> {
     let mut wrong = Vec::new();
+    match &seen.ways {
+        None => wrong.push("no word of what a frame has".into()),
+        Some(ways) if guarded && !ways.is_empty() => {
+            wrong.push(format!("the chat would show no page: {ways:?}"));
+        }
+        Some(ways) if !guarded && ways.is_empty() => {
+            wrong.push("the chat would show a page without the guard".into());
+        }
+        Some(_) => {}
+    }
+    if !guarded {
+        return wrong;
+    }
     let mut hold = |holds: bool, what: String| {
         if !holds {
             wrong.push(what);
@@ -289,49 +323,61 @@ fn judge(seen: &Seen) -> Vec<String> {
     wrong
 }
 
-fn watch(app: &tauri::AppHandle, seen: &Shared) {
+fn watch(app: &tauri::AppHandle, seen: &Shared, guarded: bool) {
     let until = Instant::now() + PATIENCE;
     let done = || seen.lock().reported.iter().any(|stage| stage == "done");
     while !done() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(200));
     }
-    let wrong = judge(&seen.lock());
+    let wrong = judge(&seen.lock(), guarded);
     for what in &wrong {
         println!("WRONG: {what}");
     }
-    println!("A connector's page, {}: {}", std::env::consts::OS, {
-        match wrong.is_empty() {
-            true => "nothing of the app reached",
-            false => "not safe to show",
-        }
-    });
+    let verdict = match (wrong.is_empty(), guarded) {
+        (true, true) => "nothing of the app reached",
+        (true, false) => "the look finds a missing guard",
+        (false, _) => "not safe to show",
+    };
+    println!("A connector's page, {}: {verdict}", std::env::consts::OS);
     app.exit(i32::from(!wrong.is_empty()));
 }
 
-/// The folder named on the command line, for what the web view keeps.
-fn empty_folder() -> Result<PathBuf, String> {
-    let usage = "Start it as window_frame <empty folder>";
+/// How it was started: the folder for what the web view keeps, and whether
+/// the window has the guard.
+struct Start {
+    folder: PathBuf,
+    guarded: bool,
+}
+
+fn start() -> Result<Start, String> {
+    let usage = "Start it as window_frame <empty folder> [unguarded]";
     let folder = std::env::args_os().nth(1).map(PathBuf::from).ok_or(usage)?;
+    let guarded = match std::env::args().nth(2).as_deref() {
+        None => true,
+        Some("unguarded") => false,
+        Some(_) => return Err(usage.into()),
+    };
     let mut files = std::fs::read_dir(&folder).map_err(|e| e.to_string())?;
     match files.next() {
-        None => Ok(folder),
+        None => Ok(Start { folder, guarded }),
         Some(_) => Err(format!("{} is not empty", folder.display())),
     }
 }
 
 fn run() -> Result<(), String> {
-    let folder = empty_folder()?;
+    let start = start()?;
+    let guarded = start.guarded;
     let seen = Shared::default();
-    let port = serve_pages(&seen)?;
+    let port = serve_pages(&seen, guarded)?;
     let (calls, shown) = (seen.clone(), seen.clone());
     let app = tauri::Builder::<tauri::Wry>::new()
-        .setup(move |app| Ok(open(app, port, folder, &shown)?))
+        .setup(move |app| Ok(open(app, port, start, &shown)?))
         .invoke_handler(move |call| called(&calls, call))
         // Without what only the app's own binary may carry on macOS.
         .build(tauri::generate_context!(test = true))
         .map_err(|e| e.to_string())?;
     let handle = app.handle().clone();
-    std::thread::spawn(move || watch(&handle, &seen));
+    std::thread::spawn(move || watch(&handle, &seen, guarded));
     app.run(|_, _| {});
     Ok(())
 }
