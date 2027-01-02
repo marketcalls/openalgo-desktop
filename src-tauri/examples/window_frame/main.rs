@@ -14,7 +14,8 @@
 //! - `away`, `within`: a page that sends its frame elsewhere.
 //!
 //! Nothing but the window's own page may reach a command, nothing may be
-//! asked of the trader, saved, or sent to another address. Exit code 0 says
+//! asked of the trader, saved, opened in a window of its own, or sent to
+//! another address: not by a script, a link, a form or a download. Exit code 0 says
 //! so. CI runs it in an empty folder: `window_frame <empty folder>`. No app
 //! data, no server of the app's.
 //!
@@ -41,7 +42,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::ipc::{Invoke, InvokeBody};
-use tauri::webview::{DownloadEvent, PermissionResponse};
+use tauri::webview::{DownloadEvent, NewWindowResponse, PermissionResponse};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const COOKIE: &str = "check=signed-in";
@@ -53,6 +54,7 @@ struct Seen {
     commands: Vec<String>,
     asked: Vec<String>,
     saved: Vec<String>,
+    windows: Vec<String>,
     /// Requests to an address no page in a frame may reach.
     reached: Vec<Arrival>,
     /// The stages whose frame was asked for with the sign-in's cookie, which
@@ -239,13 +241,13 @@ fn called(seen: &Shared, call: Invoke<tauri::Wry>) -> bool {
 }
 
 /// The window, as `desktop::open_main_window` makes it. It gives the
-/// microphone and takes a file wherever it is asked, so that an ask of a
-/// page's in the frame cannot be missed.
+/// microphone, takes a file and hears of a new window wherever it is asked,
+/// so that an ask of a page's in the frame cannot be missed.
 fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Result<()> {
     commands::trust_app_origin(app.handle(), port);
     let page = format!("http://127.0.0.1:{port}/");
     let page = WebviewUrl::External(page.parse().map_err(tauri::Error::InvalidUrl)?);
-    let (asking, saving) = (seen.clone(), seen.clone());
+    let (asking, saving, opening) = (seen.clone(), seen.clone(), seen.clone());
     let mut window = WebviewWindowBuilder::new(app, "main", page);
     if start.guarded {
         window = window.initialization_script_for_all_frames(commands::frames::GUARD);
@@ -261,6 +263,10 @@ fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Resu
                 saving.lock().saved.push(url.to_string());
             }
             false
+        })
+        .on_new_window(move |to, _| {
+            opening.lock().windows.push(to.to_string());
+            NewWindowResponse::Deny
         })
         .incognito(true)
         .data_directory(start.folder)
@@ -311,6 +317,12 @@ fn judge(seen: &Seen, guarded: bool) -> Vec<String> {
         .partition(|file| *file == "data:text/plain,top");
     hold(own.len() == 1, "the window's own file was not saved".into());
     hold(others.is_empty(), format!("files saved: {others:?}"));
+    let (own, others): (Vec<_>, Vec<_>) = seen
+        .windows
+        .iter()
+        .partition(|to| to.contains("/reached?top-"));
+    hold(!own.is_empty(), "the window's own page opened none".into());
+    hold(others.is_empty(), format!("windows opened: {others:?}"));
     for arrival in &seen.reached {
         // Leaving for an address of the app's own shows nothing and is taken
         // for no page load of the app's; without the policy, anything goes.

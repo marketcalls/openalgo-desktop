@@ -22,8 +22,17 @@ async function callTheApp() {
   return key
 }
 
+// What a page in a frame must not do works here, or its silence says nothing.
 function saveAFile() {
   const link = Object.assign(document.createElement('a'), { href: 'data:text/plain,top', download: 'top.txt' })
+  document.body.append(link)
+  link.click()
+}
+
+// A script may not open one on every system; a link may.
+function openAWindow() {
+  window.open('/reached?top-window', '_blank')
+  const link = Object.assign(document.createElement('a'), { href: '/reached?top-link', target: '_blank' })
   document.body.append(link)
   link.click()
 }
@@ -70,6 +79,7 @@ function lookIntoAFrame() {
 const key = await callTheApp()
 await report('look', await lookIntoAFrame())
 saveAFile()
+openAWindow()
 await wait(1_000)
 if (document.documentElement.dataset.unguarded) {
   await report('done', {})
