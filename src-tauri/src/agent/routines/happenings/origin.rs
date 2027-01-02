@@ -36,6 +36,7 @@ use crate::error::Result;
 use crate::state::AppState;
 use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Duration, Utc};
+use std::future::Future;
 use std::sync::Arc;
 
 /// How far back the trail is read for the order itself.
@@ -136,22 +137,23 @@ pub fn of(app: &AppState, happening: &Happening) -> Result<Origin> {
     })
 }
 
-/// A connector's tool is about to be called: note when, and with the number
-/// this gives when it answered ([`connector_ended`]).
-pub async fn connector_begins(app: &Arc<AppState>) -> Option<i64> {
-    let noted = app.blocking(|ctx| rows::connector_begins(&*ctx.sqlite.conn()?, ctx.now()));
-    noted
+/// Ask a connector's tool by `called`, noting when it began and when it was
+/// answered: what the tool does there may reach OpenAlgo's own API.
+/// **Every call of a connector's tool goes through here**, the model's, one
+/// the trader approved and a view's. One that is cut off counts as
+/// [`UNANSWERED`].
+pub async fn connector_runs<F: Future>(app: &Arc<AppState>, called: F) -> F::Output {
+    let begins = app.blocking(|ctx| rows::connector_begins(&*ctx.sqlite.conn()?, ctx.now()));
+    let noted = begins
         .await
-        .inspect_err(|e| tracing::error!("A connector's call could not be noted: {}", e))
-        .ok()
-}
-
-pub async fn connector_ended(app: &Arc<AppState>, call: Option<i64>) {
-    let Some(call) = call else { return };
-    let noted =
-        app.blocking(move |ctx| rows::connector_ended(&*ctx.sqlite.conn()?, call, ctx.now()));
-    if let Err(e) = noted.await {
-        // Then it counts as under way for ten minutes.
-        tracing::error!("The end of a connector's call could not be noted: {}", e);
+        .inspect_err(|e| tracing::error!("A connector's call could not be noted: {}", e));
+    let answered = called.await;
+    if let Ok(call) = noted {
+        let ends =
+            move |ctx: &AppState| rows::connector_ended(&*ctx.sqlite.conn()?, call, ctx.now());
+        if let Err(e) = app.blocking(ends).await {
+            tracing::error!("The end of a connector's call could not be noted: {}", e);
+        }
     }
+    answered
 }

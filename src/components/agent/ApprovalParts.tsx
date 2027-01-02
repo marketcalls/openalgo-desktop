@@ -2,14 +2,16 @@
  * The calls that wait on the trader, drawn the same wherever they are answered
  * (the chat's approval card, the Inbox), so what they approve is what they
  * read: an order in a trader's words, a save's whole text, a change to what a
- * bot keeps or to an automation.
+ * bot keeps or to an automation, what is sent to a connector.
  */
 
 import type { ConfirmRequirement } from '@/api/agent'
 import { automationRequest, isAutomationTool } from '@/lib/agent/automationRequests'
+import { connectorRequest, isConnectorRequest } from '@/lib/agent/connectorRequest'
 import { isKeepTool, keepChange } from '@/lib/agent/keeps'
 import { isSaveTool, shownWhole } from '@/lib/agent/saves'
 import { AutomationRequest } from './AutomationRequest'
+import { ConnectorRequestCard } from './ConnectorRequestCard'
 import { KeepRequest } from './KeepRequest'
 import { OrderApproval } from './OrderApproval'
 import { SaveRequest } from './SaveRequest'
@@ -24,7 +26,10 @@ export type WaitingCall = Pick<
 export function placesOrders(calls: readonly WaitingCall[]): boolean {
   return calls.some(
     ({ tool_name }) =>
-      !isSaveTool(tool_name) && !isKeepTool(tool_name) && !isAutomationTool(tool_name)
+      !isSaveTool(tool_name) &&
+      !isKeepTool(tool_name) &&
+      !isAutomationTool(tool_name) &&
+      !isConnectorRequest(tool_name)
   )
 }
 
@@ -53,7 +58,8 @@ export function lacksDetails(calls: readonly WaitingCall[]): boolean {
         (isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])) ||
         (isKeepTool(tool_name) && keepChange(tool_name, args ?? {}) === null) ||
         (isAutomationTool(tool_name) &&
-          ((missing ?? []).length > 0 || automationRequest(args ?? {}) === null))
+          ((missing ?? []).length > 0 || automationRequest(args ?? {}) === null)) ||
+        (isConnectorRequest(tool_name) && connectorRequest(args ?? {}) === null)
     )
   )
 }
@@ -93,6 +99,12 @@ export function WaitingCalls({ calls, runId, toSandbox }: WaitingCallsProps) {
               key={call.id || call.tool_call_id}
               args={call.args ?? {}}
               missing={call.missing ?? []}
+              reason={call.reason}
+            />
+          ) : isConnectorRequest(call.tool_name) ? (
+            <ConnectorRequestCard
+              key={call.id || call.tool_call_id}
+              args={call.args ?? {}}
               reason={call.reason}
             />
           ) : (

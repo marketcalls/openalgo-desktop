@@ -20,7 +20,10 @@ use std::time::Duration;
 const TOOL: &str = "get_market_mood";
 
 /// Fails the first `n` requests with `fail`, then answers as usual.
-fn failing(n: usize, fail: impl Fn() -> Result<Reply, Failure> + Send + Sync + 'static) -> Handler {
+pub(super) fn failing(
+    n: usize,
+    fail: impl Fn() -> Result<Reply, Failure> + Send + Sync + 'static,
+) -> Handler {
     let left = AtomicUsize::new(n);
     respond(move |server: &FakeServer, seen| {
         if left.load(Ordering::SeqCst) == 0 {
@@ -31,7 +34,7 @@ fn failing(n: usize, fail: impl Fn() -> Result<Reply, Failure> + Send + Sync + '
     })
 }
 
-fn silence() -> Result<Reply, Failure> {
+pub(super) fn silence() -> Result<Reply, Failure> {
     Err(Failure::TimedOut("slow".into()))
 }
 

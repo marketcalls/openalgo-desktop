@@ -816,6 +816,26 @@ export interface BotListing {
 }
 
 /**
+ * One image, video or audio clip a connector's answer carried, kept on this
+ * OpenAlgo server. `url` is a path on this server, never the media's own host,
+ * and reaches a page only through `readMedia` in `lib/agent/media.ts`.
+ */
+export interface AgentMedia {
+  id: string
+  kind: 'image' | 'video' | 'audio'
+  mime: string
+  /** The prompt the call sent, or what made it: the image's alt text. */
+  alt: string
+  /** `too_large` when it went over the size limit and nothing was kept. */
+  state: 'ready' | 'too_large'
+  /** `/agent/api/media/<chat>/<id>`, or empty when too large. */
+  url: string
+  bytes: number
+  /** The limit it went over, when too large. */
+  limit_bytes?: number
+}
+
+/**
  * One tool call, as both the live stream and a stored message describe it.
  *
  * `tool_start` supplies id, name and args; the matching `tool_end` adds ok,
@@ -852,6 +872,8 @@ export interface ToolCall {
   unclear?: boolean
   /** Wall clock seconds, or null when the call was not measured. */
   duration?: number | null
+  /** The images, videos and sound the call's answer carried, when it was a connector's. */
+  media?: AgentMedia[]
   /**
    * How much of the answer's text came before the call, in UTF-16 code units:
    * where the answer splits into the messages either side of the step.
@@ -1101,7 +1123,14 @@ export type MessageNotice =
       paper?: boolean
       level?: string
     }
-  | { type: 'ui'; content: string }
+  | {
+      type: 'ui'
+      content: string
+      view?: string
+      state?: Record<string, unknown>
+      /** The cited page addresses the server accepted for the view's `WebSources`. */
+      pages?: string[]
+    }
   | { type: 'viz'; kind: string; spec: Record<string, unknown>; title: string; source: string }
   | { type: 'question'; id: string; questions: unknown[] }
   /** An automation's report; `question` and `item` are set when its run asked something. */

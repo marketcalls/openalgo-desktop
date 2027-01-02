@@ -121,7 +121,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Frontend (embedded in the binary)
         run: |
-          npm ci --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
           npm run build
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:

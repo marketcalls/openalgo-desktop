@@ -1,5 +1,5 @@
 import { AlertCircle } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { BotValues } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import {
@@ -29,6 +29,8 @@ interface CreateBotDialogProps {
   /** Why the last create failed, shown in the dialog so nothing picked is lost. */
   error: string | null
   onCreate: (values: BotValues) => void
+  /** A bot file was chosen to import instead. Absent, the dialog offers no import. */
+  onImportFile?: (file: File) => void
   onOpenChange: (open: boolean) => void
 }
 
@@ -52,6 +54,7 @@ function CreateBotForm({
   creating,
   error,
   onCreate,
+  onImportFile,
   onCancel,
 }: Omit<CreateBotDialogProps, 'open' | 'onOpenChange'> & { onCancel: () => void }) {
   const [name, setName] = useState('')
@@ -125,6 +128,7 @@ function CreateBotForm({
         </p>
       ) : null}
       <DialogFooter className="mt-5 gap-2">
+        {onImportFile ? <ImportFileButton onFile={onImportFile} /> : null}
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
@@ -133,5 +137,33 @@ function CreateBotForm({
         </Button>
       </DialogFooter>
     </form>
+  )
+}
+
+function ImportFileButton({ onFile }: { onFile: (file: File) => void }) {
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        className="sm:mr-auto"
+        onClick={() => input.current?.click()}
+      >
+        Import a file
+      </Button>
+      <input
+        ref={input}
+        type="file"
+        accept=".zip,.json,application/zip,application/json"
+        aria-label="Bot file"
+        className="hidden"
+        onChange={(event) => {
+          const file = event.target.files?.[0]
+          event.target.value = ''
+          if (file) onFile(file)
+        }}
+      />
+    </>
   )
 }

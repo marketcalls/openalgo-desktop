@@ -1,16 +1,16 @@
 /**
- * Reading a `data_view` frame.
+ * Reading a `data_view` frame, and writing its chart for the dashboard library.
  *
  * `show_data` chose the view on the server from a stored tool result, so the
  * spec carries the figures as they were stored: this module only checks that
- * each part is the shape its view needs, and formats the table side.
- *
- * The web's module also writes the chart for `@openuidev/dashboard-library`,
- * which the desktop does not have yet.
+ * each part is the shape its view needs, formats the table side, and writes
+ * the chart as OpenUI Lang for `@openuidev/dashboard-library`. Every string is
+ * written with `JSON.stringify`, the escaping the language's lexer reads, so a
+ * label from a connector's answer stays a string.
  */
 
 import { asRecord, asText } from '@/components/agent/viz/spec'
-import { formatIndian } from '@/lib/trading/format'
+import { formatDateTimeIst, formatIndian } from '@/lib/trading/format'
 
 export const DATA_VIEW_VIZ = 'data_view'
 
@@ -465,4 +465,193 @@ export function columnFormatter(
           : most
   const suffix = column.format === 'percent' ? '%' : ''
   return (value) => `${formatIndian(value, decimals)}${suffix}`
+}
+
+/** One figure, written with the decimals it was stored with. */
+export function figureText(value: number, shown: FigureFormat): string {
+  return columnFormatter({ format: shown }, [value])(value)
+}
+
+/** A value written as OpenUI Lang: a component call, or plain data. */
+export type Lang = string | number | boolean | null | Lang[] | { [key: string]: Lang } | Call
+
+/** A component in OpenUI Lang, written `Name(arg, ...)`. */
+export class Call {
+  readonly name: string
+  readonly args: Lang[]
+
+  constructor(name: string, args: Lang[]) {
+    this.name = name
+    this.args = args
+  }
+}
+
+function plainNumber(value: number): string {
+  const written = String(value)
+  if (!written.includes('e')) return written
+  return value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 })
+}
+
+export function write(value: Lang): string {
+  if (value instanceof Call) return `${value.name}(${value.args.map(write).join(', ')})`
+  if (value === null) return 'null'
+  if (typeof value === 'boolean') return String(value)
+  if (typeof value === 'number') return Number.isFinite(value) ? plainNumber(value) : 'null'
+  if (typeof value === 'string') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(write).join(', ')}]`
+  return `{${Object.entries(value)
+    .map(([key, item]) => `${JSON.stringify(key)}: ${write(item)}`)
+    .join(', ')}}`
+}
+
+/**
+ * The library's format for one of ours: Indian digits come from the build's
+ * locale switch, and money is in its currency when the read says which.
+ */
+export function libraryFormat(
+  shown: FigureFormat,
+  rebased = false,
+  currency: string | null = null
+): Lang {
+  if (rebased) return { type: 'number', decimals: 1 }
+  switch (shown) {
+    case 'percent':
+      return { type: 'percent', decimals: 2 }
+    case 'count':
+      return { type: 'number', decimals: 0 }
+    case 'money':
+      return currency
+        ? { type: 'currency', currency, decimals: 2 }
+        : { type: 'number', decimals: 2 }
+    default:
+      return { type: 'number', decimals: 2 }
+  }
+}
+
+function chartFormat(chart: Labelled, rebased = false): Lang {
+  return libraryFormat(chart.format, rebased, chart.currency ?? null)
+}
+
+function seriesOf(lines: Series[]): Call[] {
+  return lines.map((line) => new Call('Series', [line.name, line.values]))
+}
+
+/** TimeSeries' arguments, its `curve` and `forecastFrom` (the last two) only when the chart sets one. */
+function timeSeries(chart: Lines | Stacked): Call {
+  const stacked = chart.view === 'stacked_bars' ? (chart.stacked ?? true) : false
+  const args: Lang[] = [
+    chart.labels,
+    seriesOf(chart.series),
+    chart.type ?? (chart.view === 'lines' ? 'line' : 'bar'),
+    chartFormat(chart, chart.view === 'lines' && chart.rebased),
+    stacked,
+  ]
+  const curve = chart.view === 'stacked_bars' ? (chart.curve ?? null) : null
+  if (curve || chart.forecastFrom) args.push(null, null, null, curve)
+  if (chart.forecastFrom) args.push(chart.forecastFrom)
+  return new Call('TimeSeries', args)
+}
+
+/** The two words a diverging bar's sides are named by. */
+export const DIVERGING_SIDES = ['Up', 'Down'] as const
+
+/** The library Card's head: what is plotted, and what kind of view or period. */
+export interface CardHead {
+  title: string
+  subtitle?: string
+}
+
+/**
+ * The OpenUI Lang the dashboard library draws `chart` from, or `null` for the
+ * views drawn from the library's figures (meter, compare, hero).
+ *
+ * The chart sits in a one-card dashboard: the library's styles are mounted by
+ * its `Dashboard` root, so a chart drawn without it is unstyled.
+ *
+ * @param chart - The view's chart.
+ * @param segmented - For parts of a whole: the segmented bar instead of the donut.
+ * @param head - The Card's title and subtitle.
+ */
+export function dashboardMarkup(
+  chart: DataChart,
+  segmented = false,
+  head: CardHead = { title: '' }
+): string | null {
+  let root: Call
+  switch (chart.view) {
+    case 'rank_bars': {
+      const ranked: Lang[] = [chart.labels, chart.values, chartFormat(chart)]
+      root = new Call('Leaderboard', chart.limit ? [...ranked, null, null, chart.limit] : ranked)
+      break
+    }
+    case 'bars':
+      root = new Call('Bars', [
+        chart.labels,
+        [new Call('Series', [chart.valueLabel || 'Value', chart.values])],
+        chartFormat(chart),
+        'horizontal',
+      ])
+      break
+    case 'diverging_bars':
+      root = new Call('Bars', [
+        chart.labels,
+        [new Call('Series', [chart.valueLabel || 'Change', chart.values])],
+        chartFormat(chart),
+        'horizontal',
+        false,
+        'up',
+        [],
+        [...DIVERGING_SIDES],
+      ])
+      break
+    case 'donut':
+      root = new Call(segmented ? 'SegmentedBar' : 'Donut', [
+        chart.labels,
+        chart.values,
+        chartFormat(chart),
+      ])
+      break
+    case 'stacked_bars':
+    case 'lines':
+      root = timeSeries(chart)
+      break
+    case 'small_multiples':
+      root = new Call('SmallMultiples', [
+        chart.labels,
+        seriesOf(chart.series),
+        chart.type ?? 'area',
+        chartFormat(chart),
+      ])
+      break
+    case 'dumbbell':
+      root = new Call('Dumbbell', [
+        chart.labels,
+        chart.before,
+        chart.after,
+        chartFormat(chart),
+        chart.beforeLabel,
+        chart.afterLabel,
+        'neutral',
+      ])
+      break
+    default:
+      return null
+  }
+  const card = new Call('Card', [
+    head.title,
+    [root],
+    'full',
+    ...(head.subtitle ? [head.subtitle] : []),
+  ])
+  return `root = ${write(new Call('Dashboard', [[new Call('Section', ['', [new Call('Row', [[card]])]])]]))}`
+}
+
+/** Above it an epoch is in milliseconds, as the server reads it. */
+const MOST_SECONDS = 1e12
+
+/** Desktop: a stored time as the trader reads it: an epoch on the Indian clock, text as it is. */
+export function timeText(cell: Cell): string | null {
+  if (cell === null || cell === '') return null
+  if (typeof cell !== 'number') return String(cell)
+  return formatDateTimeIst(cell > MOST_SECONDS ? cell : cell * 1000)
 }

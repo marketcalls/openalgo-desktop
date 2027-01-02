@@ -25,6 +25,12 @@ const ALLOWED: &[(&str, usize, &str)] = &[
          nothing is written in it (a rescrub writes in its own immediate transaction)",
     ),
     (
+        "agent/transfer/service.rs",
+        1,
+        "read-only: the review of a file is worked out from one snapshot of the Agent's store, \
+         nothing is written (the import opens its own immediate transaction)",
+    ),
+    (
         "db/duckdb/mod.rs",
         1,
         "DuckDB, not SQLite: no busy handler; its writers take the in-process write lock first",

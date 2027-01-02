@@ -21,7 +21,7 @@
 //! so the clock early in the prompt used to throw away everything after it.
 
 mod ahead;
-mod openui;
+pub mod openui;
 #[cfg(test)]
 mod stable_prefix_tests;
 pub mod untrusted;
@@ -180,8 +180,11 @@ fn desktop_wording(mut r: Recorded) -> Recorded {
                 s.body = s.body.replace(from, to);
             }
         }
-        if s.key == openui::OPENUI_LANG_KEY {
-            s.body = openui::desktop_reference(&s.body);
+    }
+    if let Some(view) = openui::section() {
+        for surface in [&mut r.chat, &mut r.chart, &mut r.voice] {
+            surface.retain(|section| section.key != view.key);
+            surface.push(view.clone());
         }
     }
     r
@@ -529,14 +532,10 @@ mod tests {
             )
             .unwrap();
             let older = case["prompt"].as_str().unwrap();
-            let mut web = ahead::carried_prompt(older, &recorded.base);
+            let mut web = ahead::carried_prompt(older, &recorded);
             for (_, from, to) in DESKTOP_WORDING {
                 web = web.replace(from, to);
             }
-            // The desktop's own generated OpenUI Lang reference (decision 17).
-            web = web.replace(&web_openui_reference(), &openui::reference());
-            // A budget has the room the newer words take.
-            let grown = web.chars().count().saturating_sub(older.chars().count());
             let prompt = build_system_prompt(&SystemPrompt {
                 surface: Surface::parse(run["surface"].as_str().unwrap()),
                 trading_enabled: run["trading_enabled"].as_bool().unwrap_or(false),
@@ -556,17 +555,20 @@ mod tests {
                 max_chars: Some(
                     run["max_chars"]
                         .as_u64()
-                        .map(|n| n as usize + grown)
+                        .map(|n| n as usize)
                         .unwrap_or(max_prompt_chars()),
                 ),
             });
             let web = web.as_str();
-            if web.contains("THIS SESSION") {
+            if run["max_chars"].is_null() {
                 assert_eq!(prompt, web, "{}", run);
             } else {
-                // The web's budget dropped THIS SESSION here; the desktop
-                // keeps it (D-013) and drops the same sections otherwise.
-                assert!(prompt.contains("\n\nTHIS SESSION\n- "), "{}", run);
+                // A budget drops other sections here than at the older
+                // commit: THIS SESSION is always kept (D-013), and so is
+                // the section on views, pinned on the web since.
+                for kept in ["\n\nTHIS SESSION\n- ", "\n\nDRAWING A VIEW\n"] {
+                    assert!(prompt.contains(kept), "{}: {}", run, kept);
+                }
                 assert!(prompt.starts_with(web.split("\n\n").next().unwrap()));
                 // Both keep the clock, as the last section.
                 if let Some(at) = web.rfind("\n\nRIGHT NOW\n") {
@@ -574,34 +576,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    /// The web's generated OpenUI Lang reference, as recorded.
-    fn web_openui_reference() -> String {
-        let raw: Recorded = serde_json::from_str(include_str!("sections.json")).unwrap();
-        let body = &raw
-            .chat
-            .iter()
-            .find(|s| s.key == "openui_lang")
-            .unwrap()
-            .body;
-        openui::web_reference(body).unwrap().to_string()
-    }
-
-    /// The recorded section carries the web's reference exactly once on
-    /// chat and voice, so the desktop's replaces all of it.
-    #[test]
-    fn the_web_openui_reference_is_found_to_be_replaced() {
-        let raw: Recorded = serde_json::from_str(include_str!("sections.json")).unwrap();
-        for list in [&raw.chat, &raw.voice] {
-            let body = &list.iter().find(|s| s.key == "openui_lang").unwrap().body;
-            assert_eq!(body.matches(openui::WEB_DOC_BANNER).count(), 1);
-            assert_eq!(
-                openui::web_reference(body),
-                Some(web_openui_reference().as_str())
-            );
-        }
-        assert!(raw.chart.iter().all(|s| s.key != "openui_lang"));
     }
 
     /// D-013: the web's 40,000 budget could drop THIS SESSION, the section

@@ -17,6 +17,7 @@ use crate::sandbox::events::SQUARE_OFF;
 use crate::strategy::book::BookOrder;
 use crate::strategy::dispatch::RunMode;
 use serde_json::Value;
+use tokio::sync::Notify;
 
 const USER: &str = "trader";
 
@@ -260,11 +261,23 @@ async fn an_order_placed_while_the_agent_did_nothing_starts_it() {
 async fn an_order_placed_while_a_connectors_tool_ran_starts_nothing() {
     for answered in [true, false] {
         let b = waits_for(any_fill()).await;
-        let call = origin::connector_begins(b.app()).await;
+        let (begun, go_on) = (Notify::new(), Notify::new());
+        let app = b.app().clone();
+        let mut call = Box::pin(origin::connector_runs(&app, async {
+            begun.notify_one();
+            go_on.notified().await;
+        }));
+        tokio::select! {
+            _ = &mut call => panic!("it still runs"),
+            _ = begun.notified() => {}
+        }
         b.later(1);
         b.placed("2504", "My EMA");
         if answered {
-            origin::connector_ended(b.app(), call).await;
+            go_on.notify_one();
+            call.await;
+        } else {
+            drop(call);
         }
         b.later(3600);
         b.is_told(filled("2504")).await;

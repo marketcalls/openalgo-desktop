@@ -59,6 +59,8 @@ export interface BotActions {
   onOpenMemory?: (bot: MemoryBot) => void
   /** Open a bot's journal, the built-in bot's too. */
   onOpenJournal?: (bot: MemoryBot) => void
+  /** Ask what a bot's file holds, the built-in bot's too. */
+  onExportBot?: (bot: MemoryBot) => void
   /** Ask to archive a bot. */
   onArchiveBot?: (bot: Bot) => void
   /** Ask to delete a bot. */
@@ -175,10 +177,14 @@ function BotRow({
   onNewChat,
 }: BotRowProps) {
   const [menuOpen, setMenuOpen] = useState(false)
-  const { onEditBot, onOpenMemory, onOpenJournal, onArchiveBot, onDeleteBot } = actions
+  const { onEditBot, onOpenMemory, onOpenJournal, onExportBot, onArchiveBot, onDeleteBot } = actions
   const own = isOwnBot(bot) ? bot : null
   const hasMenu = Boolean(
-    onEditBot || onOpenMemory || onOpenJournal || (own && (onArchiveBot || onDeleteBot))
+    onEditBot ||
+      onOpenMemory ||
+      onOpenJournal ||
+      onExportBot ||
+      (own && (onArchiveBot || onDeleteBot))
   )
   return (
     <div
@@ -234,6 +240,7 @@ function BotRow({
         onEditProfile={onEditBot && (() => onEditBot(bot))}
         onOpenMemory={onOpenMemory && (() => onOpenMemory(bot))}
         onOpenJournal={onOpenJournal && (() => onOpenJournal(bot))}
+        onExport={onExportBot && (() => onExportBot(bot))}
         onArchive={own && onArchiveBot ? () => onArchiveBot(own) : undefined}
         onDelete={own && onDeleteBot ? () => onDeleteBot(own) : undefined}
       />

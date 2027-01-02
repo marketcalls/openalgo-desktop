@@ -32,13 +32,14 @@ pub fn fixture() -> &'static Value {
     &WEB
 }
 
-/// Every toolkit of the capture, then those only a later web commit has
-/// (`specs_ahead.json`).
+/// Every toolkit of the capture, each as a later web commit recorded it
+/// where one did, then those only a later commit has (`specs_ahead.json`).
 fn toolkits() -> impl Iterator<Item = &'static Value> {
-    [&fixture()["toolkits"], &specs::ahead()["toolkits"]]
-        .into_iter()
-        .filter_map(Value::as_array)
-        .flatten()
+    let listed = |of: &'static Value| of["toolkits"].as_array().into_iter().flatten();
+    let is_newer = move |old: &&Value| listed(specs::ahead()).any(|t| t["key"] == old["key"]);
+    listed(fixture())
+        .filter(move |old| !is_newer(old))
+        .chain(listed(specs::ahead()))
 }
 
 /// The web's entry for toolkit `key` (`market`, `orders`).
@@ -72,20 +73,12 @@ pub fn tool(name: &str) -> &'static Value {
 /// Toolkit descriptions the web changed after the capture, as
 /// `carried.json` lists them for tools: the toolkit, the web commit, and the
 /// words it changed. An entry goes with the next capture that has it.
-const CARRIED_TOOLKITS: [(&str, &str, &str, &str); 2] = [
-    (
-        "openscript_gen",
-        "08a402652",
-        "for the /trading editor",
-        "for the /charts editor",
-    ),
-    (
-        "skills",
-        "d73365655",
-        "Read a skill's authoring instructions and reference pages, live from disk.",
-        "Read the instructions and reference pages of the skills turned on.",
-    ),
-];
+const CARRIED_TOOLKITS: [(&str, &str, &str, &str); 1] = [(
+    "openscript_gen",
+    "08a402652",
+    "for the /trading editor",
+    "for the /charts editor",
+)];
 
 /// What the web asks of a run as a capability and the toolkit answers here
 /// while it builds its tools, from the bot's own skills: that one is on, or
@@ -119,6 +112,12 @@ const LEFT_OUT: [LeftOut; 2] = [
         to: "on a schedule",
     },
 ];
+
+/// The web's tool that only a run with a connector that asks first is given.
+/// The recorded toolkit `mcp` (`specs_ahead.json`: `list_mcp_tools`,
+/// `call_mcp_tool`, `show_media` and this one) had such a connector and these
+/// tests have none; `mcp::tests::action` holds where it is offered.
+const WITH_A_CONNECTOR: &str = "request_mcp_action";
 
 /// The web's description of toolkit `key`, with what is carried onto it.
 fn toolkit_description(key: &str) -> String {
@@ -235,7 +234,7 @@ pub fn assert_toolkit(group: &ToolGroup, ctx: &ToolCtx) {
     }
     let web_names: Vec<&str> = web_names
         .into_iter()
-        .filter(|name| !left_out.contains(name))
+        .filter(|name| !left_out.contains(name) && *name != WITH_A_CONNECTOR)
         .collect();
     assert_eq!(names, web_names, "tools of {}", group.key);
     for t in &tools {

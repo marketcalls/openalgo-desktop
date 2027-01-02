@@ -251,7 +251,7 @@ export function McpPanel() {
           onClose={() => setAdding(false)}
           onAdded={(connector) => {
             setAdding(false)
-            navigate(`${connectorPagePath(connector)}?tab=tools`)
+            navigate(`${connectorPagePath(connector)}?tab=permissions`)
           }}
         />
       ) : null}

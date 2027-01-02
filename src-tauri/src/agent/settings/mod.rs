@@ -79,7 +79,8 @@ impl Snapshot {
         }
     }
 
-    fn get(&self, key: &str) -> Option<&Typed> {
+    /// One setting, typed.
+    pub fn get(&self, key: &str) -> Option<&Typed> {
         self.values
             .iter()
             .find(|(f, _)| f.key == key)

@@ -152,10 +152,25 @@ pub fn give(tx: &Connection, routine: &mut Routine, now: DateTime<Utc>) -> Resul
     let token = address::new_token();
     store::address::set(tx, routine.id, &address::digest(&token))?;
     routine.has_address = true;
-    for run in rows::waiting(tx, &routine.owner.user, 0)? {
-        if run.routine == routine.id {
+    end_waiting(tx, routine.id, &routine.owner.user, now)?;
+    Ok(token)
+}
+
+/// The account is reset, in the caller's transaction: no address given under
+/// it opens an automation again, and what one started and still waits does
+/// not run. Each needs a new address.
+pub fn forget_all(tx: &Connection, now: DateTime<Utc>) -> Result<()> {
+    for (routine, user) in store::address::take_all(tx)? {
+        end_waiting(tx, routine, &user, now)?;
+    }
+    Ok(())
+}
+
+fn end_waiting(tx: &Connection, routine: i64, user: &str, now: DateTime<Utc>) -> Result<()> {
+    for run in rows::waiting(tx, user, 0)? {
+        if run.routine == routine {
             calls::pass_by(tx, run.id, REPLACED, now)?;
         }
     }
-    Ok(token)
+    Ok(())
 }

@@ -12,6 +12,7 @@ import {
   normalizeConnector,
   patchMcpConnector,
   probeMcpServer,
+  signInPageLink,
   testMcpConnector,
   updateMcpConnector,
 } from './agentMcp'
@@ -132,15 +133,28 @@ describe('connector routes', () => {
     client.post.mockResolvedValueOnce({
       data: {
         status: 'success',
-        data: { url: ADDRESS, host: 'mcp.acme.example', detected: 'header', browser_sign_in: true },
+        data: {
+          url: ADDRESS,
+          host: 'mcp.acme.example',
+          detected: 'oauth',
+          registration: true,
+          provider: 'accounts.acme.example',
+          token_host: 'tokens.acme.example',
+          callback: 'http://127.0.0.1:5000/agent/mcp/oauth/callback',
+        },
       },
     })
 
     expect(await probeMcpServer(ADDRESS)).toEqual({
       url: ADDRESS,
       host: 'mcp.acme.example',
-      detected: 'header',
-      browser_sign_in: true,
+      detected: 'oauth',
+      registration: true,
+      client_credentials: false,
+      provider: 'accounts.acme.example',
+      token_host: 'tokens.acme.example',
+      sign_in_refused: null,
+      callback: 'http://127.0.0.1:5000/agent/mcp/oauth/callback',
       name: 'mcp.acme.example',
     })
     expect(client.post).toHaveBeenCalledWith('/agent/api/mcp/probe', { url: ADDRESS })
@@ -164,21 +178,61 @@ describe('connector routes', () => {
 })
 
 describe('normalizeConnector', () => {
-  it('reads a tool as not offered and as one that writes unless the server says otherwise', () => {
+  it('reads a tool as one that asks first and writes unless the server says otherwise', () => {
     const row = normalizeConnector({
       key: 'acme',
       tools: [
-        { name: 'search', read_only_hint: true, group: 'read', offered: true },
-        { name: 'wipe', destructive_hint: true, group: 'everything', offered: 'yes' },
+        { name: 'search', read_only_hint: true, group: 'read', permission: 'allow' },
+        {
+          name: 'wipe',
+          destructive_hint: true,
+          group: 'everything',
+          permission: 'always',
+          own_permission: true,
+          review: 'yes',
+        },
         { title: 'nameless' },
       ],
       unavailable_tools: [{ name: 'place_order', title: 'Place order' }, { title: 'nameless' }],
     })
     expect(row?.tools).toEqual([
-      tool('search', { read_only_hint: true, group: 'read', offered: true }),
+      tool('search', { read_only_hint: true, group: 'read', permission: 'allow' }),
       tool('wipe', { destructive_hint: true }),
     ])
+    expect(row?.default_permission).toBe('ask')
     expect(row?.unavailable_tools).toEqual([{ name: 'place_order', title: 'Place order' }])
+  })
+
+  it('reads what the agent is told of a tool, now and when it was allowed', () => {
+    const told = (description: string) => ({
+      title: 'Search',
+      description: 'Finds notes.',
+      input_schema: {
+        properties: { query: { type: 'string', enum: ['a'], description } },
+        required: ['query'],
+      },
+      cut: false,
+    })
+    const row = normalizeConnector({
+      key: 'acme',
+      tools: [
+        {
+          name: 'search',
+          ...told('Now.'),
+          cut: true,
+          review: 'changed',
+          was: { ...told('Then.'), fingerprint: 'abc' },
+        },
+        { name: 'odd', input_schema: { properties: { any: true }, required: 'all' }, was: 'text' },
+      ],
+    })
+    expect(row?.tools).toEqual([
+      tool('search', { ...told('Now.'), cut: true, review: 'changed', was: told('Then.') }),
+      tool('odd', {
+        input_schema: { properties: { any: {} }, required: [] },
+        was: { title: '', description: '', input_schema: null, cut: false },
+      }),
+    ])
   })
 
   it('reads server details and a sign-in method for a custom row only', () => {
@@ -194,6 +248,35 @@ describe('normalizeConnector', () => {
     })
     expect(builtin?.auth_method).toBeNull()
     expect(builtin?.server_info).toBeNull()
+  })
+
+  it('takes a sign-in it does not know for one that is still to make', () => {
+    const at = (sign_in: unknown) => normalizeConnector({ key: 'acme', sign_in })?.sign_in
+    expect(at(null)).toBeNull()
+    expect(at({ state: 'signed_in', own_client: true })).toEqual({
+      state: 'signed_in',
+      ended_at: null,
+      own_client: true,
+    })
+    expect(at({ state: 'something new' })?.state).toBe('needs_sign_in')
+  })
+
+  it('opens a sign-in page only at https or on this computer', () => {
+    expect(signInPageLink('https://accounts.acme.example/authorize?state=1')).toBe(
+      'https://accounts.acme.example/authorize?state=1'
+    )
+    expect(signInPageLink('http://127.0.0.1:9000/authorize')).toBe(
+      'http://127.0.0.1:9000/authorize'
+    )
+    for (const refused of [
+      'http://accounts.acme.example/authorize',
+      'javascript:alert(1)',
+      'https://a:b@acme.example/',
+      'not an address',
+      '',
+      null,
+    ])
+      expect(signInPageLink(refused)).toBeNull()
   })
 
   it('drops a website that is not a plain https address', () => {

@@ -24,6 +24,7 @@ mod bots;
 mod cards;
 mod check_backs;
 mod directory;
+mod drawn_views;
 mod follow_ups;
 mod inbox;
 mod kept;

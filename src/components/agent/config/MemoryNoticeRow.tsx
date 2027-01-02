@@ -16,8 +16,8 @@ export function MemoryNoticeRow() {
       something lasting about yourself, such as how you trade, and that bot's memory keeps them word
       for word, marked noticed. A message that looks pasted is left out. Nothing is kept from a chat
       that has read a web page, a file, an uploaded skill or a connector's answer, nor while the bot
-      uses a skill you uploaded. Each read is a model call billed like an answer, by the chat's
-      model or, while the quick model is on, by that one.
+      uses a skill you uploaded or holds something from a file you imported. Each read is a model
+      call billed like an answer, by the chat's model or, while the quick model is on, by that one.
     </SettingSwitchRow>
   )
 }

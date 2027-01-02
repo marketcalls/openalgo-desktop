@@ -53,15 +53,14 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 
 /// The web's words that would send the model to something the desktop does
 /// not have, and what it reads instead: the tool, the web's words (in its
-/// description once), ours. The web cites a page with `WebSources`, a
-/// component its `render_ui` has and the desktop's has not; its watches read
-/// a price every 15 seconds, and the desktop's read each one; its routines may
-/// run code and place orders on their own, and the desktop's do neither.
+/// description once), ours. The web's watches read a price every 15 seconds,
+/// and the desktop's read each one; its routines may run code and place orders
+/// on their own, and the desktop's do neither.
 const DESKTOP_WORDS: [(&str, &str, &str); 5] = [
     (
-        "show_data",
-        "go to render_ui, cited with WebSources.",
-        "go to render_ui, with the page cited in your answer.",
+        "call_mcp_tool",
+        "instead of reading\npage after page.",
+        "instead of reading\npage after page. It runs in SQLite: true and false are 1 and 0.",
     ),
     (
         "watch_price",
@@ -284,11 +283,10 @@ mod tests {
             assert_ne!(fixture["web_commit"], hunk.web_commit.as_str());
             let shipped = web(name).unwrap_or_else(|| panic!("no shipped spec for {}", name));
             assert!(shipped.description.contains(hunk.to.as_str()), "{}", name);
-            assert!(
-                !shipped.description.contains(hunk.from.as_str()),
-                "{}",
-                name
-            );
+            // A hunk that only adds keeps what it is added to.
+            let adds = hunk.to.contains(hunk.from.as_str());
+            let left = shipped.description.contains(hunk.from.as_str());
+            assert_eq!(left, adds, "{}", name);
             carried.push((name, hunk.web_commit.as_str()));
         }
         carried.dedup();
@@ -317,8 +315,7 @@ mod tests {
         assert_eq!(quote.required(), vec!["symbol", "exchange"]);
     }
 
-    /// The desktop's words stand where the web's were, once, and no tool is
-    /// told of a component only the web has.
+    /// The desktop's words stand where the web's were, once.
     #[test]
     fn the_desktops_words_replace_the_webs_once() {
         for (name, from, to) in DESKTOP_WORDS {
@@ -345,7 +342,7 @@ mod tests {
         }
         for (name, entry) in SPECS["tools"].as_object().into_iter().flatten() {
             let text = entry.to_string();
-            for theirs in ["WebSources", "routine_code", "on its own goes"] {
+            for theirs in ["routine_code", "on its own goes"] {
                 assert!(!text.contains(theirs), "{name}: {theirs}");
             }
         }

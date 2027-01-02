@@ -5,21 +5,24 @@
 //! waits as `held` until it is in its chat, and every step names the state it
 //! was read in, so it is written there once.
 
-use super::{maybe_moment, Options};
+use super::{maybe_moment, shown, Options};
 use crate::agent::also_send::deliver::DELIVERED;
 use crate::agent::also_send::SendTo;
-use crate::agent::conversations::store::stamp;
+use crate::agent::conversations::store::{stamp, Message};
 use crate::db::sqlite::migrations::add_column;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use crate::messaging::channels::ChannelName;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 
 /// The notice that makes a message of a chat an automation's report, which no
 /// model wrote there.
 pub const NOTICE: &str = "report";
+
+/// What an automation is called where its name is not known.
+pub const UNNAMED: &str = "An automation";
 
 /// The longest report and the longest question a run keeps.
 const REPORT_CHARS: usize = 8000;
@@ -204,6 +207,43 @@ pub fn sends_elsewhere(tx: &Connection, routine: i64) -> Result<()> {
         [routine],
     )?;
     Ok(())
+}
+
+/// The automation a message with these notices is a report of.
+pub fn named(notices: &Value) -> Option<&str> {
+    notice_of(notices).map(|notice| notice["routine"].as_str().unwrap_or_default())
+}
+
+fn notice_of(notices: &Value) -> Option<&Value> {
+    let mut notices = notices.as_array().into_iter().flatten();
+    notices.find(|notice| notice["type"] == NOTICE)
+}
+
+/// A message as the page shows it: a report with the question it asked.
+pub fn with_question(message: &Message) -> String {
+    let question = notice_of(&message.notices).and_then(|notice| notice["question"].as_str());
+    match question {
+        Some(question) => format!("{}\n\n{}", message.content, question),
+        None => message.content.clone(),
+    }
+}
+
+/// What marks a message from a file as the report of `routine`, which is on
+/// another computer: there is no run to open and no automation to go to.
+pub fn from_file(routine: &str, at: DateTime<Utc>) -> Value {
+    // The page takes one without a name for the bot's own words.
+    let routine = match routine.trim() {
+        "" => UNNAMED,
+        routine => routine,
+    };
+    json!({
+        "type": NOTICE,
+        "routine_id": null,
+        "routine": routine,
+        "run_id": null,
+        "run_chat": null,
+        "at": shown(Some(at)),
+    })
 }
 
 /// A report as its chat holds it.

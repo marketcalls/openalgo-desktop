@@ -7,13 +7,17 @@
 //! its summary and fresh start ([`long_chats`]), the configuration routes
 //! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
 //! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
-//! the external data routes ([`external`]), what the answers used
-//! ([`usage`]), and two desktop additions: the audit trail's read route
+//! the connectors ([`external`]) and signing in to one
+//! ([`connector_sign_in`]), what the answers used ([`usage`]), the Agent as a
+//! file ([`transfer`]), and two desktop additions: the audit trail's read route
 //! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
 //! for the approval card), and the reads a card in an answer makes
 //! ([`views`]).
 //! Every route needs the signed-in user and carries the session's CSRF token
-//! on writes, like every page route; none is public.
+//! on writes, like every page route. Two are public and have a credential of
+//! their own: where the browser comes back to from a connector's sign-in
+//! ([`connector_sign_in`]), and the server build's upload of a ChatGPT
+//! sign-in.
 //!
 //! The handlers read the request, call one service in `crate::agent` and
 //! shape the reply. Limits as the web: 240 requests a minute across the
@@ -29,15 +33,18 @@ pub mod chat;
 pub mod chatgpt;
 pub mod check_backs;
 pub mod config;
+pub mod connector_sign_in;
 pub mod conversations;
 pub mod external;
 pub mod follow_ups;
 pub mod inbox;
 pub mod levels;
 pub mod long_chats;
+pub mod media;
 pub mod orders;
 pub mod routines;
 pub mod skills;
+pub mod transfer;
 pub mod usage;
 pub mod views;
 pub mod voice;
@@ -76,11 +83,13 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(bot_journal::table());
     routes.extend(levels::table());
     routes.extend(skills::table());
+    routes.extend(transfer::table());
     routes.extend(config::table());
     routes.extend(chatgpt::table());
     routes.extend(websearch::table());
     routes.extend(voice::table());
     routes.extend(external::table());
+    routes.extend(connector_sign_in::table());
     routes.extend(usage::table());
     routes.extend(follow_ups::table());
     routes.extend(inbox::table());
@@ -140,6 +149,12 @@ fn chat_table() -> Vec<RouteSpec> {
         spec("/agent/api/view-data", Method::POST, || {
             post(views::read).layer(DefaultBodyLimit::max(views::MAX_BODY_BYTES))
         }),
+        spec("/agent/api/views/{id}/{view}/state", Method::PUT, || {
+            put(views::save_state).layer(DefaultBodyLimit::max(views::MAX_BODY_BYTES))
+        }),
+        spec("/agent/api/media/{chat}/{id}", Method::GET, || {
+            get(media::get_one)
+        }),
         spec("/agent/api/audit", Method::GET, || get(audit::list)),
         spec("/agent/api/orders/preview", Method::GET, || {
             get(orders::preview)
@@ -179,10 +194,15 @@ pub const STREAM: u8 = 1;
 pub const TEST: u8 = 2;
 /// The reads a card makes.
 pub const VIEWS: u8 = 3;
+/// What the trader picks in a view.
+pub const VIEW_STATE: u8 = 4;
+/// Reading a file for an import, and importing it.
+pub const TRANSFER: u8 = 5;
+/// The images, videos and sound of a chat.
+pub const MEDIA: u8 = 6;
 
 /// The signed-in caller of a route, counted against one of the Agent's
-/// rate limits first (`LIMIT`: [`API`], [`STREAM`], [`TEST`] or [`VIEWS`]).
-/// Match it as
+/// rate limits first (`LIMIT`: one of the seven above). Match it as
 /// `Caller(c): ApiCaller`.
 pub struct Caller<const LIMIT: u8>(pub crate::agent::chat::Caller);
 
@@ -194,6 +214,12 @@ pub type StreamCaller = Caller<STREAM>;
 pub type TestCaller = Caller<TEST>;
 /// The caller of a card's read (300 a minute).
 pub type ViewCaller = Caller<VIEWS>;
+/// The caller that keeps a view's picked values (60 a minute).
+pub type ViewStateCaller = Caller<VIEW_STATE>;
+/// The caller of an import or its review (20 a minute).
+pub type TransferCaller = Caller<TRANSFER>;
+/// The caller that loads a chat's media (600 a minute).
+pub type MediaCaller = Caller<MEDIA>;
 
 impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
     type Rejection = Response;
@@ -209,6 +235,9 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
             STREAM => Bucket::AgentStream,
             TEST => Bucket::AgentTest,
             VIEWS => Bucket::AgentViews,
+            VIEW_STATE => Bucket::AgentViewState,
+            TRANSFER => Bucket::AgentTransfer,
+            MEDIA => Bucket::AgentMedia,
             _ => Bucket::AgentApi,
         };
         let ip = source_of(&parts.extensions).ip();

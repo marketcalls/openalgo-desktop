@@ -1,0 +1,346 @@
+[
+  {
+    "name": "heading and text",
+    "markup": "root = Card([header, small, normal, large, heavy, big, rule, tail])\nheader = CardHeader(\"Funds at a glance\", \"As read from the broker\")\nsmall = TextContent(\"Small print: figures are delayed.\", \"small\")\nnormal = TextContent(\"Available cash is **Rs 1,25,000.50** after margin.\")\nlarge = TextContent(\"Large line\", \"large\")\nheavy = TextContent(\"Small and heavy\", \"small-heavy\")\nbig = TextContent(\"Large and heavy\", \"large-heavy\")\nrule = Separator(\"horizontal\", true)\ntail = TextContent(\"After the rule.\", \"default\")",
+    "shown": [
+      "Funds at a glance",
+      "As read from the broker",
+      "Small print: figures are delayed.",
+      "Available cash is",
+      "Rs 1,25,000.50",
+      "after margin.",
+      "Large line",
+      "Small and heavy",
+      "Large and heavy",
+      "After the rule."
+    ]
+  },
+  {
+    "name": "markdown in its three containers",
+    "markup": "root = Card([a, b, c])\na = MarkDownRenderer(\"## What changed\\n\\n- Premium fell\\n- Margin rose\\n\\n| Leg | Lots |\\n| --- | --- |\\n| CE | 2 |\", \"clear\")\nb = MarkDownRenderer(\"A *card* of markdown\", \"card\")\nc = MarkDownRenderer(\"A sunk note with `code`\", \"sunk\")",
+    "shown": [
+      "What changed",
+      "Premium fell",
+      "Margin rose",
+      "| Leg | Lots |\n| --- | --- |\n| CE | 2 |",
+      "A",
+      "card",
+      "of markdown",
+      "A sunk note with",
+      "code"
+    ]
+  },
+  {
+    "name": "every callout",
+    "markup": "$open = true\nroot = Card([a, b, c, d, e, f, g, h, i, j])\na = Callout(\"info\", \"Market opens at 09:15\", \"Pre-open ends at 09:08.\")\nb = Callout(\"warning\", \"Margin is low\", \"Only 12% is left.\")\nc = Callout(\"error\", \"Order refused\", \"The exchange said no.\")\nd = Callout(\"success\", \"All filled\", \"Three of three.\")\ne = Callout(\"neutral\", \"For your notes\", \"Nothing to do.\")\nf = TextCallout(\"neutral\", \"Plain note\", \"First of the text callouts.\")\ng = TextCallout(\"info\", \"Info note\", \"Second.\")\nh = TextCallout(\"warning\", \"Watch the expiry\", \"Third.\")\ni = TextCallout(\"success\", \"Hedged\", \"Fourth.\")\nj = TextCallout(\"danger\", \"Naked short\", \"Fifth.\")",
+    "shown": [
+      "Market opens at 09:15",
+      "Pre-open ends at 09:08.",
+      "Margin is low",
+      "Only 12% is left.",
+      "Order refused",
+      "The exchange said no.",
+      "All filled",
+      "Three of three.",
+      "For your notes",
+      "Nothing to do.",
+      "Plain note",
+      "First of the text callouts.",
+      "Info note",
+      "Second.",
+      "Watch the expiry",
+      "Third.",
+      "Hedged",
+      "Fourth.",
+      "Naked short",
+      "Fifth."
+    ]
+  },
+  {
+    "name": "a table of text and figures",
+    "markup": "root = Card([title, table])\ntitle = TextContent(\"Open positions\", \"large-heavy\")\ntable = Table([sym, qty, pnl, note])\nsym = Col(\"Symbol\", [\"NIFTY30DEC2624000CE\", \"RELIANCE\", \"SBIN\"], \"string\")\nqty = Col(\"Qty\", [65, -10, 0], \"number\")\npnl = Col(\"P&L\", [1234.5, -250.25, null], \"number\")\nnote = Col(\"Note\", [\"hedge\", \"intraday\"])",
+    "shown": [
+      "Open positions",
+      "Symbol",
+      "Qty",
+      "P&L",
+      "Note",
+      "NIFTY30DEC2624000CE",
+      "65",
+      "1234.5",
+      "hedge",
+      "RELIANCE",
+      "-10",
+      "-250.25",
+      "intraday",
+      "SBIN",
+      "0"
+    ]
+  },
+  {
+    "name": "a table whose columns are named apart",
+    "markup": "data = {names: [\"CE\", \"PE\"], oi: [120500, 98000]}\nroot = Card([table])\ntable = Table([Col(\"Side\", data.names), Col(\"Open interest\", data.oi, \"number\")])",
+    "shown": [
+      "Side",
+      "Open interest",
+      "CE",
+      "120500",
+      "PE",
+      "98000"
+    ]
+  },
+  {
+    "name": "bars, grouped",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Day profit by symbol\")\nchart = BarChart([\"RELIANCE\", \"SBIN\", \"INFY\"], [a, b], \"grouped\", \"Symbol\", \"Rupees\")\na = Series(\"Realised\", [1200, -340.5, 90])\nb = Series(\"Unrealised\", [300, 150, -75])",
+    "shown": [
+      "Day profit by symbol"
+    ],
+    "chart": true
+  },
+  {
+    "name": "bars, stacked",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Day profit by symbol\")\nchart = BarChart([\"RELIANCE\", \"SBIN\", \"INFY\"], [a, b], \"stacked\", \"Symbol\", \"Rupees\")\na = Series(\"Realised\", [1200, -340.5, 90])\nb = Series(\"Unrealised\", [300, 150, -75])",
+    "shown": [
+      "Day profit by symbol"
+    ],
+    "chart": true
+  },
+  {
+    "name": "bars on their side, grouped",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Day profit by symbol\")\nchart = HorizontalBarChart([\"RELIANCE\", \"SBIN\", \"INFY\"], [a, b], \"grouped\", \"Symbol\", \"Rupees\")\na = Series(\"Realised\", [1200, -340.5, 90])\nb = Series(\"Unrealised\", [300, 150, -75])",
+    "shown": [
+      "Day profit by symbol"
+    ],
+    "chart": true
+  },
+  {
+    "name": "bars on their side, stacked",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Day profit by symbol\")\nchart = HorizontalBarChart([\"RELIANCE\", \"SBIN\", \"INFY\"], [a, b], \"stacked\", \"Symbol\", \"Rupees\")\na = Series(\"Realised\", [1200, -340.5, 90])\nb = Series(\"Unrealised\", [300, 150, -75])",
+    "shown": [
+      "Day profit by symbol"
+    ],
+    "chart": true
+  },
+  {
+    "name": "lines, linear",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Profit through the week\")\nchart = LineChart([\"Mon\", \"Tue\", \"Wed\", \"Thu\"], [Series(\"Total\", [10, 25.5, -18, 40])], \"linear\", \"Day\", \"Thousands\")",
+    "shown": [
+      "Profit through the week"
+    ],
+    "chart": true
+  },
+  {
+    "name": "lines, natural",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Profit through the week\")\nchart = LineChart([\"Mon\", \"Tue\", \"Wed\", \"Thu\"], [Series(\"Total\", [10, 25.5, -18, 40])], \"natural\", \"Day\", \"Thousands\")",
+    "shown": [
+      "Profit through the week"
+    ],
+    "chart": true
+  },
+  {
+    "name": "lines, step",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Profit through the week\")\nchart = LineChart([\"Mon\", \"Tue\", \"Wed\", \"Thu\"], [Series(\"Total\", [10, 25.5, -18, 40])], \"step\", \"Day\", \"Thousands\")",
+    "shown": [
+      "Profit through the week"
+    ],
+    "chart": true
+  },
+  {
+    "name": "areas, linear",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Profit through the week\")\nchart = AreaChart([\"Mon\", \"Tue\", \"Wed\", \"Thu\"], [Series(\"Total\", [10, 25.5, -18, 40])], \"linear\", \"Day\", \"Thousands\")",
+    "shown": [
+      "Profit through the week"
+    ],
+    "chart": true
+  },
+  {
+    "name": "areas, natural",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Profit through the week\")\nchart = AreaChart([\"Mon\", \"Tue\", \"Wed\", \"Thu\"], [Series(\"Total\", [10, 25.5, -18, 40])], \"natural\", \"Day\", \"Thousands\")",
+    "shown": [
+      "Profit through the week"
+    ],
+    "chart": true
+  },
+  {
+    "name": "areas, step",
+    "markup": "root = Card([title, chart])\ntitle = TextContent(\"Profit through the week\")\nchart = AreaChart([\"Mon\", \"Tue\", \"Wed\", \"Thu\"], [Series(\"Total\", [10, 25.5, -18, 40])], \"step\", \"Day\", \"Thousands\")",
+    "shown": [
+      "Profit through the week"
+    ],
+    "chart": true
+  },
+  {
+    "name": "a pie: pie",
+    "markup": "root = Card([title, pie])\ntitle = TextContent(\"Where the money is\")\npie = PieChart([\"Equity\", \"Options\", \"Cash\"], [50.5, 20, 29.5], \"pie\")",
+    "shown": [
+      "Where the money is",
+      "Equity",
+      "50.5%",
+      "Cash",
+      "29.5%",
+      "Options",
+      "20.0%"
+    ],
+    "chart": true
+  },
+  {
+    "name": "a pie: donut",
+    "markup": "root = Card([title, pie])\ntitle = TextContent(\"Where the money is\")\npie = PieChart([\"Equity\", \"Options\", \"Cash\"], [50.5, 20, 29.5], \"donut\")",
+    "shown": [
+      "Where the money is",
+      "Equity",
+      "50.5%",
+      "Cash",
+      "29.5%",
+      "Options",
+      "20.0%"
+    ],
+    "chart": true
+  },
+  {
+    "name": "a pie: pie, semiCircular",
+    "markup": "root = Card([title, pie])\ntitle = TextContent(\"Where the money is\")\npie = PieChart([\"Equity\", \"Options\", \"Cash\"], [50.5, 20, 29.5], \"pie\", \"semiCircular\")",
+    "shown": [
+      "Where the money is",
+      "Equity",
+      "50.5%",
+      "Cash",
+      "29.5%",
+      "Options",
+      "20.0%"
+    ],
+    "chart": true
+  },
+  {
+    "name": "a pie: donut, circular",
+    "markup": "root = Card([title, pie])\ntitle = TextContent(\"Where the money is\")\npie = PieChart([\"Equity\", \"Options\", \"Cash\"], [50.5, 20, 29.5], \"donut\", \"circular\")",
+    "shown": [
+      "Where the money is",
+      "Equity",
+      "50.5%",
+      "Cash",
+      "29.5%",
+      "Options",
+      "20.0%"
+    ],
+    "chart": true
+  },
+  {
+    "name": "slices on their own",
+    "markup": "root = Card([TextContent(\"Shares of the book\"), pie])\npie = PieChart([Slice(\"Equity\", 60), Slice(\"Cash\", 40)])",
+    "shown": [
+      "Shares of the book"
+    ],
+    "chart": true
+  },
+  {
+    "name": "tags",
+    "markup": "root = Card([tags, one])\ntags = TagBlock([\"NSE\", \"F&O\", \"Near month\"])\none = Tag(\"Expiry today\", \"calendar\", \"sm\", \"warning\")",
+    "shown": [
+      "NSE",
+      "F&O",
+      "Near month",
+      "Expiry today"
+    ]
+  },
+  {
+    "name": "a numbered list",
+    "markup": "root = Card([list])\nlist = ListBlock([a, b, c])\na = ListItem(\"Check the margin\", \"Before the order, not after.\")\nb = ListItem(\"Place the hedge first\")\nc = ListItem(\"Then the short leg\", \"One lot at a time.\")",
+    "shown": [
+      "1",
+      "Check the margin",
+      "Before the order, not after.",
+      "2",
+      "Place the hedge first",
+      "3",
+      "Then the short leg",
+      "One lot at a time."
+    ]
+  },
+  {
+    "name": "a list with a picture and a link it may not have",
+    "markup": "root = Card([list])\nlist = ListBlock([item], \"image\")\nitem = ListItem(\"Funds\", \"Available\", {src: \"/x.png\", alt: \"x\"}, \"Open\", Action([@OpenUrl(\"javascript:alert(1)\")]))",
+    "shown": [
+      "1",
+      "Funds",
+      "Available"
+    ]
+  },
+  {
+    "name": "folding sections",
+    "markup": "root = Card([head, sections])\nhead = CardHeader(\"Weekly review\")\nsections = SectionBlock([one, two], true)\none = SectionItem(\"wins\", \"What went well\", [TextContent(\"Two clean trades.\"), TagBlock([\"disciplined\"])])\ntwo = SectionItem(\"losses\", \"What did not\", [Callout(\"warning\", \"Late exit\", \"The stop was moved.\"), ListBlock([ListItem(\"Do not move the stop\")])])",
+    "shown": [
+      "Weekly review",
+      "What went well",
+      "Two clean trades.",
+      "disciplined",
+      "What did not"
+    ]
+  },
+  {
+    "name": "sections that do not fold",
+    "markup": "root = Card([head, sections])\nhead = CardHeader(\"Weekly review\")\nsections = SectionBlock([one, two], false)\none = SectionItem(\"wins\", \"What went well\", [TextContent(\"Two clean trades.\"), TagBlock([\"disciplined\"])])\ntwo = SectionItem(\"losses\", \"What did not\", [Callout(\"warning\", \"Late exit\", \"The stop was moved.\"), ListBlock([ListItem(\"Do not move the stop\")])])",
+    "shown": [
+      "Weekly review",
+      "What went well",
+      "Two clean trades.",
+      "disciplined",
+      "What did not",
+      "Late exit",
+      "The stop was moved.",
+      "1",
+      "Do not move the stop"
+    ]
+  },
+  {
+    "name": "a program cut short",
+    "markup": "root = Card([title, table, note])\ntitle = TextContent(\"Cut short\")\ntable = Table([Col(\"Symbol\", [\"SBIN\", \"INFY\"])])\nnote = TextContent(\"This sentence never",
+    "shown": [
+      "Cut short",
+      "Symbol",
+      "SBIN",
+      "INFY",
+      "This sentence never"
+    ],
+    "partial": true
+  },
+  {
+    "name": "one part the version never had",
+    "markup": "root = Card([title, cards])\ntitle = TextContent(\"Kept\")\ncards = Carousel([[TextContent(\"Inside the carousel\")]])",
+    "shown": [
+      "Kept"
+    ],
+    "partial": true
+  },
+  {
+    "name": "a root that is not a card",
+    "markup": "root = Table([Col(\"Symbol\", [\"SBIN\"]), Col(\"LTP\", [612.35], \"number\")])",
+    "shown": [
+      "Symbol",
+      "LTP",
+      "SBIN",
+      "612.35"
+    ]
+  },
+  {
+    "name": "text that looks like markup",
+    "markup": "root = Card([a, b, c])\na = TextContent(\"<script>window.ran = 1</script> and <b>bold</b>\")\nb = MarkDownRenderer(\"<img src=x onerror=\\\"window.ran = 1\\\"> after\")\nc = MarkDownRenderer(\"[press](javascript:window.ran=1) and [go](data:text/html,x)\")",
+    "shown": [
+      "<script>window.ran = 1</script> and <b>bold</b>",
+      "<img src=x onerror=\"window.ran = 1\">",
+      "after",
+      "press",
+      "and",
+      "go"
+    ]
+  },
+  {
+    "name": "two cards of one answer, stored end to end",
+    "markup": "root = Card([note])\nnote = TextContent(\"First card\")root = Card([note])\nnote = TextContent(\"Second card\")",
+    "shown": [
+      "First card",
+      "Second card"
+    ],
+    "joined": true
+  }
+]

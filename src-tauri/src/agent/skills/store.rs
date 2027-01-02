@@ -127,6 +127,15 @@ pub fn get(conn: &Connection, name: &str) -> Result<Option<Uploaded>> {
 /// Add a skill, off for every bot; false when one has its name.
 pub fn add(conn: &Connection, pack: &Pack, now: DateTime<Utc>) -> Result<bool> {
     let tx = write_transaction(conn)?;
+    let added = add_in(&tx, pack, now)?;
+    if added {
+        tx.commit()?;
+    }
+    Ok(added)
+}
+
+/// [`add`] in an open transaction.
+pub fn add_in(tx: &Connection, pack: &Pack, now: DateTime<Utc>) -> Result<bool> {
     let added = tx.execute(
         "INSERT OR IGNORE INTO ag_uploaded_skill
              (name, description, files, sha256, size, uploaded_at)
@@ -143,8 +152,7 @@ pub fn add(conn: &Connection, pack: &Pack, now: DateTime<Utc>) -> Result<bool> {
     if added == 0 {
         return Ok(false);
     }
-    bots::store::move_skill(&tx, &pack.name, None, now)?;
-    tx.commit()?;
+    bots::store::move_skill(tx, &pack.name, None, now)?;
     Ok(true)
 }
 

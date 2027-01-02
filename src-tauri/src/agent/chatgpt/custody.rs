@@ -66,6 +66,13 @@ impl Began {
     pub fn is_current(self, app: &AppState) -> bool {
         self.epoch == app.security.credentials_epoch()
     }
+
+    /// Run `save` only while the login it began under is the app's, holding
+    /// the lock every sign-out, lock and change of the login holds. `save`
+    /// asks [`Self::is_current`] last, before it commits.
+    pub fn save<T>(self, app: &AppState, save: impl FnOnce() -> T) -> Option<T> {
+        app.security.while_generation(self.login, save)
+    }
 }
 
 pub struct Custody {
@@ -150,10 +157,7 @@ impl Custody {
     async fn write(self: &Arc<Self>, app: &Arc<AppState>, began: Began, record: Record) -> bool {
         let me = self.clone();
         let saved = app.blocking(move |c| {
-            let saved = c
-                .security
-                .while_generation(began.login, || record::save(c, &record))
-                .unwrap_or(false);
+            let saved = began.save(c, || record::save(c, &record)).unwrap_or(false);
             if saved {
                 *me.unsaved.lock() = None;
             }

@@ -72,6 +72,17 @@ impl TurnOrigin {
         }
     }
 
+    /// What a file says started an answer; none where it says nothing, which
+    /// makes the message the trader's own. SECURITY: a word this version does
+    /// not know (the web's code runs, or a kind that comes later) is still
+    /// nobody's words, so it counts as a routine's.
+    pub fn of_file(said: Option<&Value>) -> Option<TurnOrigin> {
+        let said = said.filter(|said| !said.is_null())?;
+        let known = [TurnOrigin::CheckBack, TurnOrigin::Watch];
+        let known = known.into_iter().find(|origin| said == origin.as_str());
+        Some(known.unwrap_or(TurnOrigin::Routine))
+    }
+
     /// Who used what the answer cost (the web's `ORIGIN_SOURCES`).
     pub fn used_by(self) -> UsedBy {
         match self {

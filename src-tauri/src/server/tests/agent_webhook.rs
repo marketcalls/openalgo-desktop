@@ -381,6 +381,28 @@ async fn replacing_the_address_ends_the_old_one_and_what_it_started() {
     assert_eq!(s, StatusCode::ACCEPTED);
 }
 
+/// An account reset is for when somebody else got in: every address ends,
+/// and what one of them started.
+#[tokio::test]
+async fn an_account_reset_ends_every_address_and_what_it_started() {
+    let d = desk().await;
+    d.calls(&d.path, json!({"n": 1})).await;
+    crate::services::auth_service::AuthService::reset_account_everywhere(d.h.ctx())
+        .await
+        .unwrap();
+    let run = d.runs().remove(0);
+    assert_eq!(run.status, "skipped");
+    let left: i64 = d
+        .conn()
+        .query_row("SELECT COUNT(webhook_hash) FROM ag_routine", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+    let (s, _) = d.calls(&d.path, json!({"n": 2})).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
 #[tokio::test]
 async fn only_one_a_webhook_starts_has_an_address() {
     let d = desk_with(json!({"trigger": "event", "event": {"on": "order_filled"}})).await;

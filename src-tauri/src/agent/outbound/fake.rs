@@ -19,6 +19,8 @@ pub struct Answer {
     pub body: String,
     /// Wait this long before answering.
     pub delay: Duration,
+    /// Further header lines.
+    pub headers: Vec<(&'static str, String)>,
 }
 
 impl Answer {
@@ -28,6 +30,7 @@ impl Answer {
             content_type: "application/json",
             body: body.to_string(),
             delay: Duration::ZERO,
+            headers: Vec::new(),
         }
     }
 
@@ -37,7 +40,18 @@ impl Answer {
             content_type,
             body: body.into(),
             delay: Duration::ZERO,
+            headers: Vec::new(),
         }
+    }
+
+    /// The request is read and the connection closed without an answer.
+    pub fn none() -> Answer {
+        Answer::text(0, "", "")
+    }
+
+    pub fn with(mut self, name: &'static str, value: impl Into<String>) -> Answer {
+        self.headers.push((name, value.into()));
+        self
     }
 
     pub fn after(mut self, delay: Duration) -> Answer {
@@ -205,11 +219,20 @@ async fn serve(mut sock: TcpStream, scripts: Scripts, seen: Arc<Mutex<Vec<Seen>>
     if !answer.delay.is_zero() {
         tokio::time::sleep(answer.delay).await;
     }
+    if answer.status == 0 {
+        return;
+    }
+    let more: String = answer
+        .headers
+        .iter()
+        .map(|(name, value)| format!("{}: {}\r\n", name, value))
+        .collect();
     let head = format!(
-        "HTTP/1.1 {} X\r\nContent-Type: {}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+        "HTTP/1.1 {} X\r\nContent-Type: {}\r\nConnection: close\r\nContent-Length: {}\r\n{}\r\n",
         answer.status,
         answer.content_type,
-        answer.body.len()
+        answer.body.len(),
+        more
     );
     let _ = sock.write_all(head.as_bytes()).await;
     let _ = sock.write_all(answer.body.as_bytes()).await;

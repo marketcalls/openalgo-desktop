@@ -7,6 +7,7 @@
 //! - [`modules`]: the reviewed ones that ship with the app (NSE India's two).
 //! - [`store`]: the trader's own, and what is saved about every one.
 //! - [`registry`]: both joined, and what each tool may be used for.
+//! - [`permissions`]: what the trader lets a tool do without asking.
 //! - [`tool_names`]: the names no connector may offer.
 //!
 //! Reaching one:
@@ -15,34 +16,47 @@
 //! - [`client`]: its session, retry, deadline, circuit breaker and tool-list
 //!   cache, over [`transport`] and [`wire`]; [`errors`] has the failures and
 //!   their trader sentences.
+//! - [`oauth`]: signing in to one at its service.
 //! - [`taint`]: the arguments sent, built from the trader's own words.
+//! - `agent::views::connector`: a view's read of one.
 //!
 //! What is shown:
+//! - [`catalogue`]: what the Agent is told of a tool; [`saved_tools`]: the
+//!   same words saved for the page, where the trader allows them.
 //! - [`manage`] and [`adding`]: the settings page's operations, answered by
 //!   `server::routes::agent::external`.
+//! - [`imported`]: one that came in a file, saved off.
 //! - [`server_info`]: what a server says about itself, cleaned.
 //! - [`prompt`]: the EXTERNAL DATA prompt section.
 //!
 //! The model reaches connectors through two tools (`agent::tools::mcp`).
 //! [`ExternalData`], owned by the Agent, holds one client per connector,
-//! the cache of long answers being paged, and the connectors as last read,
+//! the cache of long answers being paged, what the views of the chats were
+//! answered ([`view_reads`]), and the connectors as last read,
 //! which every write to them clears: a turn is built on the runtime, where
 //! it may not wait for the database.
 
 pub mod adding;
 pub mod address;
+pub mod catalogue;
 pub mod client;
 pub mod errors;
 pub mod headers;
+pub mod imported;
+pub mod listing;
 pub mod manage;
 pub mod modules;
+pub mod oauth;
+pub mod permissions;
 pub mod prompt;
 pub mod registry;
+pub mod saved_tools;
 pub mod server_info;
 pub mod store;
 pub mod taint;
 pub mod tool_names;
 pub mod transport;
+pub mod view_reads;
 pub mod wire;
 
 #[cfg(test)]
@@ -51,18 +65,23 @@ pub(crate) mod testing;
 mod tests;
 
 use crate::agent::contract::tool::{BotScope, Surface};
+use crate::agent::providers::egress::{Lookup, SystemLookup};
 use crate::cache::TtlCache;
 use crate::state::AppState;
 use client::McpClient;
-use errors::McpError;
+use errors::{Kind, McpError};
 use headers::Credentials;
+use oauth::flow::Flows;
+use oauth::tokens::{self, Renewals};
 use parking_lot::{Mutex, RwLock};
 use registry::{Connector, McpServerSpec};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use store::Keys;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use transport::{Clock, HttpTransport, SystemClock, Transport};
+use view_reads::ViewReads;
 
 /// How long a full answer is kept for paging (the web's
 /// `RESULT_CACHE_TTL_S`), and the most characters kept at once
@@ -136,14 +155,26 @@ impl Answers {
     }
 }
 
+/// The queries over kept answers that run at the same time.
+const AT_ONCE: usize = 2;
+
 /// The connectors' clients and the answers being paged.
 pub struct ExternalData {
     /// The connectors as last read: one entry, `None` never kept.
     saved: TtlCache<(), Option<Arc<Vec<Connector>>>>,
     clients: Mutex<HashMap<String, Arc<McpClient>>>,
     answers: Mutex<Answers>,
+    /// What the views of the chats were answered.
+    views: ViewReads,
+    /// The queries over kept answers that run ([`AT_ONCE`]).
+    queries: Arc<Semaphore>,
+    /// The sign-ins in the browser that wait, and the renewals that run.
+    sign_ins: Flows,
+    renewals: Renewals,
     dialer: RwLock<Dialer>,
     clock: RwLock<Arc<dyn Clock>>,
+    /// Looks up the servers a sign-in names.
+    lookup: RwLock<Arc<dyn Lookup>>,
     /// Stand-in connectors in place of the saved ones.
     #[cfg(test)]
     fixed: RwLock<Option<Vec<Connector>>>,
@@ -165,8 +196,13 @@ impl Default for ExternalData {
             saved: TtlCache::new(1, SAVED_TTL),
             clients: Mutex::new(HashMap::new()),
             answers: Mutex::new(Answers::default()),
+            views: view_reads::view_reads(),
+            queries: Arc::new(Semaphore::new(AT_ONCE)),
+            sign_ins: Flows::default(),
+            renewals: Renewals::default(),
             dialer: RwLock::new(Arc::new(http) as Dialer),
             clock: RwLock::new(Arc::new(SystemClock::default()) as Arc<dyn Clock>),
+            lookup: RwLock::new(Arc::new(SystemLookup)),
             #[cfg(test)]
             fixed: RwLock::new(None),
         }
@@ -205,9 +241,16 @@ impl ExternalData {
     }
 
     /// The saved connectors changed, or the keys were locked: read them
-    /// again. Called after the write is committed.
+    /// again, and keep nothing a view was answered. Called after the write is
+    /// committed.
     pub fn reload(&self) {
         self.saved.clear();
+        self.views.clear();
+    }
+
+    /// What the views of the chats were answered.
+    pub fn view_reads(&self) -> &ViewReads {
+        &self.views
     }
 
     /// The connector saved under exactly `key`.
@@ -237,6 +280,51 @@ impl ExternalData {
         servers
     }
 
+    /// The sign-ins in the browser that wait for the trader.
+    pub fn sign_ins(&self) -> &Flows {
+        &self.sign_ins
+    }
+
+    pub fn lookup(&self) -> Arc<dyn Lookup> {
+        self.lookup.read().clone()
+    }
+
+    /// Look names up another way (a test's).
+    #[cfg(test)]
+    pub fn look_up_with(&self, lookup: Arc<dyn Lookup>) {
+        *self.lookup.write() = lookup;
+    }
+
+    pub fn renewals(&self) -> &Renewals {
+        &self.renewals
+    }
+
+    /// Ask a connector's server something it may be asked twice. When it
+    /// turns the access of the connector's sign-in away, it is asked once
+    /// more with renewed access. A request the trader approved goes out
+    /// through [`ExternalData::open`] alone: it is sent one time.
+    pub async fn ask<T, F>(
+        &self,
+        app: &Arc<AppState>,
+        spec: &Arc<McpServerSpec>,
+        ask: impl Fn(Arc<McpClient>, Arc<Credentials>) -> F,
+    ) -> Result<T, McpError>
+    where
+        F: std::future::Future<Output = Result<T, McpError>>,
+    {
+        let (client, sent) = self.open(app, spec).await?;
+        let sent = Arc::new(sent);
+        let answered = ask(client, sent.clone()).await;
+        let turned_away =
+            matches!(&answered, Err(e) if matches!(e.kind, Kind::Refused { status: 401, .. }));
+        let Some(access) = sent.access().filter(|_| turned_away) else {
+            return answered;
+        };
+        tokens::turned_away(app, spec, access).await?;
+        let (client, sent) = self.open(app, spec).await?;
+        ask(client, Arc::new(sent)).await
+    }
+
     /// The client and header values for one operation of a turn. Refused
     /// when the connector saved now is not the one the turn began with, or
     /// is off, so a turn never sends anything to a connector the trader has
@@ -258,6 +346,10 @@ impl ExternalData {
             })
             .await
             .unwrap_or_else(|_| Err(errors::key_unreadable(spec)))?;
+        let credentials = match spec.signs_in {
+            true => credentials.with_access(tokens::access(app, spec).await?),
+            false => credentials,
+        };
         let client = self
             .client(spec)
             .ok_or_else(|| errors::unreachable(spec, "no transport"))?;
@@ -295,15 +387,22 @@ impl ExternalData {
         clients.get(&spec.key).filter(|c| c.spec == *spec).cloned()
     }
 
-    /// Drop a deleted connector's client.
+    /// Drop a deleted connector's client, and a sign-in to it that waits.
     pub fn forget(&self, key: &str) {
         self.clients.lock().remove(key);
+        self.sign_ins.forget(key);
     }
 
     /// A full answer kept for paging.
     pub fn answer(&self, key: &str) -> Option<Arc<String>> {
         let now = self.clock.read().now();
         self.answers.lock().get(key, now)
+    }
+
+    /// A place among the queries over kept answers, free again once dropped.
+    pub async fn querying(&self) -> Option<OwnedSemaphorePermit> {
+        // The places are never closed, so this only waits.
+        self.queries.clone().acquire_owned().await.ok()
     }
 
     /// Keep a full answer for paging.
@@ -315,6 +414,9 @@ impl ExternalData {
 
 /// The header values a connector sends as it is saved now. Reads the
 /// database.
+///
+/// The access of a sign-in is not among them: it may have to be renewed
+/// first ([`ExternalData::open`]).
 pub fn credentials_for(app: &AppState, spec: &McpServerSpec) -> Result<Credentials, McpError> {
     if spec.header_names.is_empty() {
         return Ok(Credentials::default());

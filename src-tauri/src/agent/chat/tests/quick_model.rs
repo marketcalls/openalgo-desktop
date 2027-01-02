@@ -5,6 +5,7 @@
 //! it cannot.
 
 use super::bots::{change, made, prompt_of, tools_of};
+use super::drawn_views::WITH_DIRECTORY;
 use super::follow_ups::asked;
 use super::live::{asked_until_words, chat_of, held, idle, order};
 use super::*;
@@ -122,6 +123,42 @@ async fn a_short_question_is_answered_by_the_quick_model_which_has_no_order_tool
     assert_eq!(last_sent(&h), (CHOSEN.into(), true, json!("high")));
     let prompt = h.fake.sent()[1]["messages"][0]["content"].to_string();
     assert!(!prompt.contains("quick model"));
+}
+
+/// As on the web, it is the order tools a quick answer has none of; what only
+/// draws stays, and its view is checked and kept like any other.
+#[tokio::test]
+async fn the_quick_model_may_draw_a_view() {
+    let h = with_quick(vec![]).await;
+    h.ctx().agent.set_toolkits(WITH_DIRECTORY);
+    let program = json!({"markup": "root = Col([t])\nt = Title(\"Covered call\")"});
+    h.fake
+        .push(Reply::Calls(vec![("c1", "render_ui", program.to_string())]));
+    let f = ask(&h, None, "What is a covered call?", Reply::Text(vec!["A."])).await;
+    assert_eq!(
+        types(&f),
+        [
+            "quick_model",
+            "start",
+            "usage",
+            "tool_start",
+            "tool_end",
+            "ui",
+            "token",
+            "usage",
+            "done"
+        ]
+    );
+    assert_eq!(h.fake.sent()[0]["model"], QUICK);
+    let tools = tools_of(&h, 0);
+    for (tool, offered) in [
+        ("render_ui", true),
+        ("read_ui_guide", true),
+        ("show_data", true),
+        ("place_order", false),
+    ] {
+        assert_eq!(tools.iter().any(|t| t == tool), offered, "{}", tool);
+    }
 }
 
 /// A model can name any tool; the run has only those it was built with.

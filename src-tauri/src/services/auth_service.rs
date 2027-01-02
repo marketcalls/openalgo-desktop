@@ -752,6 +752,7 @@ impl AuthService {
                 conn.execute("DELETE FROM pending_oauth", [])?;
                 crate::mcp::store::revoke_all(&conn, now)?;
                 Self::rotate_webhook_secrets(&conn)?;
+                crate::agent::routines::webhooks::forget_all(&conn, now)?;
                 crate::flow::store::reset_credentials(&conn)?;
                 conn.execute("DELETE FROM telegram_users", [])?;
                 conn.execute(
@@ -762,6 +763,7 @@ impl AuthService {
                 crate::messaging::whatsapp::db::clear_session(&conn)?;
                 crate::db::sqlite::tunnel::forget_authtoken(&conn)?;
                 crate::agent::models::secrets::wipe(&conn)?;
+                crate::agent::media::store::forget_all(&conn)?;
                 crate::messaging::channels::store::drop_secrets(&conn)?;
                 // Every device, request and signing key goes; device
                 // sign-in is off again.
@@ -783,6 +785,7 @@ impl AuthService {
         // No copy of the old account may outlive it in the data folder's
         // update backups (REL-02 security review).
         crate::db::upgrade::purge_backups(&state.data_dir, "Account reset");
+        state.agent.media().forget_all(state);
         // The stored broker sessions are gone, so nothing is left to revoke.
         crate::services::broker_auth_service::BrokerAuthService::clear_pending_revoke(state);
         // The account and its keys are gone: the keys are locked, every

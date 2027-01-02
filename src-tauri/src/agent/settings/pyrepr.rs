@@ -79,11 +79,17 @@ pub fn repr_str(s: &str) -> String {
     out
 }
 
-/// Characters Python's `repr` escapes beyond ASCII controls: the C1
-/// controls, the line and paragraph separators and the other format
-/// characters a reader cannot see.
+/// Characters Python's `repr` escapes beyond ASCII controls, as a reader
+/// cannot see them or tell them from a space: the C1 controls, every space
+/// but the plain one, the line and paragraph separators, the format
+/// characters (those that turn the reading direction among them) and the
+/// private ones.
 fn is_unprintable(c: char) -> bool {
-    matches!(c as u32, 0x80..=0xa0 | 0xad | 0x2028 | 0x2029 | 0x200b..=0x200f | 0xfeff)
+    matches!(c as u32,
+        0x80..=0xa0 | 0xad | 0x600..=0x605 | 0x61c | 0x6dd | 0x70f | 0x890..=0x891 | 0x8e2
+        | 0x1680 | 0x180e | 0x2000..=0x200f | 0x2028..=0x202f | 0x205f..=0x206f | 0x3000
+        | 0xe000..=0xf8ff | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f
+        | 0x1bca0..=0x1bca3 | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f | 0xf0000..)
 }
 
 /// Python's `repr(float)`: the shortest digits that round-trip, fixed
@@ -142,6 +148,8 @@ mod tests {
             (json!("ten"), "'ten'"),
             (json!("it's"), "\"it's\""),
             (json!("a\nb"), "'a\\nb'"),
+            (json!("a\u{202e}b\u{3000}"), "'a\\u202eb\\u3000'"),
+            (json!("\u{e0041}\u{a0}"), "'\\U000e0041\\xa0'"),
             (json!(5), "5"),
             (json!(5.5), "5.5"),
             (json!(5.0), "5.0"),

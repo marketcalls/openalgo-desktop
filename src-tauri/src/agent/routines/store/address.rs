@@ -30,6 +30,19 @@ pub fn set(tx: &Connection, routine: i64, digest: &str) -> Result<()> {
     Ok(())
 }
 
+/// Take every address away; the automations that had one, each with whose it
+/// is.
+pub fn take_all(tx: &Connection) -> Result<Vec<(i64, String)>> {
+    let taken = tx
+        .prepare(
+            "UPDATE ag_routine SET webhook_hash = NULL WHERE webhook_hash IS NOT NULL
+             RETURNING id, user_id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(taken)
+}
+
 /// The automation whose address has this digest, and whose it is.
 pub fn opens(conn: &Connection, digest: &str) -> Result<Option<(i64, String)>> {
     let sql = "SELECT id, user_id, webhook_hash FROM ag_routine WHERE webhook_hash = ?1";

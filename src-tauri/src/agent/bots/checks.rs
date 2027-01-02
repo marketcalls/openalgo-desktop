@@ -11,9 +11,9 @@ use crate::error::Result;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 
-const NAME_CHARS: usize = 80;
-const DESCRIPTION_CHARS: usize = 300;
-const INSTRUCTIONS_CHARS: usize = 6000;
+pub const NAME_CHARS: usize = 80;
+pub const DESCRIPTION_CHARS: usize = 300;
+pub const INSTRUCTIONS_CHARS: usize = 6000;
 const COLOR_CHARS: usize = 20;
 
 const FACE_COLORS: &[&str] = &["white", "black"];
@@ -149,6 +149,16 @@ pub fn set(
         .and_then(|()| model_id.map(|id| bot.model_id = id))
         .and_then(|()| skills.map(|on| bot.skills = on))
         .and_then(|()| reach(bot, values, known)))
+}
+
+/// A new bot with the words and the look `values` names, and nothing else of
+/// them: it may not trade, and it reaches every tool until its lists are set.
+pub fn described(values: &Map<String, Value>) -> Checked<Bot> {
+    let mut bot = Bot::blank();
+    words(&mut bot, values)?;
+    Some(bot)
+        .filter(|bot| !bot.name.is_empty())
+        .ok_or_else(|| "name is required".to_string())
 }
 
 /// The words and the look.

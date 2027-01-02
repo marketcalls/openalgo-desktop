@@ -296,7 +296,7 @@ This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4
   - An Inbox for what needs the trader, and reports to the alert channels.
   - Talk to your bots from Telegram, WhatsApp, Slack and Discord (#2887).
   - Usage by source and by bot, with a weekly report (#2885).
-- **More:** export and import everything; a backtesting skill; the /charts panel runs the default agent.
+- **More:** export and import everything (built, [web-sync/move-2027-01-01.md](web-sync/move-2027-01-01.md); automations in a file follow with the automations); a backtesting skill; the /charts panel runs the default agent.
 
 #### Part 3: engines
 

@@ -15,6 +15,9 @@
 //!   compute, on `oa_core`, with the web's registry and refusals.
 //! - `data/`: what a turn's tools read, kept by name, and the views
 //!   `show_data` draws of it.
+//! - `openui/`: what a view the model wrote may hold, read and checked
+//!   before `render_ui` draws it; `views/`: the reads such a view makes, and
+//!   what the trader picked in it.
 //! - `prompts/`: the system prompt, its sections and the untrusted-text
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
@@ -54,6 +57,8 @@
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
 //!   trader's own) and the EXTERNAL DATA prompt section.
+//! - `media/`: the images, videos and sound a connector made, kept with their
+//!   chat (migration `136_agent_media`).
 //! - `skills/`: the authoring guidance the Agent reads on demand and the
 //!   SKILLS prompt section.
 //! - `settings/`, `providers/`, `catalog/`, `models/`, `resolver`, `plan`,
@@ -64,6 +69,8 @@
 //!   setup gate.
 //! - `safety`: the order guard, the kill switch, the session counters,
 //!   the audit trail and the approval hook.
+//! - `transfer/`: every bot and what each learned as one file, and such a
+//!   file imported (migration `157_agent_transfer`).
 //! - `usage/`: what the answers used, by month and week, and the monthly
 //!   spend limit (migration `118_agent_usage`).
 //!
@@ -95,7 +102,9 @@ pub mod indicators;
 pub(crate) mod leaving;
 pub mod long_chats;
 pub mod mcp;
+pub mod media;
 pub mod models;
+pub mod openui;
 pub mod outbound;
 pub mod plan;
 pub mod prompts;
@@ -117,6 +126,7 @@ pub mod switches;
 pub(crate) mod testing;
 pub mod tool_guard;
 pub mod tools;
+pub mod transfer;
 pub mod unattended;
 pub mod usage;
 pub mod views;
@@ -163,6 +173,10 @@ pub struct AgentModule {
     voice: voice::VoiceModule,
     /// The external data servers, their clients and answers being paged.
     mcp: mcp::ExternalData,
+    /// Whose turn it is to export or import.
+    transfers: transfer::service::Turns,
+    /// The images, videos and sound of the chats.
+    media: media::Media,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
@@ -200,6 +214,8 @@ impl AgentModule {
             plan: RwLock::new(Arc::new(NoPlanSignIn)),
             voice: voice::VoiceModule::default(),
             mcp: mcp::ExternalData::default(),
+            transfers: transfer::service::Turns::default(),
+            media: media::Media::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
             unattended: unattended::clock::Clock::default(),
@@ -212,6 +228,10 @@ impl AgentModule {
     /// The previous closes the charts are coloured against.
     pub(crate) fn previous_closes(&self) -> &tools::price_reference::PreviousCloses {
         &self.previous_closes
+    }
+
+    pub(crate) fn transfers(&self) -> &transfer::service::Turns {
+        &self.transfers
     }
 
     /// The clock of the answers OpenAlgo starts itself, and their line.
@@ -299,6 +319,9 @@ impl AgentModule {
     pub fn stop_all(&self) -> usize {
         // A ChatGPT sign-in waiting for approval stops too.
         self.plan().stop();
+        // And one to a connector.
+        self.mcp.sign_ins().stop();
+        self.media.links().clear();
         self.folds.stop_all();
         let n = self.runs.stop_all();
         if n > 0 {
@@ -374,6 +397,11 @@ impl AgentModule {
         &self.mcp
     }
 
+    /// The images, videos and sound of the chats.
+    pub fn media(&self) -> &media::Media {
+        &self.media
+    }
+
     /// The ChatGPT plan's sign-in (none until the ChatGPT part installs it).
     pub fn plan(&self) -> Arc<dyn PlanSignIn> {
         self.plan.read().clone()
@@ -436,6 +464,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             }
         }
     });
+    let started = std::time::SystemTime::now();
     let (tidied, ready) = tokio::sync::oneshot::channel();
     unattended::clock::start(app, ready);
     watches::start(app);
@@ -462,6 +491,10 @@ pub fn start(app: &Arc<crate::state::AppState>) {
             }
             if let Err(e) = app.blocking(safety::audit::own_earlier_rows).await {
                 tracing::warn!("Earlier Agent calls keep no bot of theirs: {}", e);
+            }
+            let sweep = move |c: &crate::state::AppState| media::store::sweep(c, started);
+            if let Err(e) = app.blocking(sweep).await {
+                tracing::warn!("The media of the chats could not be tidied: {}", e);
             }
             if let Err(e) = app.blocking(skills::service::settle_names).await {
                 tracing::warn!("The uploaded skills could not be renamed: {}", e);

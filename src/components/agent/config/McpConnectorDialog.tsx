@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { MoreHorizontal } from 'lucide-react'
-import { useId, useRef, useState } from 'react'
+import { type ReactNode, useId, useRef, useState } from 'react'
 import {
   addMcpConnector,
   type McpConnector,
@@ -9,6 +9,7 @@ import {
   mcpErrorMessage,
   mcpQueryKeys,
   probeMcpServer,
+  startNewMcpSignIn,
 } from '@/api/agentMcp'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -29,6 +30,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { McpSignInProgress } from './McpSignIn'
 import { InfoTip, McpSignInMethodFields } from './McpSignInMethod'
 import { composedValue, type HeaderDraft, headerRowsProblem, headersFromPaste } from './mcpHeaders'
 import {
@@ -38,7 +40,8 @@ import {
   type SkippedServer,
   sameConnectorAddress,
 } from './mcpPaste'
-import { type SignInDraft, signInDraftProblem } from './mcpSignInDraft'
+import { newSignInDraft, ownClientOf, type SignInDraft, signInDraftProblem } from './mcpSignInDraft'
+import { useMcpSignIn } from './useMcpSignIn'
 
 const MAX_TITLE = 80
 
@@ -146,10 +149,13 @@ function headerValues(rows: HeaderDraft[]): Record<string, string> {
 
 function detailsFrom(probe: McpProbe, pasted: PastedConnector | null): Details {
   const headers = pasted ? headersFromPaste(pasted.headers) : []
+  // A key in a pasted configuration is used, unless the server signs people in.
+  const signsIn = probe.detected === 'oauth' || probe.detected === 'auto'
+  const method = headers.length > 0 && !signsIn ? 'header' : probe.detected
   return {
     title: (pasted?.title || probe.name).slice(0, MAX_TITLE),
     useFor: pasted?.useFor ?? '',
-    signIn: { method: headers.length > 0 ? 'header' : probe.detected, headers },
+    signIn: newSignInDraft(method, headers, probe.registration ? 'register' : 'own'),
   }
 }
 
@@ -161,6 +167,7 @@ function bodyOf(probe: McpProbe, details: Details): McpConnectorAdd {
     use_for: details.useFor.trim(),
     headers: headerValues(signIn.headers),
     auth_method: signIn.method,
+    ...ownClientOf(signIn),
   }
 }
 
@@ -259,6 +266,7 @@ function StepTwo({
   details,
   update,
   busy,
+  progress,
   onBack,
   onSubmit,
   onPaste,
@@ -267,6 +275,8 @@ function StepTwo({
   details: Details
   update: (patch: Partial<Details>) => void
   busy: boolean
+  /** The sign-in under way, where the trader signs in first. */
+  progress: ReactNode
   onBack: () => void
   onSubmit: () => void
   /** Apply a pasted configuration; returns why it was not applied, or null. */
@@ -348,24 +358,20 @@ function StepTwo({
           ) : null}
         </div>
       ) : null}
-      {probe.browser_sign_in ? (
-        <p className="text-sm text-text-2">
-          {probe.host} asks for a browser sign-in, which OpenAlgo cannot do for a connector yet. If
-          the service also gives out a key, enter it below.
-        </p>
-      ) : null}
       <McpSignInMethodFields
         draft={details.signIn}
         update={(patch) => update({ signIn: { ...details.signIn, ...patch } })}
         disabled={busy}
         detected={probe.detected}
+        offer={probe}
       />
+      {progress}
       <DialogFooter>
         <Button type="button" variant="outline" disabled={busy} onClick={onBack}>
           Back
         </Button>
         <Button type="submit" disabled={busy}>
-          {busy ? 'Testing' : 'Test and add'}
+          {details.signIn.method === 'oauth' ? 'Sign in' : busy ? 'Testing' : 'Test and add'}
         </Button>
       </DialogFooter>
     </form>
@@ -422,6 +428,15 @@ export function McpConnectorDialog({ onClose, onAdded }: McpConnectorDialogProps
       setProblem(mcpErrorMessage(cause, 'OpenAlgo could not add the connector. Try again.')),
   })
 
+  const title = details?.title.trim() || probe?.name || 'the connector'
+  const signIn = useMcpSignIn(title, (connector) => {
+    if (connector) onAdded(connector)
+  })
+  const leave = () => {
+    signIn.cancel()
+    onClose()
+  }
+
   const paste = (connector: PastedConnector): string | null => {
     if (!probe) return null
     if (!sameConnectorAddress(connector.url, probe.url))
@@ -433,12 +448,15 @@ export function McpConnectorDialog({ onClose, onAdded }: McpConnectorDialogProps
   const submit = () => {
     if (!probe || !details) return
     const found = detailsProblem(details)
-    if (found) setProblem(found)
-    else add.mutate(bodyOf(probe, details))
+    setProblem(found)
+    if (found) return
+    const body = bodyOf(probe, details)
+    if (body.auth_method === 'oauth') signIn.start(() => startNewMcpSignIn(body))
+    else add.mutate(body)
   }
 
   return (
-    <Dialog open onOpenChange={(open) => (open ? undefined : onClose())}>
+    <Dialog open onOpenChange={(open) => (open ? undefined : leave())}>
       <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>Add a custom connector</DialogTitle>
@@ -454,7 +472,8 @@ export function McpConnectorDialog({ onClose, onAdded }: McpConnectorDialogProps
             probe={probe}
             details={details}
             update={(patch) => setDetails({ ...details, ...patch })}
-            busy={add.isPending}
+            busy={add.isPending || signIn.busy}
+            progress={<McpSignInProgress title={title} signIn={signIn} />}
             onBack={() => {
               setProbe(null)
               setDetails(null)

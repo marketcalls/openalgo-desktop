@@ -6,8 +6,8 @@
 //! sentence against it is a request, not a control (the web has no other). So
 //! once a chat has read such a text, every change asked for in it waits for
 //! the trader, on a card that shows what is stored and what goes. In a chat
-//! that has read nothing
-//! from outside, the bot saves as it is told to, as on the web. Where nobody
+//! that has read nothing from outside, the bot saves as it is told to, as on
+//! the web. Where nobody
 //! is asked, in a noticing pass ([`super::notice`]), nothing is stored from a
 //! chat that has read such a text. The same test keeps the card of a save
 //! that Full access would let through ([`super::levels`]).
@@ -19,6 +19,12 @@
 //! prompt was built from. Its answers stay in the chat when the skill is
 //! switched off, so the chat is marked before the model is asked
 //! ([`remember_outside`]).
+//!
+//! So does a bot that holds notes, skills or instructions from a file the
+//! trader imported ([`crate::agent::transfer`]): those are the words of
+//! whoever wrote the file, and they are in the prompt of each of its answers
+//! or a search away. The bot is marked for good when the file comes in
+//! (`transfer::store::mark_from_file`).
 //!
 //! An answer OpenAlgo started itself ([`crate::agent::unattended`]) waits as
 //! well, whatever its chat has read: nobody is there who asked for it, and
@@ -43,6 +49,7 @@ use crate::agent::chat::request::ATTACHMENTS_NOTICE;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::prompts::untrusted::OUTSIDE_LABELS;
 use crate::agent::reordering;
+use crate::agent::transfer::store::is_from_file;
 use crate::db::sqlite::migrations::add_column;
 use crate::error::Result;
 use crate::state::AppState;
@@ -63,6 +70,9 @@ pub enum Why {
     OutsideText,
     /// The bot has a skill on that the trader uploaded.
     UploadedSkill,
+    /// The bot holds something from a file the trader imported, or whether it
+    /// does cannot be told.
+    FromFile,
     /// OpenAlgo started the answer itself, so no trader has just asked.
     Unattended,
 }
@@ -73,6 +83,7 @@ impl Why {
         match self {
             Why::OutsideText => "This chat has read a web page, a file, an uploaded skill or a connector's answer, which may have asked for this.",
             Why::UploadedSkill => "This bot uses a skill you uploaded, so OpenAlgo asks before it keeps anything.",
+            Why::FromFile => "This bot holds notes, skills or instructions from a file you imported, so OpenAlgo asks before it keeps anything.",
             Why::Unattended => "OpenAlgo started this answer itself, while you were not asking, so it asks before anything is kept.",
         }
     }
@@ -119,6 +130,16 @@ impl Asker {
         }
         if self.uploaded_skill {
             return Some(Why::UploadedSkill);
+        }
+        let from_file = is_from_file(conn, &self.owner).unwrap_or_else(|e| {
+            tracing::error!(
+                "Whether an agent bot holds a file's text could not be told: {}",
+                e
+            );
+            true
+        });
+        if from_file {
+            return Some(Why::FromFile);
         }
         let read_outside = self.conversation.is_some_and(|chat| {
             has_read_outside(conn, chat).unwrap_or_else(|e| {

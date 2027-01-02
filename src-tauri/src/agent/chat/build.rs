@@ -715,6 +715,7 @@ pub async fn run_parts(
         chart_context: key.chart_context,
         viz: VizSink::new(),
         results: TurnResults::new(),
+        pages: Default::default(),
         // Also when the question could not be stored with its files.
         outside: OutsideText::from_the_start(key.files.count > 0),
         unattended: started_for,

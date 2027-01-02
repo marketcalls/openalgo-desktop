@@ -497,6 +497,7 @@ pub fn delete_in(tx: &Connection, id: i64) -> Result<()> {
         "DELETE FROM ag_queued_message WHERE conversation_id = ?1",
         [id],
     )?;
+    crate::agent::media::store::forget_chat(tx, id)?;
     inbox::store::forget_chat(tx, id)?;
     routines::store::chats::forget(tx, id)?;
     check_backs::store::forget_chat(tx, id)?;
@@ -597,6 +598,31 @@ pub fn list_messages(conn: &Connection, conversation_id: i64, limit: i64) -> Res
     let mut st = conn.prepare(&sql)?;
     let mut rows = st
         .query_map(params![conversation_id, limit], Message::from_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.reverse();
+    Ok(rows)
+}
+
+/// The trader's own among a conversation's newest `limit` of them, oldest
+/// first, each with whether it was sent while an answer was written.
+///
+/// SECURITY: a message OpenAlgo started an answer with has a bot's words, so
+/// it is there without them: what the trader sent into that answer is not
+/// taken for part of an earlier question.
+pub fn trader_messages(
+    conn: &Connection,
+    conversation_id: i64,
+    limit: i64,
+) -> Result<Vec<(String, bool)>> {
+    let mut st = conn.prepare(
+        "SELECT IIF(origin IS NULL, content, ''), sent_mid_turn FROM ag_message
+         WHERE conversation_id = ?1 AND role = 'user'
+         ORDER BY created_at DESC, id DESC LIMIT ?2",
+    )?;
+    let mut rows = st
+        .query_map(params![conversation_id, limit], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.reverse();
     Ok(rows)

@@ -457,6 +457,19 @@ fn open_fds() -> usize {
     std::fs::read_dir("/dev/fd").map(|d| d.count()).unwrap_or(0)
 }
 
+/// What this process has open, by name where the system tells it (Linux), so
+/// a count that fails says whether a socket or a database was left open.
+#[cfg(unix)]
+fn open_files() -> Vec<String> {
+    let all = std::fs::read_dir("/proc/self/fd").into_iter().flatten();
+    let mut names: Vec<String> = all
+        .filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+        .map(|name| name.display().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
 /// The app's own tasks read the main database at their own times (the order
 /// reconciler, the Agent's clock and watches). A read that overlaps the bot's
 /// opens another pooled connection, three descriptors, in the middle of a
@@ -1612,9 +1625,10 @@ async fn telegram_hundred_start_stop_cycles_leave_no_tasks_or_descriptors() {
     let fds_after = open_fds();
     assert!(
         fds_after <= fds_before + 4,
-        "fds {} -> {}",
+        "fds {} -> {}: {:?}",
         fds_before,
-        fds_after
+        fds_after,
+        open_files()
     );
     assert_eq!(h.ctx.task_count(), tasks_before);
 }
@@ -2238,9 +2252,10 @@ async fn whatsapp_bot_start_stop_cycles_are_clean() {
     let fds_after = open_fds();
     assert!(
         fds_after <= fds_before + 4,
-        "fds {} -> {}",
+        "fds {} -> {}: {:?}",
         fds_before,
-        fds_after
+        fds_after,
+        open_files()
     );
     assert_eq!(h.ctx.task_count(), tasks_before);
     // Still paired, session intact.

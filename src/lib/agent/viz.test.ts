@@ -21,7 +21,7 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
+import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiSpec, vizItemFromFrame } from './viz'
 
 vi.mock('@/api/client', () => ({
   fetchCSRFToken: vi.fn(async () => 'test-csrf-token'),
@@ -38,8 +38,8 @@ function token(delta: string): string {
   return `data: ${JSON.stringify({ type: 'token', delta })}\n\n`
 }
 
-function ui(delta: string): string {
-  return `data: ${JSON.stringify({ type: 'ui', delta })}\n\n`
+function ui(delta: string, view?: string, pages?: string[]): string {
+  return `data: ${JSON.stringify({ type: 'ui', delta, view, pages })}\n\n`
 }
 
 function viz(kind: string, spec: Record<string, unknown> = {}): string {
@@ -169,6 +169,39 @@ describe('useAgentStream visualizations', () => {
     expect(assistant.viz.map((item) => item.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])
     expect(openUiMarkup(assistant.viz[0].spec)).toBe('root = Card([a])')
     expect(openUiMarkup(assistant.viz[2].spec)).toBe('root = Card([b])')
+  })
+
+  it('keeps each view of an answer as its own block, in order, with its id', async () => {
+    const assistant = await runTurn(
+      START +
+        ui('root = Col([a])', 'aaaaaaaaaaaa') +
+        ui('root = Col([b])', 'bbbbbbbbbbbb') +
+        viz('plotly', { engine: '2d' }) +
+        ui('root = Col([c])', 'cccccccccccc') +
+        DONE
+    )
+
+    expect(assistant.viz.map((item) => item.kind)).toEqual([
+      OPENUI_VIZ,
+      OPENUI_VIZ,
+      'plotly',
+      OPENUI_VIZ,
+    ])
+    expect(
+      assistant.viz.filter((item) => item.kind === OPENUI_VIZ).map((item) => item.spec)
+    ).toEqual([
+      { markup: 'root = Col([a])', view: 'aaaaaaaaaaaa' },
+      { markup: 'root = Col([b])', view: 'bbbbbbbbbbbb' },
+      { markup: 'root = Col([c])', view: 'cccccccccccc' },
+    ])
+  })
+
+  it('keeps the pages the server accepted with the view that cites them (desktop)', async () => {
+    const page = 'https://www.rbi.org.in/policy'
+    const assistant = await runTurn(
+      START + ui('root = Col([a])', 'aaaaaaaaaaaa', [page]) + ui('root = Col([b])', 'b', []) + DONE
+    )
+    expect(assistant.viz.map((item) => openUiPages(item.spec))).toEqual([[page], []])
   })
 
   it('carries a kind it cannot draw through to the renderer', async () => {

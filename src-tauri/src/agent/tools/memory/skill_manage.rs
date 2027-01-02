@@ -100,6 +100,7 @@ impl AgentTool for SkillManage {
             card: card(&effect),
             mark: mark(&effect),
             reason: why.reason(),
+            on_record: None,
         })
     }
 
