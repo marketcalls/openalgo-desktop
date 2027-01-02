@@ -127,7 +127,7 @@ async fn a_chat_app_gets_the_figures_of_a_view_once() {
     t.says("Who moved?").await;
     let told = t.fake.told(2).await.swap_remove(1);
     assert!(told.starts_with("SBIN leads.\n\nMoves\n"), "{told}");
-    assert_eq!(told.matches("INFY | ").count(), 1, "{told}");
+    assert_eq!(told.matches("0.6 | INFY").count(), 1, "{told}");
     assert!(!told.contains("shows in OpenAlgo"), "{told}");
     let system = t.h.fake.sent()[0]["messages"][0]["content"].clone();
     let words: Vec<&str> = system.as_str().unwrap().split_whitespace().collect();
