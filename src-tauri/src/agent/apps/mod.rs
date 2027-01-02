@@ -10,12 +10,14 @@
 //! - [`reach`]: whether a page still on the screen reaches its connector.
 //! - [`requests`]: what it asks of that connector, and of nothing else.
 //! - [`approvals`]: the trader's answer to one call of a tool that asks first.
+//! - [`link`]: whether the trader is asked to open a link of a page.
 //!
 //! What the tool answers and its page are read in `agent::mcp`
 //! (`mcp::apps`, `mcp::client::pages`), and `agent::tools::mcp::page` shows
 //! one in an answer.
 
 pub mod approvals;
+pub mod link;
 pub mod policy;
 pub mod reach;
 pub mod requests;

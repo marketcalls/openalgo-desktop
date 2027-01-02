@@ -1,9 +1,10 @@
 //! A connector's own page in the chat: what its policy may name
-//! ([`policy`]), what is kept and for how long ([`store`]), and the answer
-//! the trader gave to one call. What a page reaches is tested over HTTP in
+//! ([`policy`]), what is kept and for how long ([`store`]), which links it
+//! may have opened ([`link`]), and the answer the trader gave to one call. What a page reaches is tested over HTTP in
 //! `server::tests::agent_apps`, and what an answer shows in
 //! `agent::mcp::tests::pages`.
 
+mod link;
 mod policy;
 mod store;
 

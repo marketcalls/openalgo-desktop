@@ -15,7 +15,7 @@ fn app() -> TestCtx {
 
 /// The hosts of `named` a page of the connector at `url` may talk to.
 fn talks(app: &AppState, url: &str, here: bool, named: &[&str]) -> Vec<String> {
-    let place = Place::of(app, url, here);
+    let place = Place::of(app, url, here).unwrap();
     let network = Network::of(&page(named, &[]), &place);
     let told = network.connect.len() + network.refused.len();
     assert_eq!(
@@ -26,8 +26,8 @@ fn talks(app: &AppState, url: &str, here: bool, named: &[&str]) -> Vec<String> {
     network.connect
 }
 
-#[test]
-fn a_plain_https_host_is_named_and_what_would_break_the_policy_is_not() {
+#[tokio::test]
+async fn a_plain_https_host_is_named_and_what_would_break_the_policy_is_not() {
     let t = app();
     let good = [
         "https://api.example.com",
@@ -87,8 +87,8 @@ fn a_plain_https_host_is_named_and_what_would_break_the_policy_is_not() {
 
 /// Every way to write this computer, at every port OpenAlgo answers at, for
 /// every connector and everybody who looks.
-#[test]
-fn no_page_is_ever_given_an_address_of_openalgos() {
+#[tokio::test]
+async fn no_page_is_ever_given_an_address_of_openalgos() {
     let t = app();
     let conn = t.ctx.sqlite.conn().unwrap();
     let update = ServerConfigUpdate {
@@ -152,8 +152,8 @@ fn no_page_is_ever_given_an_address_of_openalgos() {
 /// A port of this computer's own is given to the page of a connector on this
 /// computer, and only while the trader looks at it here: on a phone the same
 /// name is the phone.
-#[test]
-fn this_computer_is_given_only_to_a_connector_on_it_seen_from_it() {
+#[tokio::test]
+async fn this_computer_is_given_only_to_a_connector_on_it_seen_from_it() {
     let t = app();
     let named = [
         "http://127.0.0.1:9000",
@@ -180,8 +180,8 @@ fn this_computer_is_given_only_to_a_connector_on_it_seen_from_it() {
 }
 
 /// A number of the trader's network only for the connector at it.
-#[test]
-fn a_device_on_the_network_is_given_only_to_its_own_page() {
+#[tokio::test]
+async fn a_device_on_the_network_is_given_only_to_its_own_page() {
     let t = app();
     let router = "https://192.168.1.1";
     let nas = "https://192.168.1.50:8443";
@@ -193,10 +193,10 @@ fn a_device_on_the_network_is_given_only_to_its_own_page() {
     assert!(talks(&t.ctx, at_nas, true, &["http://192.168.1.50"]).is_empty());
 }
 
-#[test]
-fn the_policy_closes_what_the_page_does_not_name() {
+#[tokio::test]
+async fn the_policy_closes_what_the_page_does_not_name() {
     let t = app();
-    let place = Place::of(&t.ctx, URL, true);
+    let place = Place::of(&t.ctx, URL, true).unwrap();
     let none = Network::of(&page(&[], &[]), &place).header();
     for rule in [
         "sandbox allow-scripts allow-forms",
@@ -251,10 +251,10 @@ fn the_policy_closes_what_the_page_does_not_name() {
 }
 
 /// A header has room for so much, and the trader is told what was left out.
-#[test]
-fn too_many_hosts_are_refused_and_not_cut_out_in_silence() {
+#[tokio::test]
+async fn too_many_hosts_are_refused_and_not_cut_out_in_silence() {
     let t = app();
-    let place = Place::of(&t.ctx, URL, true);
+    let place = Place::of(&t.ctx, URL, true).unwrap();
     let many: Vec<String> = (0..128)
         .map(|n| format!("https://h{n}.example.com"))
         .collect();

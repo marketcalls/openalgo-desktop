@@ -71,7 +71,7 @@ pub fn page(
     seen_here: bool,
 ) -> Result<Value, Refusal> {
     let (page, spec) = reach::shown(app, user, chat, digest)?;
-    let place = Place::of(app, &spec.url, seen_here);
+    let place = Place::of(app, &spec.url, seen_here).map_err(reach::failed)?;
     let network = Network::of(&page, &place);
     Ok(json!({
         "server": page.server,
@@ -94,5 +94,6 @@ pub fn frame(
     seen_here: bool,
 ) -> Result<String, Refusal> {
     let (page, spec) = reach::shown(app, user, chat, digest)?;
-    Ok(Network::of(&page, &Place::of(app, &spec.url, seen_here)).header())
+    let place = Place::of(app, &spec.url, seen_here).map_err(reach::failed)?;
+    Ok(Network::of(&page, &place).header())
 }

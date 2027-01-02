@@ -24,7 +24,9 @@ use crate::agent::mcp::address::is_this_computer;
 use crate::agent::mcp::apps::page::MAX_DOMAINS;
 use crate::agent::outbound::place::{place, Place as Seen};
 use crate::config::{DEFAULT_HTTP_PORT, DEFAULT_WS_PORT, DEV_HTTP_PORT, DEV_WS_PORT};
+use crate::db::sqlite::credentials;
 use crate::edition;
+use crate::error::Result;
 use crate::state::AppState;
 use std::net::IpAddr;
 use url::{Host, Url};
@@ -43,21 +45,30 @@ const TALKS: usize = 1;
 /// Where a page is shown, and where OpenAlgo is from there.
 pub struct Place {
     /// The ports OpenAlgo answers at on this computer.
-    ports: Vec<u16>,
-    /// The names OpenAlgo and its feed answer at on the internet.
-    public_hosts: Vec<String>,
+    pub(super) ports: Vec<u16>,
+    /// The hosts OpenAlgo and its feed answer at besides this computer's own,
+    /// those a broker sends the trader back to among them.
+    pub(super) public_hosts: Vec<String>,
     /// The host of the page's connector.
-    connector: Option<Host<String>>,
-    /// The connector and whoever looks at its page are on this computer.
-    here: bool,
+    pub(super) connector: Option<Host<String>>,
+    /// Whoever looks at the page does so on this computer.
+    pub(super) seen_here: bool,
+    /// The connector is on this computer, and so is whoever looks at its page.
+    pub(super) here: bool,
 }
 
 impl Place {
     /// For a page of the connector at `url`, seen from this computer or not.
-    pub fn of(app: &AppState, url: &str, seen_here: bool) -> Place {
+    /// Blocking.
+    pub fn of(app: &AppState, url: &str, seen_here: bool) -> Result<Place> {
         let config = app.server_config();
         let url = Url::parse(url).ok();
-        Place {
+        let seen_here = seen_here && !edition::SERVER;
+        let mut public = credentials::redirect_urls(&*app.sqlite.conn()?)?;
+        public.extend(config.host_server);
+        public.extend(config.websocket_url);
+        public.extend(config.redirect_url);
+        Ok(Place {
             ports: vec![
                 config.http_port,
                 config.ws_port,
@@ -67,14 +78,11 @@ impl Place {
                 DEV_HTTP_PORT,
                 DEV_WS_PORT,
             ],
-            public_hosts: [&config.host_server, &config.websocket_url]
-                .into_iter()
-                .flatten()
-                .filter_map(|own| Some(Url::parse(own).ok()?.host_str()?.to_ascii_lowercase()))
-                .collect(),
-            here: seen_here && !edition::SERVER && url.as_ref().is_some_and(is_this_computer),
+            public_hosts: public.iter().filter_map(|url| public_host(url)).collect(),
+            seen_here,
+            here: seen_here && url.as_ref().is_some_and(is_this_computer),
             connector: url.and_then(|url| url.host().map(|host| host.to_owned())),
-        }
+        })
     }
 
     /// Whether the page may be given a host on this computer at all.
@@ -181,9 +189,17 @@ fn number(host: &str) -> Option<Option<IpAddr>> {
     })
 }
 
+/// The host of an address OpenAlgo answers at, unless it is this computer,
+/// which [`names_this_computer`] knows whatever the settings say.
+fn public_host(own: &str) -> Option<String> {
+    let own = Url::parse(own).ok()?;
+    let host = own.host_str()?.trim_end_matches('.').to_ascii_lowercase();
+    (!names_this_computer(&host)).then_some(host)
+}
+
 /// Every name and number of this computer, `ipc.localhost` and the other
 /// names a web view gives its own pages among them.
-fn names_this_computer(host: &str) -> bool {
+pub(super) fn names_this_computer(host: &str) -> bool {
     host == "localhost"
         || host.ends_with(".localhost")
         || number(host)

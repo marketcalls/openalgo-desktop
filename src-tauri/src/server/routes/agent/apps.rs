@@ -7,6 +7,8 @@
 //!   behind the sign-in like the rest; the web's is open to everybody.
 //! - `GET /agent/api/apps/{chat}/calls/{call}`: what one call gave it, as JSON.
 //! - `POST /agent/api/apps/{chat}/rpc`: one request it makes of its connector.
+//! - `POST /agent/api/apps/{chat}/link`: a link it wants opened, as the trader
+//!   is shown it, or why they are not asked (the web has no such check).
 //!
 //! The page itself can send none of these. Its frame has no origin, so it has
 //! no session and no CSRF token, and its policy names no address of
@@ -14,6 +16,7 @@
 //! the trader's.
 
 use super::{path_id, refused, Caller, PageAskCaller, PageCaller};
+use crate::agent::apps::link::{self, Viewer};
 use crate::agent::apps::reach::{self, INVALID_PARAMS};
 use crate::agent::apps::requests::{self, PageRequest, MAX_BODY_BYTES};
 use crate::agent::apps::serving::{self, FRAME_HEADERS, FRAME_PAGE};
@@ -25,7 +28,7 @@ use crate::state::AppState;
 use axum::{
     body::Bytes,
     extract::{rejection::BytesRejection, DefaultBodyLimit, OriginalUri, Path, State},
-    http::{header, Extensions, HeaderName, HeaderValue, Method, StatusCode},
+    http::{header, Extensions, HeaderMap, HeaderName, HeaderValue, Method, StatusCode},
     response::{Html, IntoResponse, Response},
     routing::{get, post, MethodRouter},
 };
@@ -66,6 +69,9 @@ pub fn table() -> Vec<RouteSpec> {
         }),
         spec("/agent/api/apps/{chat}/rpc", Method::POST, || {
             post(ask).layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        }),
+        spec("/agent/api/apps/{chat}/link", Method::POST, || {
+            post(open_link).layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         }),
     ]
 }
@@ -174,4 +180,37 @@ pub async fn ask(
         Err(why) => Err(why),
     };
     data(answered)
+}
+
+pub async fn open_link(
+    State(ctx): State<Arc<AppState>>,
+    Caller(caller): PageAskCaller,
+    OriginalUri(uri): OriginalUri,
+    Path(chat): Path<String>,
+    headers: HeaderMap,
+    from: Extensions,
+    body: Result<Bytes, BytesRejection>,
+) -> Response {
+    let chat = match path_id(&chat, uri.path()) {
+        Ok(chat) => chat,
+        Err(reply) => return *reply,
+    };
+    let body = body.ok();
+    let asked = body.and_then(|body| serde_json::from_slice::<Value>(&body).ok());
+    let text = |name: &str| Some(asked.as_ref()?.get(name)?.as_str()?.to_string());
+    let (Some(page), Some(named)) = (text("page"), text("url")) else {
+        return refused(reach::refused(400, link::UNREADABLE, INVALID_PARAMS));
+    };
+    let here = source_of(&from).is_local();
+    let at = headers.get(header::HOST);
+    let at = at.and_then(|host| Some(host.to_str().ok()?.to_string()));
+    let checked = move |app: &AppState| {
+        let viewer = Viewer {
+            user: &caller.user,
+            here,
+            at: at.as_deref(),
+        };
+        link::checked(app, &viewer, chat, &page, &named)
+    };
+    data(read(&ctx, checked).await)
 }

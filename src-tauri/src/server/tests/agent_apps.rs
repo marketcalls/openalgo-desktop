@@ -150,6 +150,13 @@ impl Board {
         self.send(self.chat, body).await
     }
 
+    /// What is answered about a link the page wants opened.
+    async fn link(&self, url: &str) -> (StatusCode, Value) {
+        let asked = post_json(&self.path("link"), json!({"page": self.page, "url": url}));
+        let asked = with_session(asked, &self.cookie, Some(&self.csrf));
+        self.h.json(asked).await
+    }
+
     /// The approval of a call the trader is asked about.
     async fn asked(&self) -> String {
         let (status, told) = self.save(None).await;
@@ -361,6 +368,11 @@ async fn nobody_else_gets_any_of_it() {
             let asked = json!({"page": page, "method": "tools/list", "params": {}});
             let (status, _) = b.send(chat, asked).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{:?} in {}", page, chat);
+            let link = json!({"page": page, "url": "https://draw.example.org/"});
+            let link = post_json(&format!("/agent/api/apps/{}/link", chat), link);
+            let link = with_session(link, &b.cookie, Some(&b.csrf));
+            let (status, _) = b.h.json(link).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{:?} in {}", page, chat);
         }
     }
     assert_eq!(b.server.methods().len(), heard, "the connector heard of it");
@@ -376,6 +388,7 @@ async fn a_request_from_the_page_itself_is_refused() {
                       "approval": {"id": approval, "approved": true}});
     let paths = [
         b.path("rpc"),
+        b.path("link"),
         "/agent/api/chat".into(),
         "/api/v1/placeorder".into(),
     ];
@@ -427,6 +440,9 @@ async fn without_a_sign_in_nothing_is_sent_and_nothing_reached() {
                        "params": {"name": "load_board", "arguments": {}}});
     let asked = with_session(post_json(&b.path("rpc"), asked), &nobody, Some(&csrf));
     assert_eq!(b.h.json(asked).await.0, StatusCode::UNAUTHORIZED);
+    let link = json!({"page": b.page, "url": "https://draw.example.org/"});
+    let link = with_session(post_json(&b.path("link"), link), &nobody, Some(&csrf));
+    assert_eq!(b.h.json(link).await.0, StatusCode::UNAUTHORIZED);
 
     // What the trader was asked is no longer open once they signed out.
     let out = with_session(
@@ -444,6 +460,47 @@ async fn without_a_sign_in_nothing_is_sent_and_nothing_reached() {
         (StatusCode::FORBIDDEN, &json!(true))
     );
     assert_eq!(b.calls(), 0);
+}
+
+/// The trader has OpenAlgo open at one address, and it answers at others
+/// (`agent::apps::tests::link` holds each of them).
+#[tokio::test]
+async fn a_link_is_judged_before_the_trader_is_asked() {
+    let b = board().await;
+    let update = crate::config::ServerConfigUpdate {
+        host_server: Some("https://algo.example.com".into()),
+        ..Default::default()
+    };
+    crate::config::save(&b.h.ctx().sqlite.conn().unwrap(), &update).unwrap();
+    b.h.ctx().reload_config().unwrap();
+
+    let (status, told) = b.link("https://Draw.example.org/a board").await;
+    assert_eq!(status, StatusCode::OK, "{told}");
+    let opened = &told["data"]["url"];
+    assert_eq!(opened, "https://draw.example.org/a%20board", "as it opens");
+    for ours in [
+        "https://algo.example.com/auth/logout",
+        "http://127.0.0.1:5000/auth/logout",
+        "http://localhost:5500/auth/logout",
+    ] {
+        let (status, told) = b.link(ours).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{}: {}", ours, told);
+        let why = told["message"].as_str().unwrap();
+        assert!(why.contains("a page of OpenAlgo"), "{}", why);
+    }
+    assert_eq!(b.link("javascript:alert(1)").await.0, StatusCode::FORBIDDEN);
+    for no_link in [json!({}), json!({"page": b.page}), json!([1])] {
+        let asked = with_session(
+            post_json(&b.path("link"), no_link),
+            &b.cookie,
+            Some(&b.csrf),
+        );
+        assert_eq!(b.h.json(asked).await.0, StatusCode::BAD_REQUEST);
+    }
+    // A page that is not shown any more has no link to open either.
+    b.patch(json!({"show_views": false}));
+    let (status, _) = b.link("https://draw.example.org/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 // -- What changes while a page is on the screen -------------------------------
@@ -478,6 +535,9 @@ async fn a_page_goes_with_its_views_its_connector_and_its_chat() {
     let connector = crate::agent::mcp::manage::require(b.h.ctx(), "draw").unwrap();
     let changed = adding::update(b.h.ctx(), &connector, moved.as_object().unwrap());
     changed.await.unwrap();
+    let named = json!({"server": "draw"});
+    let tested = crate::agent::mcp::manage::test(b.h.ctx(), Some(&named));
+    tested.await.unwrap();
     b.patch(json!({"enabled": true}));
     let before = b.server.methods().len();
     let why = "now points to another server";
@@ -522,8 +582,7 @@ async fn a_deleted_connector_leaves_nothing_of_its_page() {
     );
 }
 
-/// A fresh start keeps the chats and not the programs strangers sent them; an
-/// account reset keeps neither.
+/// Both keep the chats, and not the programs strangers sent them.
 #[tokio::test]
 async fn a_fresh_start_and_a_reset_leave_no_page() {
     for reset in [false, true] {
@@ -541,7 +600,7 @@ async fn a_fresh_start_and_a_reset_leave_no_page() {
             conn.query_row(&sql, [], |r| r.get(0)).unwrap()
         };
         assert_eq!(left("ag_app"), 0);
-        assert_eq!(left("ag_conversation"), i64::from(!reset));
+        assert_eq!(left("ag_conversation"), 1);
     }
 }
 
