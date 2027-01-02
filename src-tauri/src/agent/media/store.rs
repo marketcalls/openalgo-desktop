@@ -227,7 +227,8 @@ pub fn sweep(app: &AppState, started: SystemTime) -> Result<()> {
                 file::remove(&path);
             }
         }
-        file::remove_empty(&folder);
+        // Only when nothing is left in it.
+        let _ = std::fs::remove_dir(&folder);
     }
     Ok(())
 }

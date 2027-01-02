@@ -5,7 +5,6 @@
 
 use super::NotKept;
 use crate::security::fsperm::ensure_private_dir;
-use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
@@ -13,10 +12,6 @@ const FOLDER: &str = "agent_media";
 /// A file still being written.
 const PART: &str = "part";
 const ID_CHARS: usize = 22;
-
-/// Held while a chat's folder gets its first file, and while an empty one is
-/// removed: the start's tidying runs beside the first answers.
-static FOLDERS: Mutex<()> = Mutex::new(());
 
 /// Every chat's media.
 pub fn root(data_dir: &Path) -> PathBuf {
@@ -63,7 +58,6 @@ impl Part {
         let path = path(data_dir, chat, id, PART);
         let made = path.clone();
         let opened = tokio::task::spawn_blocking(move || {
-            let _held = FOLDERS.lock();
             ensure_private_dir(&top)?;
             ensure_private_dir(&folder)?;
             let mut options = std::fs::OpenOptions::new();
@@ -129,12 +123,6 @@ pub fn remove(path: &Path) {
         }
         _ => {}
     }
-}
-
-/// Remove a chat's folder when nothing is left in it.
-pub fn remove_empty(folder: &Path) {
-    let _held = FOLDERS.lock();
-    let _ = std::fs::remove_dir(folder);
 }
 
 /// Remove a folder with what is in it.
