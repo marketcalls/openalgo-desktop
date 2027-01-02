@@ -16,7 +16,8 @@
 //! the trader's.
 
 use super::{path_id, refused, Caller, PageAskCaller, PageCaller};
-use crate::agent::apps::link::{self, Viewer};
+use crate::agent::apps::link;
+use crate::agent::apps::policy::Viewer;
 use crate::agent::apps::reach::{self, INVALID_PARAMS};
 use crate::agent::apps::requests::{self, PageRequest, MAX_BODY_BYTES};
 use crate::agent::apps::serving::{self, FRAME_HEADERS, FRAME_PAGE};
@@ -84,6 +85,16 @@ fn with(mut response: Response, headers: &[(HeaderName, &'static str)]) -> Respo
     response
 }
 
+/// `user` looking at a page, as the request says where from.
+fn viewer(user: String, headers: &HeaderMap, from: &Extensions) -> Viewer {
+    let at = headers.get(header::HOST).and_then(|at| at.to_str().ok());
+    Viewer {
+        user,
+        here: source_of(from).is_local(),
+        at: at.map(str::to_string),
+    }
+}
+
 /// Answer one of the reads here, off the runtime.
 async fn read<T: Send + 'static>(
     ctx: &Arc<AppState>,
@@ -109,14 +120,15 @@ pub async fn page(
     Caller(caller): PageCaller,
     OriginalUri(uri): OriginalUri,
     Path((chat, page)): Path<(String, String)>,
+    headers: HeaderMap,
     from: Extensions,
 ) -> Response {
     let chat = match path_id(&chat, uri.path()) {
         Ok(chat) => chat,
         Err(reply) => return *reply,
     };
-    let here = source_of(&from).is_local();
-    let found = move |app: &AppState| serving::page(app, &caller.user, chat, &page, here);
+    let viewer = viewer(caller.user, &headers, &from);
+    let found = move |app: &AppState| serving::page(app, &viewer, chat, &page);
     data(read(&ctx, found).await)
 }
 
@@ -125,14 +137,15 @@ pub async fn frame(
     Caller(caller): PageCaller,
     OriginalUri(uri): OriginalUri,
     Path((chat, page)): Path<(String, String)>,
+    headers: HeaderMap,
     from: Extensions,
 ) -> Response {
     let chat = match path_id(&chat, uri.path()) {
         Ok(chat) => chat,
         Err(reply) => return *reply,
     };
-    let here = source_of(&from).is_local();
-    let found = move |app: &AppState| serving::frame(app, &caller.user, chat, &page, here);
+    let viewer = viewer(caller.user, &headers, &from);
+    let found = move |app: &AppState| serving::frame(app, &viewer, chat, &page);
     let policy = match read(&ctx, found).await {
         Ok(policy) => HeaderValue::from_str(&policy),
         Err(why) => return refused(why),
@@ -201,16 +214,7 @@ pub async fn open_link(
     let (Some(page), Some(named)) = (text("page"), text("url")) else {
         return refused(reach::refused(400, link::UNREADABLE, INVALID_PARAMS));
     };
-    let here = source_of(&from).is_local();
-    let at = headers.get(header::HOST);
-    let at = at.and_then(|host| Some(host.to_str().ok()?.to_string()));
-    let checked = move |app: &AppState| {
-        let viewer = Viewer {
-            user: &caller.user,
-            here,
-            at: at.as_deref(),
-        };
-        link::checked(app, &viewer, chat, &page, &named)
-    };
+    let viewer = viewer(caller.user, &headers, &from);
+    let checked = move |app: &AppState| link::checked(app, &viewer, chat, &page, &named);
     data(read(&ctx, checked).await)
 }

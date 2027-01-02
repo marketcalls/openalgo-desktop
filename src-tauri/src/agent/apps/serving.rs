@@ -8,7 +8,7 @@
 //! any page may have; here it is the page's own, behind the sign-in, so what
 //! a page may reach is decided by the server alone.
 
-use super::policy::{Network, Place};
+use super::policy::{Network, Place, Viewer};
 use super::reach;
 use crate::agent::reply::Refusal;
 use crate::state::AppState;
@@ -71,18 +71,11 @@ pub static FRAME_HEADERS: [(HeaderName, &str); 6] = [
     (header::CACHE_CONTROL, "private, no-store"),
 ];
 
-/// A page of the trader's chat as the chat writes it into a frame, for
-/// somebody who looks at it on this computer (`seen_here`) or elsewhere.
-/// Blocking, as is [`frame`].
-pub fn page(
-    app: &AppState,
-    user: &str,
-    chat: i64,
-    digest: &str,
-    seen_here: bool,
-) -> Result<Value, Refusal> {
-    let (page, spec) = reach::shown(app, user, chat, digest)?;
-    let place = Place::of(app, &spec.url, seen_here).map_err(reach::failed)?;
+/// A page of `viewer`'s chat as the chat writes it into a frame. Blocking, as
+/// is [`frame`].
+pub fn page(app: &AppState, viewer: &Viewer, chat: i64, digest: &str) -> Result<Value, Refusal> {
+    let (page, spec) = reach::shown(app, &viewer.user, chat, digest)?;
+    let place = Place::of(app, &spec.url, viewer).map_err(reach::failed)?;
     let network = Network::of(&page, &place);
     Ok(json!({
         "server": page.server,
@@ -97,14 +90,8 @@ pub fn page(
 }
 
 /// The policy the frame of a page is sent with.
-pub fn frame(
-    app: &AppState,
-    user: &str,
-    chat: i64,
-    digest: &str,
-    seen_here: bool,
-) -> Result<String, Refusal> {
-    let (page, spec) = reach::shown(app, user, chat, digest)?;
-    let place = Place::of(app, &spec.url, seen_here).map_err(reach::failed)?;
+pub fn frame(app: &AppState, viewer: &Viewer, chat: i64, digest: &str) -> Result<String, Refusal> {
+    let (page, spec) = reach::shown(app, &viewer.user, chat, digest)?;
+    let place = Place::of(app, &spec.url, viewer).map_err(reach::failed)?;
     Ok(Network::of(&page, &place).header())
 }

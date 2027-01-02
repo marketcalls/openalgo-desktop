@@ -2411,6 +2411,18 @@ Feature: The Agent and the chart Assistant
     Then that host is not among those the page may reach
     And "Report this view" names it under Refused
 
+  # Source: src-tauri/src/agent/apps/policy.rs
+  # Test: src-tauri/src/agent/apps/tests/policy.rs "a_device_on_the_network_is_given_only_to_its_own_page"
+  # Test: src-tauri/src/agent/apps/tests/policy.rs "a_name_of_the_network_is_given_only_to_its_own_page"
+  # Test: src-tauri/src/agent/apps/tests/policy.rs "no_page_is_given_the_host_openalgo_is_open_at"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "the_page_is_not_given_the_number_openalgo_is_open_at"
+  @FR-AI-303
+  Scenario: A page declares that it talks to a device on the trader's network
+    Given a connector on the internet whose page names "https://nas.local" among its hosts
+    When its page shows
+    Then that host is not among those the page may reach
+    And the page of a connector at "https://nas.local" may reach that one device and none beside it
+
   # Source: src-tauri/src/commands/frames.rs
   # Test: src-tauri/examples/window_frame (run by ci.yml, "A connector's page reaches nothing of the app")
   @FR-AI-303 @desktop

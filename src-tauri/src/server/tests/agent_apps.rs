@@ -312,6 +312,51 @@ async fn the_frame_runs_apart_from_openalgo_and_only_inside_it() {
     assert!(frame.contains("event.source !== parent") && !frame.contains(PAGE));
 }
 
+/// A number the trader has OpenAlgo open at is OpenAlgo's own, though no
+/// setting holds it. The server build is open at no number.
+#[tokio::test]
+async fn the_page_is_not_given_the_number_openalgo_is_open_at() {
+    let b = board().await;
+    let update = crate::config::ServerConfigUpdate {
+        bind_host: Some("0.0.0.0".into()),
+        ..Default::default()
+    };
+    crate::config::save(&b.h.ctx().sqlite.conn().unwrap(), &update).unwrap();
+    b.h.ctx().reload_config().unwrap();
+    let port = b.h.ctx().server_config().http_port;
+    let named = KeptPage {
+        connect: vec!["https://8.8.4.4".into()],
+        html: "<p>another".into(),
+        ..kept_page("draw", URL)
+    };
+    let page = b.path(&keep(&b.h, b.chat, &named).page);
+    let open_at = |path: &str, at: &str| {
+        let mut asked = with_session(get(path), &b.cookie, None);
+        let at = format!("{at}:{port}").parse().unwrap();
+        asked.headers_mut().insert(header::HOST, at);
+        asked
+    };
+    if crate::edition::SERVER {
+        let (status, _) = b.h.json(open_at(&page, "8.8.4.4")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        return;
+    }
+    for (at, hosts, rule) in [
+        (
+            "127.0.0.1",
+            json!(["https://8.8.4.4"]),
+            "connect-src https://8.8.4.4",
+        ),
+        ("8.8.4.4", json!([]), "connect-src 'none'"),
+    ] {
+        let (_, told) = b.h.json(open_at(&page, at)).await;
+        assert_eq!(told["data"]["connect_domains"], hosts, "{}", told);
+        let (_, headers, _) = b.h.send(open_at(&format!("{page}/frame"), at)).await;
+        let policy = said(&headers, "content-security-policy");
+        assert!(policy.split("; ").any(|one| one == rule), "{}", policy);
+    }
+}
+
 /// Everything else of OpenAlgo's is still framed by nobody.
 #[tokio::test]
 async fn no_other_page_may_be_framed() {

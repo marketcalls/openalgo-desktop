@@ -2,7 +2,7 @@
 //! and the addresses of OpenAlgo's own it never may.
 
 use super::super::policy::{Network, Place};
-use super::{page, URL};
+use super::{page, viewer, URL, WINDOW};
 use crate::config::ServerConfigUpdate;
 use crate::state::testing::{build, TestCtx};
 use crate::state::AppState;
@@ -15,8 +15,11 @@ fn app() -> TestCtx {
 
 /// The hosts of `named` a page of the connector at `url` may talk to.
 fn talks(app: &AppState, url: &str, here: bool, named: &[&str]) -> Vec<String> {
-    let place = Place::of(app, url, here).unwrap();
-    let network = Network::of(&page(named, &[]), &place);
+    given(&Place::of(app, url, &viewer(here, WINDOW)).unwrap(), named)
+}
+
+fn given(place: &Place, named: &[&str]) -> Vec<String> {
+    let network = Network::of(&page(named, &[]), place);
     let told = network.connect.len() + network.refused.len();
     assert_eq!(
         told,
@@ -193,10 +196,62 @@ async fn a_device_on_the_network_is_given_only_to_its_own_page() {
     assert!(talks(&t.ctx, at_nas, true, &["http://192.168.1.50"]).is_empty());
 }
 
+/// A name only the trader's network answers to, like a number of it: for the
+/// connector at it alone, and never with every other device beside it.
+#[tokio::test]
+async fn a_name_of_the_network_is_given_only_to_its_own_page() {
+    let t = app();
+    for named in [
+        "https://nas.local",
+        "wss://NAS.local:8443",
+        "https://printer.lan",
+        "https://vault.corp.internal",
+        "https://nas.home.arpa",
+        "https://*.home.arpa",
+        "https://desk.tail1234.ts.net",
+        "https://*.tail1234.ts.net",
+        "https://*.ts.net",
+    ] {
+        for (url, here) in [(URL, true), (URL, false), (LOCAL, true)] {
+            let given = talks(&t.ctx, url, here, &[named]);
+            assert!(given.is_empty(), "{} for {} (here: {})", named, url, here);
+        }
+    }
+    let own = "https://nas.home.arpa:8443";
+    let beside = ["https://tv.home.arpa", "https://*.home.arpa", own];
+    for at_nas in ["https://nas.home.arpa/mcp", "https://NAS.home.arpa./mcp"] {
+        assert_eq!(talks(&t.ctx, at_nas, false, &beside), [own], "{}", at_nas);
+    }
+    // Names on the internet that only look like one.
+    let public = [
+        "https://nas.local.example.com",
+        "https://notts.net",
+        "https://*.mylan.example",
+    ];
+    assert_eq!(talks(&t.ctx, URL, true, &public), public);
+}
+
+/// The host the trader has OpenAlgo open at, which no setting holds.
+#[tokio::test]
+async fn no_page_is_given_the_host_openalgo_is_open_at() {
+    let t = app();
+    for (at, named) in [
+        ("desk.example.co:8080", "https://desk.example.co"),
+        ("Desk.example.co", "wss://desk.example.co:8443"),
+        ("desk.example.co", "https://*.example.co"),
+        ("8.8.4.4:5000", "https://8.8.4.4"),
+    ] {
+        let elsewhere = Place::of(&t.ctx, URL, &viewer(false, WINDOW)).unwrap();
+        assert_eq!(given(&elsewhere, &[named]), [named], "{}", named);
+        let there = Place::of(&t.ctx, URL, &viewer(false, at)).unwrap();
+        assert!(given(&there, &[named]).is_empty(), "{} at {}", named, at);
+    }
+}
+
 #[tokio::test]
 async fn the_policy_closes_what_the_page_does_not_name() {
     let t = app();
-    let place = Place::of(&t.ctx, URL, true).unwrap();
+    let place = Place::of(&t.ctx, URL, &viewer(true, WINDOW)).unwrap();
     let none = Network::of(&page(&[], &[]), &place).header();
     for rule in [
         "sandbox allow-scripts allow-forms",
@@ -254,7 +309,7 @@ async fn the_policy_closes_what_the_page_does_not_name() {
 #[tokio::test]
 async fn too_many_hosts_are_refused_and_not_cut_out_in_silence() {
     let t = app();
-    let place = Place::of(&t.ctx, URL, true).unwrap();
+    let place = Place::of(&t.ctx, URL, &viewer(true, WINDOW)).unwrap();
     let many: Vec<String> = (0..128)
         .map(|n| format!("https://h{n}.example.com"))
         .collect();

@@ -3,14 +3,13 @@
 
 use super::super::link::{judged, ON_THE_NETWORK, OURS, UNREADABLE};
 use super::super::policy::Place;
+use super::{viewer, WINDOW};
 use crate::config::ServerConfigUpdate;
 use crate::state::testing::{build, TestCtx};
 
 const FAR: &str = "https://draw.example.org/mcp";
 const LOCAL: &str = "http://127.0.0.1:9000/mcp";
 const AT_NAS: &str = "https://192.168.1.50/mcp";
-/// What the app's own window is loaded from.
-const WINDOW: Option<&str> = Some("127.0.0.1:5000");
 
 /// OpenAlgo with a public host, a feed of its own there, and a broker that
 /// sends the trader back to a third.
@@ -37,17 +36,17 @@ fn app() -> TestCtx {
 }
 
 fn all_refused(t: &TestCtx, connector: &str, here: bool, links: &[&str], why: &str) {
-    let place = Place::of(&t.ctx, connector, here).unwrap();
+    let place = Place::of(&t.ctx, connector, &viewer(here, WINDOW)).unwrap();
     for link in links {
-        let told = judged(&place, link, WINDOW).map(String::from);
+        let told = judged(&place, link).map(String::from);
         assert_eq!(told, Err(why), "{} for {} ({})", link, connector, here);
     }
 }
 
 fn all_open(t: &TestCtx, connector: &str, here: bool, links: &[&str]) {
-    let place = Place::of(&t.ctx, connector, here).unwrap();
+    let place = Place::of(&t.ctx, connector, &viewer(here, WINDOW)).unwrap();
     for link in links {
-        let told = judged(&place, link, WINDOW);
+        let told = judged(&place, link);
         assert!(told.is_ok(), "{} for {}: {:?}", link, connector, told);
     }
 }
@@ -88,7 +87,6 @@ async fn no_link_leads_to_openalgo_by_any_of_its_names() {
 #[tokio::test]
 async fn no_link_leads_to_where_the_trader_has_openalgo_open() {
     let t = app();
-    let place = Place::of(&t.ctx, FAR, false).unwrap();
     for (at, link) in [
         (
             "desk.example.co:8080",
@@ -98,12 +96,8 @@ async fn no_link_leads_to_where_the_trader_has_openalgo_open() {
         ("8.8.4.4", "http://[::ffff:8.8.4.4]/auth/logout"),
         ("[2606:4700::9]:5000", "http://[2606:4700:0::9]/auth/logout"),
     ] {
-        assert!(
-            judged(&place, link, Some(at)).is_err(),
-            "{} at {}",
-            link,
-            at
-        );
+        let place = Place::of(&t.ctx, FAR, &viewer(false, at)).unwrap();
+        assert!(judged(&place, link).is_err(), "{} at {}", link, at);
     }
 }
 
@@ -196,8 +190,8 @@ async fn the_network_is_opened_only_for_a_connector_in_reach_of_it() {
 #[tokio::test]
 async fn a_link_is_opened_as_it_was_judged() {
     let t = app();
-    let place = Place::of(&t.ctx, FAR, true).unwrap();
-    let opened = |link: &str| judged(&place, link, WINDOW).map(String::from);
+    let place = Place::of(&t.ctx, FAR, &viewer(true, WINDOW)).unwrap();
+    let opened = |link: &str| judged(&place, link).map(String::from);
     let odd = "HTTPS://Draw.Example.org:443/a b/\u{202e}x?q=1#part";
     assert_eq!(
         opened(odd).unwrap(),

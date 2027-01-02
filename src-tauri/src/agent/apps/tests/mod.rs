@@ -1,18 +1,30 @@
 //! A connector's own page in the chat: what its policy may name
 //! ([`policy`]), what is kept and for how long ([`store`]), which links it
-//! may have opened ([`link`]), and the answer the trader gave to one call. What a page reaches is tested over HTTP in
-//! `server::tests::agent_apps`, and what an answer shows in
-//! `agent::mcp::tests::pages`.
+//! may have opened ([`link`]), and the answer the trader gave to one call.
+//! What a page reaches is tested over HTTP in `server::tests::agent_apps`,
+//! and what an answer shows in `agent::mcp::tests::pages`.
 
 mod link;
 mod policy;
 mod store;
 
 use super::approvals::{Approvals, MAX_OPEN, OPEN_FOR};
+use super::policy::Viewer;
 use super::store::{origin_of, KeptPage};
 use std::time::{Duration, Instant};
 
 const URL: &str = "https://192.0.2.30/mcp";
+/// What the app's own window is loaded from.
+const WINDOW: &str = "127.0.0.1:5000";
+
+/// The trader, on this computer or elsewhere, with OpenAlgo open at `at`.
+fn viewer(here: bool, at: &str) -> Viewer {
+    Viewer {
+        user: "admin".into(),
+        here,
+        at: Some(at.into()),
+    }
+}
 
 fn page(connect: &[&str], resources: &[&str]) -> KeptPage {
     let owned = |hosts: &[&str]| hosts.iter().map(|h| h.to_string()).collect();

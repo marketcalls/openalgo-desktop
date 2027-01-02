@@ -8,21 +8,25 @@
 //! SECURITY: no page's policy ever reaches OpenAlgo:
 //!
 //! - It never names `'self'`, nor any address OpenAlgo answers at: its public
-//!   hosts, the numbers of this computer's own, and every port it uses, under
-//!   every name of this computer ([`Place`]).
+//!   hosts, the one the trader has it open at, the numbers of this computer's
+//!   own, and every port it uses, under every name of this computer
+//!   ([`Place`]).
 //! - Plain http reaches this computer alone. OpenAlgo speaks nothing else
 //!   here, so a name that leads to this computer does not reach it either.
 //! - A host on this computer is given to a page only where its connector runs
 //!   on this computer, and the trader looks at it on this computer: on a
 //!   phone, or with the server build, the same name is the visitor's own
 //!   device.
-//! - A number of the trader's network is given only to the page of a
-//!   connector at that number.
+//! - A device on the trader's network, by its number or by a name only such a
+//!   network answers to, is given only to the page of the connector at it. A
+//!   public name that leads to such a device is not seen through: only the
+//!   browser that opens it knows where it leads then.
 
 use super::store::KeptPage;
 use crate::agent::mcp::address::is_this_computer;
 use crate::agent::mcp::apps::page::MAX_DOMAINS;
-use crate::agent::outbound::place::{place, Place as Seen};
+use crate::agent::outbound::place::{is_local_name, place, Place as Seen};
+use crate::agent::providers::egress::unwrap_v4;
 use crate::config::{DEFAULT_HTTP_PORT, DEFAULT_WS_PORT, DEV_HTTP_PORT, DEV_WS_PORT};
 use crate::db::sqlite::credentials;
 use crate::edition;
@@ -42,12 +46,26 @@ const MAX_HOSTS_IN_HEADER: usize = 12_000;
 const LOADS: usize = 5;
 const TALKS: usize = 1;
 
+/// Names of private networks besides [`is_local_name`]'s: a home's, and those
+/// Tailscale gives the trader's own devices.
+const PRIVATE_NAMES: [&str; 2] = [".home.arpa", ".ts.net"];
+
+/// Who looks at a page, and where from.
+pub struct Viewer {
+    pub user: String,
+    /// They look at it on this computer.
+    pub here: bool,
+    /// The host their browser has OpenAlgo open at, with its port.
+    pub at: Option<String>,
+}
+
 /// Where a page is shown, and where OpenAlgo is from there.
 pub struct Place {
     /// The ports OpenAlgo answers at on this computer.
     pub(super) ports: Vec<u16>,
     /// The hosts OpenAlgo and its feed answer at besides this computer's own,
-    /// those a broker sends the trader back to among them.
+    /// those a broker sends the trader back to and the one the trader has it
+    /// open at among them.
     pub(super) public_hosts: Vec<String>,
     /// The host of the page's connector.
     pub(super) connector: Option<Host<String>>,
@@ -58,16 +76,16 @@ pub struct Place {
 }
 
 impl Place {
-    /// For a page of the connector at `url`, seen from this computer or not.
-    /// Blocking.
-    pub fn of(app: &AppState, url: &str, seen_here: bool) -> Result<Place> {
+    /// For a page of the connector at `url` that `viewer` looks at. Blocking.
+    pub fn of(app: &AppState, url: &str, viewer: &Viewer) -> Result<Place> {
         let config = app.server_config();
         let url = Url::parse(url).ok();
-        let seen_here = seen_here && !edition::SERVER;
+        let seen_here = viewer.here && !edition::SERVER;
         let mut public = credentials::redirect_urls(&*app.sqlite.conn()?)?;
         public.extend(config.host_server);
         public.extend(config.websocket_url);
         public.extend(config.redirect_url);
+        public.extend(viewer.at.as_ref().map(|at| format!("http://{at}/")));
         Ok(Place {
             ports: vec![
                 config.http_port,
@@ -81,7 +99,7 @@ impl Place {
             public_hosts: public.iter().filter_map(|url| public_host(url)).collect(),
             seen_here,
             here: seen_here && url.as_ref().is_some_and(is_this_computer),
-            connector: url.and_then(|url| url.host().map(|host| host.to_owned())),
+            connector: url.and_then(|url| url.host().and_then(one_spelling)),
         })
     }
 
@@ -115,22 +133,20 @@ impl Place {
                 let readable = matches!(source.host.as_str(), "localhost" | "127.0.0.1");
                 self.here && readable && port.is_some()
             }
-            Some(ip) => {
-                let connectors = self.connector.as_ref().is_some_and(|host| match host {
-                    Host::Ipv4(own) => IpAddr::V4(*own) == ip,
-                    _ => false,
-                });
-                secure
-                    && source.host == ip.to_string()
-                    && match place(ip) {
-                        Seen::Internet => true,
-                        Seen::Network => connectors,
-                        Seen::ThisComputer | Seen::Never => false,
-                    }
-            }
-            None => secure && is_dotted(bare),
+            Some(ip) => secure && source.host == ip.to_string() && self.gives(&of_number(ip)),
+            // With its `*.`, which on a network stands for every device there.
+            None => secure && is_dotted(bare) && self.gives(&Host::Domain(source.host.clone())),
         };
         allowed.then(|| source.written())
+    }
+
+    /// Whether `host` is on the internet, or where the page's connector is.
+    fn gives(&self, host: &Host<String>) -> bool {
+        match whereabouts(host) {
+            Seen::Internet => true,
+            Seen::Network => self.connector.as_ref() == Some(host),
+            Seen::ThisComputer | Seen::Never => false,
+        }
     }
 }
 
@@ -189,6 +205,42 @@ fn number(host: &str) -> Option<Option<IpAddr>> {
     })
 }
 
+fn of_number(ip: IpAddr) -> Host<String> {
+    match ip {
+        IpAddr::V4(ip) => Host::Ipv4(ip),
+        IpAddr::V6(ip) => Host::Ipv6(ip),
+    }
+}
+
+/// A host without what only its spelling adds: the dot at the end of a name,
+/// and the IPv6 form of an IPv4 number.
+pub(super) fn one_spelling(host: Host<&str>) -> Option<Host<String>> {
+    Some(of_number(match host {
+        Host::Domain(name) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            return (!name.is_empty()).then_some(Host::Domain(name));
+        }
+        Host::Ipv4(ip) => IpAddr::V4(ip),
+        Host::Ipv6(ip) => unwrap_v4(IpAddr::V6(ip)),
+    }))
+}
+
+/// Where a host is, as far as its name or number says.
+pub(super) fn whereabouts(host: &Host<String>) -> Seen {
+    let on_the_network = |name: &str| {
+        !name.contains('.')
+            || is_local_name(name)
+            || PRIVATE_NAMES.iter().any(|end| name.ends_with(end))
+    };
+    match host {
+        Host::Domain(name) if names_this_computer(name) => Seen::ThisComputer,
+        Host::Domain(name) if on_the_network(name) => Seen::Network,
+        Host::Domain(_) => Seen::Internet,
+        Host::Ipv4(ip) => place(IpAddr::V4(*ip)),
+        Host::Ipv6(ip) => place(IpAddr::V6(*ip)),
+    }
+}
+
 /// The host of an address OpenAlgo answers at, unless it is this computer,
 /// which [`names_this_computer`] knows whatever the settings say.
 fn public_host(own: &str) -> Option<String> {
@@ -199,7 +251,7 @@ fn public_host(own: &str) -> Option<String> {
 
 /// Every name and number of this computer, `ipc.localhost` and the other
 /// names a web view gives its own pages among them.
-pub(super) fn names_this_computer(host: &str) -> bool {
+fn names_this_computer(host: &str) -> bool {
     host == "localhost"
         || host.ends_with(".localhost")
         || number(host)
