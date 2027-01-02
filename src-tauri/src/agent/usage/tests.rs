@@ -23,6 +23,7 @@ fn db() -> Connection {
     store::migrate(&c).unwrap();
     store::migrate_identity(&c).unwrap();
     ledger::migrate(&c).unwrap();
+    crate::agent::apps::store::migrate(&c).unwrap();
     crate::agent::bots::store::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::media::store::migrate(&c).unwrap();

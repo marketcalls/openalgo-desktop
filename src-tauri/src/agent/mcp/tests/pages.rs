@@ -222,14 +222,15 @@ async fn what_is_no_page_or_is_too_large_is_said_to_be() {
             json!({"uri": ADDRESS, "mimeType": APP_MIME, "text": big}),
             Unreadable::TooLarge,
         ),
-        (
-            json!({"uri": ADDRESS, "mimeType": APP_MIME, "blob": blob}),
-            Unreadable::TooLarge,
-        ),
     ] {
         let c = chat_with(item).await;
         assert_eq!(read(&c).await.unwrap_err(), why);
     }
+    // As base64 it is already more than any answer may be.
+    let item = json!({"uri": ADDRESS, "mimeType": APP_MIME, "blob": blob});
+    let answer = json!({"contents": [item]});
+    let read = crate::agent::mcp::apps::page::read(&answer, ADDRESS);
+    assert_eq!(read.unwrap_err(), Unreadable::TooLarge);
 }
 
 // -- What one call gives its page ----------------------------------------------

@@ -62,8 +62,8 @@ impl Desk {
     }
 }
 
-#[test]
-fn a_page_is_kept_once_for_its_chat_and_found_by_its_digest() {
+#[tokio::test]
+async fn a_page_is_kept_once_for_its_chat_and_found_by_its_digest() {
     let d = desk();
     let app = &d.t.ctx;
     let first = d.keep(&page(&[], &[]), &given(1)).unwrap();
@@ -104,8 +104,8 @@ fn a_page_is_kept_once_for_its_chat_and_found_by_its_digest() {
 
 /// The owner of the data folder alone reads it.
 #[cfg(unix)]
-#[test]
-fn what_is_kept_is_for_its_owner_only() {
+#[tokio::test]
+async fn what_is_kept_is_for_its_owner_only() {
     use std::os::unix::fs::PermissionsExt;
     let d = desk();
     d.keep(&page(&[], &[]), &given(1)).unwrap();
@@ -120,8 +120,8 @@ fn what_is_kept_is_for_its_owner_only() {
     }
 }
 
-#[test]
-fn a_chat_keeps_so_many_and_leaves_nothing_of_one_more() {
+#[tokio::test]
+async fn a_chat_keeps_so_many_and_leaves_nothing_of_one_more() {
     let d = desk();
     for n in 0..MAX_PAGES {
         let one = KeptPage {
@@ -153,8 +153,8 @@ fn a_chat_keeps_so_many_and_leaves_nothing_of_one_more() {
 }
 
 /// A chat that is gone keeps nothing, not even its folder.
-#[test]
-fn nothing_is_kept_for_a_chat_that_is_gone() {
+#[tokio::test]
+async fn nothing_is_kept_for_a_chat_that_is_gone() {
     let d = desk();
     assert!(keep(&d.t.ctx, 4711, &page(&[], &[]), &given(1))
         .unwrap()
@@ -163,8 +163,8 @@ fn nothing_is_kept_for_a_chat_that_is_gone() {
 }
 
 /// Every chat together: the oldest goes, and never what was just kept.
-#[test]
-fn the_oldest_goes_when_all_of_it_is_too_much() {
+#[tokio::test]
+async fn the_oldest_goes_when_all_of_it_is_too_much() {
     let d = desk();
     let old = d.keep(&page(&[], &[]), &given(1)).unwrap();
     let most = MAX_BYTES;
@@ -187,8 +187,8 @@ fn the_oldest_goes_when_all_of_it_is_too_much() {
         .is_some());
 }
 
-#[test]
-fn one_no_answer_showed_for_long_is_not_sent_and_goes() {
+#[tokio::test]
+async fn one_no_answer_showed_for_long_is_not_sent_and_goes() {
     let d = desk();
     let names = d.keep(&page(&[], &[]), &given(1)).unwrap();
     d.set("UPDATE ag_app SET shown_at = '2001-01-01 00:00:00'");
@@ -211,8 +211,8 @@ fn one_no_answer_showed_for_long_is_not_sent_and_goes() {
 
 /// What a stop in the middle leaves behind goes at the next start, and what a
 /// running answer just wrote stays.
-#[test]
-fn a_start_tidies_what_a_stop_left() {
+#[tokio::test]
+async fn a_start_tidies_what_a_stop_left() {
     let d = desk();
     let app = &d.t.ctx;
     let names = d.keep(&page(&[], &[]), &given(1)).unwrap();
@@ -228,8 +228,8 @@ fn a_start_tidies_what_a_stop_left() {
     assert_eq!(d.rows(), 1, "a row with no file goes");
 }
 
-#[test]
-fn it_goes_with_its_chat() {
+#[tokio::test]
+async fn it_goes_with_its_chat() {
     let d = desk();
     let other = chat(&d.t);
     d.keep(&page(&[], &[]), &given(1)).unwrap();
@@ -246,8 +246,8 @@ fn it_goes_with_its_chat() {
 
 /// A file brings none, and holds none: what a stored step says of a page is
 /// left out.
-#[test]
-fn a_step_is_exported_without_its_page() {
+#[tokio::test]
+async fn a_step_is_exported_without_its_page() {
     let steps =
         json!([{"id": "c1", "name": "call_mcp_tool", "app": {"page": "a"}}, "x", {"id": "c2"}]);
     let left = json!([{"id": "c1", "name": "call_mcp_tool"}, "x", {"id": "c2"}]);
