@@ -504,16 +504,8 @@ pub fn delete(tx: &Connection, id: i64, user: &str) -> Result<bool> {
     Ok(gone == 1)
 }
 
-/// Delete a bot's automations with it; their ids.
-pub fn delete_of_bot(tx: &Connection, owner: &Owner) -> Result<Vec<i64>> {
-    let gone: Vec<i64> = of_bot_ids(tx, owner)?;
-    for id in &gone {
-        delete(tx, *id, &owner.user)?;
-    }
-    Ok(gone)
-}
-
-fn of_bot_ids(conn: &Connection, owner: &Owner) -> Result<Vec<i64>> {
+/// The automations of a bot.
+pub fn of_bot_ids(conn: &Connection, owner: &Owner) -> Result<Vec<i64>> {
     let ids = conn
         .prepare("SELECT id FROM ag_routine WHERE user_id = ?1 AND bot_id IS ?2")?
         .query_map(params![owner.user, owner.bot], |r| r.get(0))?

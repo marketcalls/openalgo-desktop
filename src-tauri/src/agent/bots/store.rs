@@ -17,6 +17,7 @@ use crate::agent::chat_apps;
 use crate::agent::check_backs;
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::follow_ups::store::{bot_deleted, Left};
+use crate::agent::inbox;
 use crate::agent::routines;
 use crate::agent::transfer;
 use crate::agent::watches;
@@ -27,6 +28,9 @@ use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension, Row, ToSql};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+
+/// What became of what a deleted bot asked.
+pub const DELETED: &str = "The bot was deleted.";
 
 /// Changes kept for one bot, the newest (the web's `BOT_CHANGES_KEPT`).
 const CHANGES_KEPT: i64 = 200;
@@ -290,6 +294,8 @@ pub fn save(conn: &Connection, user: &str, bot: Bot, now: DateTime<Utc>) -> Resu
 /// else what it left waiting: those messages were written to it, and are not
 /// asked as the built-in bot unless the trader sends them again.
 ///
+/// What it asked there leaves the Inbox with it.
+///
 /// An approval that waits in one of them ends here: it was asked for with
 /// this bot's switches, and the built-in bot may trade where this one may
 /// not, or Live where this one trades in the sandbox.
@@ -319,6 +325,7 @@ pub fn delete(
         bot: Some(id),
     };
     transfer::store::bot_deleted(&tx, &owner)?;
+    inbox::store::settle_of_bot(&tx, id, user, DELETED, now)?;
     // The one its automations reported into is a plain chat from here on: it
     // is not the built-in bot's for its own.
     tx.execute(

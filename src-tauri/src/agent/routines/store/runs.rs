@@ -375,6 +375,12 @@ pub fn ended(
     Ok(closed == 1)
 }
 
+/// Whether the run has its row yet.
+pub fn exists(conn: &Connection, id: i64) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM ag_routine_run WHERE id = ?1)";
+    Ok(conn.query_row(sql, [id], |r| r.get(0))?)
+}
+
 /// A run that has not ended.
 #[derive(Debug, Clone)]
 pub struct OpenRun {

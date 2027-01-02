@@ -358,6 +358,7 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/bots/store.rs
   # Test: src-tauri/src/agent/bots/tests.rs "deleting_a_bot_leaves_its_chats_and_their_spending_with_the_builtin_bot"
+  # Test: src-tauri/src/agent/bots/tests.rs "what_a_deleted_bot_asked_leaves_the_inbox"
   # Test: src-tauri/src/agent/chat/tests/bots.rs "an_order_of_a_deleted_bot_is_not_placed"
   # Test: src-tauri/src/agent/chat/tests/bots.rs "an_order_is_not_placed_in_a_chat_that_became_another_bots"
   # Test: src/pages/agent/AgentChat.bots.test.tsx "deletes a bot from its sidebar menu after asking, and its open chat goes to the built-in bot"
@@ -367,6 +368,7 @@ Feature: The Agent and the chart Assistant
     When the trader deletes it and confirms
     Then its chats are listed under "OpenAlgo"
     And an order that waited for approval in them can no longer be approved
+    And what it asked is no longer in the Inbox
     And what they cost stays in this month's spend
 
   # Source: src-tauri/src/agent/chat/build.rs
@@ -5008,6 +5010,18 @@ Feature: The Agent and the chart Assistant
       | found something   | the chat has its report, once                    |
       | found nothing new | the chat has nothing of it, and the list says so |
       | has a question    | the chat has the question, and so has the Inbox  |
+
+  # Source: src-tauri/src/agent/unattended/ties.rs
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "an_order_of_a_deleted_automation_is_approved_nowhere"
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "an_order_asked_for_after_the_deletion_is_no_card"
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "a_question_of_a_deleted_automation_waits_for_nobody"
+  @FR-AI-332
+  Scenario: An automation is deleted while its order waits
+    Given a run of an automation that asked to buy 1 SBIN
+    When the trader deletes the automation
+    Then the order is no longer in the Inbox
+    And approving it in the chat or on the phone places nothing
+    And they are told that the automation was deleted
 
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/routines/reports/tests.rs "a_report_stays_when_a_message_above_it_is_asked_again"

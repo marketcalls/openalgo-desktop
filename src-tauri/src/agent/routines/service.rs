@@ -326,8 +326,8 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Answer {
 /// Delete an automation in the caller's transaction, and settle what waits
 /// about it.
 pub fn remove(tx: &Connection, routine: &Routine, now: DateTime<Utc>) -> Result<()> {
-    store::delete(tx, routine.id, &routine.owner.user)?;
     told::deleted(tx, routine.id, now)?;
+    store::delete(tx, routine.id, &routine.owner.user)?;
     Ok(())
 }
 

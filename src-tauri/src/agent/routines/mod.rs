@@ -45,14 +45,28 @@ pub mod triggers;
 pub mod webhooks;
 
 use crate::agent::bots::store::Owner;
+use crate::agent::unattended::{StartedFor, TurnOrigin};
 use crate::error::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 
 /// A bot is deleted: its automations go with it, and what waited about them.
 pub fn bot_deleted(tx: &Connection, owner: &Owner, now: DateTime<Utc>) -> Result<()> {
-    for routine in store::delete_of_bot(tx, owner)? {
+    for routine in store::of_bot_ids(tx, owner)? {
         told::deleted(tx, routine, now)?;
+        store::delete(tx, routine, &owner.user)?;
     }
     Ok(())
+}
+
+/// Whether what an answer was `started_for` is an automation that has been
+/// deleted since: nothing it asks for is given any more.
+///
+/// Its run's row says so. A row goes with its automation, and otherwise only
+/// once its run has ended; its id is never given again.
+pub fn is_deleted(conn: &Connection, started_for: Option<StartedFor>) -> Result<bool> {
+    match started_for {
+        Some(run) if run.origin == TurnOrigin::Routine => Ok(!store::runs::exists(conn, run.row)?),
+        _ => Ok(false),
+    }
 }

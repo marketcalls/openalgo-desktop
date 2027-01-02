@@ -1,8 +1,8 @@
 //! What the Inbox is told of an automation: that it could not run, that it
-//! reached its limit, and that it runs again.
+//! reached its limit, that it runs again, and that it was deleted.
 
 use super::store::Routine;
-use crate::agent::inbox::store::{settle, Kind, NewItem, SettledBy, Which};
+use crate::agent::inbox::store::{settle, settle_of_runs, Kind, NewItem, SettledBy, Which};
 use crate::agent::inbox::words::{one_line, PREVIEW_CHARS};
 use crate::agent::inbox::{open_once, After};
 use crate::agent::unattended::TurnOrigin;
@@ -12,7 +12,8 @@ use rusqlite::Connection;
 use serde_json::json;
 
 const RAN_AGAIN: &str = "The automation ran again.";
-const DELETED: &str = "The automation was deleted.";
+/// What becomes of whatever waited for it.
+pub const DELETED: &str = "The automation was deleted.";
 
 fn item(routine: &Routine, about: &str, text: &str) -> NewItem {
     let text = one_line(text, PREVIEW_CHARS);
@@ -61,8 +62,12 @@ pub fn runs_again(tx: &Connection, routine: i64, now: DateTime<Utc>) -> Result<A
     settle(tx, &failures, SettledBy::Resolved, RAN_AGAIN, now).map(After::changed)
 }
 
-/// It was deleted, and what waited about it with it.
+/// It is about to be deleted, and with it goes what waits about it and what
+/// its runs asked. An approval one of them waits for holds no longer
+/// ([`crate::agent::unattended::ties`]).
 pub fn deleted(tx: &Connection, routine: i64, now: DateTime<Utc>) -> Result<After> {
     let all = Which::of_routine(routine, None);
-    settle(tx, &all, SettledBy::Resolved, DELETED, now).map(After::changed)
+    let about = settle(tx, &all, SettledBy::Resolved, DELETED, now)?;
+    let asked = settle_of_runs(tx, routine, DELETED, now)?;
+    Ok(After::changed(about || asked))
 }

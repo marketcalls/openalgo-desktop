@@ -9,6 +9,7 @@
 use super::words::{approval_card, calls_in_words, one_line, subject_of, SUBJECT_CHARS};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::run::PausedState;
+use crate::agent::unattended::TurnOrigin;
 use crate::error::Result;
 use crate::messaging::channels::ChannelName;
 use chrono::{DateTime, Utc};
@@ -608,6 +609,48 @@ pub fn settle(
         ],
     )?;
     Ok(settled > 0)
+}
+
+/// Settle what the runs of an automation asked in their chats: questions and
+/// sign-ins. What the trader's own message there led to is theirs.
+pub fn settle_of_runs(
+    conn: &Connection,
+    routine: i64,
+    outcome: &str,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let settled = conn.execute(
+        "UPDATE ag_inbox SET state = 'settled', settled_at = ?1, settled_by = ?2, outcome = ?3
+         WHERE state = 'open' AND origin = ?4 AND kind <> 'approval' AND conversation_id IN
+             (SELECT conversation_id FROM ag_routine_run WHERE routine_id = ?5)",
+        params![
+            stamp(now),
+            SettledBy::Resolved.as_str(),
+            outcome,
+            TurnOrigin::Routine.as_str(),
+            routine
+        ],
+    )?;
+    Ok(settled > 0)
+}
+
+/// Settle what a bot asked, before its chats are given to the built-in one,
+/// which would read the answer as its own. An approval ends with its run.
+pub fn settle_of_bot(
+    conn: &Connection,
+    bot: i64,
+    user: &str,
+    outcome: &str,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE ag_inbox SET state = 'settled', settled_at = ?1, settled_by = ?2, outcome = ?3
+         WHERE state = 'open' AND user_id = ?4 AND kind <> 'approval'
+           AND CASE WHEN conversation_id IS NULL THEN bot_id = ?5
+               ELSE conversation_id IN (SELECT id FROM ag_conversation WHERE bot_id = ?5) END",
+        params![stamp(now), SettledBy::Resolved.as_str(), outcome, user, bot],
+    )?;
+    Ok(())
 }
 
 /// Say how a run's newest approval ended, settled by now or not.

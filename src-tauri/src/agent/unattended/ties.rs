@@ -14,7 +14,9 @@
 //!   browser (a sign-out, a lock, a password change, a fresh start, an
 //!   account reset, the daily boundary) and with the process (a restart).
 //!   What the trader asked for themselves keeps its rule: its card stays for
-//!   whoever signs in next, for its ten minutes.
+//!   whoever signs in next, for its ten minutes;
+//! - **the automation**, for the answer of its run: once it is deleted, nothing
+//!   its run asked for is given.
 //!
 //! [`end_if_broken`] asks it of an approval that is being given, so nothing
 //! depends on a sweep having run; [`settle`] ends the rest, and those whose
@@ -25,11 +27,13 @@ use crate::agent::chat::paused_state;
 use crate::agent::conversations::store::stamp;
 use crate::agent::inbox::store::SettledBy;
 use crate::agent::inbox::{self, After, WrotePast};
+use crate::agent::routines;
 use crate::agent::run::PausedState;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
+use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -52,6 +56,8 @@ pub enum Broken {
     Session,
     Mode,
     Account,
+    /// The automation whose run asked was deleted.
+    Automation,
 }
 
 impl Broken {
@@ -61,6 +67,7 @@ impl Broken {
             Broken::Session => "You signed out, or OpenAlgo restarted, after this was asked, so nothing was done. Ask the bot again.",
             Broken::Mode => "OpenAlgo was switched between live and analyzer mode after this was asked, so nothing was done. Ask the bot again.",
             Broken::Account => "Another broker account was connected after this was asked, so nothing was done. Ask the bot again.",
+            Broken::Automation => "The automation that asked this was deleted, so nothing was done.",
         }
     }
 }
@@ -129,19 +136,26 @@ impl AskedUnder {
     }
 }
 
+/// Why the approval of `paused` holds no longer.
+fn broken(conn: &Connection, paused: &PausedState, now: &Holds) -> Result<Option<Broken>> {
+    if routines::is_deleted(conn, paused.started_for)? {
+        return Ok(Some(Broken::Automation));
+    }
+    let asked = paused.asked_under.as_ref();
+    Ok(asked.and_then(|asked| asked.broken(now)))
+}
+
 /// End the approval this resume has claimed when it holds no longer.
 pub async fn end_if_broken(
     app: &Arc<AppState>,
     run_id: &str,
     paused: &PausedState,
 ) -> Result<Option<Broken>> {
-    let Some(asked) = paused.asked_under.clone() else {
-        return Ok(None);
-    };
-    let run = run_id.to_string();
+    let (run, paused) = (run_id.to_string(), paused.clone());
     let ended = app
         .blocking(move |ctx| {
-            let Some(broken) = asked.broken(&Holds::now(ctx)) else {
+            let holds = Holds::now(ctx);
+            let Some(broken) = broken(&*ctx.sqlite.conn()?, &paused, &holds)? else {
                 return Ok(None);
             };
             let end = End {
@@ -201,13 +215,20 @@ fn end_all(app: &AppState, ends: &[End], state: &str) -> Result<(Vec<String>, Af
 
 /// Why an approval that waits has to end now: its time is over, or what it
 /// was asked under is another.
-fn over(waits: &Waiting, holds: &Holds, now: DateTime<Utc>) -> Option<(SettledBy, &'static str)> {
+fn over(
+    conn: &Connection,
+    waits: &Waiting,
+    holds: &Holds,
+    now: DateTime<Utc>,
+) -> Result<Option<(SettledBy, &'static str)>> {
     if waits.expires_at <= stamp(now) {
-        return Some((SettledBy::Timeout, inbox::RAN_OUT));
+        return Ok(Some((SettledBy::Timeout, inbox::RAN_OUT)));
     }
-    let asked = paused_state(&waits.pending)?.asked_under?;
-    let broken = asked.broken(holds)?;
-    Some((SettledBy::Withdrawn, broken.words()))
+    let Some(paused) = paused_state(&waits.pending) else {
+        return Ok(None);
+    };
+    let broken = broken(conn, &paused, holds)?;
+    Ok(broken.map(|broken| (SettledBy::Withdrawn, broken.words())))
 }
 
 /// End every approval that holds no longer. Each ends once, whoever finds it.
@@ -219,17 +240,16 @@ pub async fn settle(app: &Arc<AppState>) {
                 return Ok(Default::default());
             }
             let (holds, now) = (Holds::now(ctx), ctx.now());
-            let ends: Vec<End> = waiting
-                .into_iter()
-                .filter_map(|w| {
-                    let (by, why) = over(&w, &holds, now)?;
-                    Some(End {
-                        run: w.run_id,
-                        by,
-                        why,
-                    })
-                })
-                .collect();
+            let mut ends = Vec::new();
+            {
+                let conn = ctx.sqlite.conn()?;
+                for w in waiting {
+                    if let Some((by, why)) = over(&conn, &w, &holds, now)? {
+                        let run = w.run_id;
+                        ends.push(End { run, by, why });
+                    }
+                }
+            }
             if ends.is_empty() {
                 return Ok(Default::default());
             }

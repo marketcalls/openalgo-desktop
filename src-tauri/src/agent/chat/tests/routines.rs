@@ -10,9 +10,13 @@ use crate::agent::bots::store::Owner;
 use crate::agent::contract::policy::{RunPolicy, RunSettings};
 use crate::agent::contract::tool::{Capability, Surface};
 use crate::agent::conversations::store;
+use crate::agent::inbox;
 use crate::agent::routines::reports::reading::RULES;
+use crate::agent::routines::told;
 use crate::agent::tools::openui;
 use crate::agent::unattended::clock::look;
+use crate::agent::unattended::ties::Broken;
+use crate::agent::unattended::{StartedFor, TurnOrigin};
 use crate::messaging::channels::settings::save_webhook;
 use crate::messaging::channels::testkit::{url, with_provider, Provider, SLACK_URL};
 use crate::messaging::channels::webhook::WebhookKind;
@@ -177,6 +181,105 @@ async fn without_may_offer_orders_it_has_no_order_tool() {
     look_after(&h, 5).await;
     assert_eq!(runs(&h, id).await.len(), 1);
     assert!(tools_offered(&h, 0).is_empty());
+}
+
+async fn deleted(h: &Harness, id: i64) {
+    let path = format!("/agent/api/routines/{}", id);
+    let (s, v) = h.json("DELETE", &path, None).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+}
+
+/// SECURITY: an order of a run is approved nowhere once its automation is
+/// deleted, whether or not the card was looked at since (the web's
+/// `test_a_deleted_routine_takes_its_runs_approvals_with_it`).
+#[tokio::test]
+async fn an_order_of_a_deleted_automation_is_approved_nowhere() {
+    for looked_at in [false, true] {
+        let script = vec![order(), Reply::Text(vec!["Placed."])];
+        let (h, id) = with_one(script, json!({"trading_enabled": true})).await;
+        look_after(&h, 5).await;
+        let chat = runs(&h, id).await[0]["conversation_id"].as_i64().unwrap();
+        let run = chat_of(&h, chat).await["open_requests"][0]["run_id"].clone();
+        let (_, before) = h.json("GET", "/agent/api/inbox", None).await;
+        assert_eq!(before["data"]["count"], 1, "{}", before);
+        deleted(&h, id).await;
+        if looked_at {
+            let (_, inbox) = h.json("GET", "/agent/api/inbox", None).await;
+            assert_eq!(inbox["data"]["count"], 0, "{}", inbox);
+        }
+        let (s, v) = approve(&h, run.as_str().unwrap(), chat).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{}", v);
+        assert_eq!(v["message"], Broken::Automation.words());
+        assert!(!sent(&run));
+    }
+}
+
+/// What a run asks for once its automation is deleted waits for nobody (the
+/// web's `test_what_a_deleted_routine_s_run_asks_for_is_settled_and_pings_nobody`).
+#[tokio::test]
+async fn an_order_asked_for_after_the_deletion_is_no_card() {
+    let (reply, go_on) = held("Up", order());
+    let (h, id) = with_one(vec![reply], json!({"trading_enabled": true})).await;
+    start_now(&h, id).await;
+    h.fake.wait_for_requests(1).await;
+    let chat = runs(&h, id).await[0]["conversation_id"].as_i64().unwrap();
+    deleted(&h, id).await;
+    go_on.notify_one();
+    idle(&h).await;
+    let (run, outcome): (String, String) = {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        let kept = "SELECT run_id, outcome FROM ag_inbox WHERE kind = 'approval'";
+        conn.query_row(kept, [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    assert_eq!(outcome, told::DELETED);
+    let (s, v) = approve(&h, &run, chat).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{}", v);
+    assert!(!sent(&json!(run)));
+}
+
+/// What its runs asked goes with an automation, and a later one of them waits
+/// for nobody. What the trader's own message in that chat leads to is theirs
+/// (the web's `test_the_trader_s_own_turn_in_a_deleted_routine_s_run_chat_opens_as_usual`).
+#[tokio::test]
+async fn a_question_of_a_deleted_automation_waits_for_nobody() {
+    let (h, id) = with_one(vec![Reply::Text(vec!["Ok."])], json!({})).await;
+    look_after(&h, 5).await;
+    let run = runs(&h, id).await.remove(0);
+    let chat = run["conversation_id"].as_i64().unwrap();
+    let of_run = Some(StartedFor {
+        origin: TurnOrigin::Routine,
+        row: run["id"].as_i64().unwrap(),
+    });
+    let left = inbox::Left {
+        questions: vec![json!({"id": "q1", "questions": [{"question": "Buy it?"}]})],
+        sign_in: Some("/agent/config/connectors/custom/acme".into()),
+    };
+    let asks = |started_for| {
+        let by = inbox::AskedBy {
+            user: USER.into(),
+            started_for,
+            question: Default::default(),
+            trading: false,
+            web_search: false,
+            surface: "chat",
+        };
+        let (conn, now) = (h.ctx().sqlite.conn().unwrap(), h.ctx().now());
+        let after = inbox::answer_left(&conn, chat, &by, &left, now).unwrap();
+        after.alerts().len()
+    };
+    let waiting = || {
+        let (conn, now) = (h.ctx().sqlite.conn().unwrap(), h.ctx().now());
+        inbox::store::waiting_in(&conn, chat, now).unwrap().len()
+    };
+    assert_eq!((asks(of_run), waiting()), (2, 2));
+    asks(None);
+    assert_eq!(waiting(), 3);
+    deleted(&h, id).await;
+    assert_eq!(waiting(), 1, "the trader's own stays");
+    assert_eq!((asks(of_run), waiting()), (0, 1));
+    asks(None);
+    assert_eq!(waiting(), 2);
 }
 
 /// An approval nobody gives ends the run, and it says so.
@@ -422,10 +525,14 @@ async fn with_slack(script: Vec<Reply>) -> (Harness, i64, Arc<Provider>) {
     (h, id, provider)
 }
 
-async fn run_now(h: &Harness, id: i64) {
+async fn start_now(h: &Harness, id: i64) {
     let path = format!("/agent/api/routines/{}/run", id);
     let (s, v) = h.json("POST", &path, Some(json!({}))).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
+}
+
+async fn run_now(h: &Harness, id: i64) {
+    start_now(h, id).await;
     idle(h).await;
 }
 

@@ -6,6 +6,7 @@
 use super::checks::{self, Known};
 use super::{history, store, Bot, BUILTIN_NAME};
 use crate::agent::conversations::store::{self as chats, NewConversation};
+use crate::agent::inbox::store::{self as items, Kind, NewItem};
 use crate::agent::models::store::{self as models, NewModel};
 use crate::db::sqlite::migrations::run_migrations;
 use crate::db::sqlite::SqliteDb;
@@ -410,6 +411,34 @@ fn deleting_a_bot_leaves_its_chats_and_their_spending_with_the_builtin_bot() {
     let last = other.id.unwrap();
     assert!(store::delete(&conn, last, USER, at(2)).unwrap().is_some());
     assert!(bot(&conn, "Next").id.unwrap() > last);
+}
+
+/// The web's `delete_bot`: what a bot asked is not answered by the built-in
+/// one, and another bot's question stays.
+#[test]
+fn what_a_deleted_bot_asked_leaves_the_inbox() {
+    let (_dir, db) = db();
+    let conn = db.conn().unwrap();
+    let (desk, other) = (bot(&conn, "Desk").id, bot(&conn, "Other").id);
+    let asks = |of: Option<i64>, in_a_chat: bool| {
+        let chat = in_a_chat.then(|| chat_of(&conn, of));
+        let item = NewItem {
+            conversation: chat,
+            bot_id: of,
+            ..NewItem::new(USER, Kind::Question, "chat", "SBIN", "Buy it?")
+        };
+        items::open(&conn, &item, at(1)).unwrap().unwrap()
+    };
+    let gone = [asks(desk, true), asks(desk, false)];
+    let kept = [asks(other, true), asks(other, false), asks(None, true)];
+    store::delete(&conn, desk.unwrap(), USER, at(2)).unwrap();
+    let waits = items::waiting(&conn, USER, at(2)).unwrap().rows;
+    let waits: Vec<i64> = waits.iter().rev().map(|item| item.id).collect();
+    assert_eq!(waits, kept);
+    for id in gone {
+        let item = items::of_user(&conn, USER, id, at(2)).unwrap();
+        assert_eq!(item.unwrap().outcome.as_deref(), Some(store::DELETED));
+    }
 }
 
 #[test]

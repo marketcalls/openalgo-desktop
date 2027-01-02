@@ -25,6 +25,7 @@ use crate::agent::bots::store::bot_names;
 use crate::agent::contract::frames::WireId;
 use crate::agent::conversations::store as conversations;
 use crate::agent::leaving;
+use crate::agent::routines::{self, told::DELETED};
 use crate::agent::run::{Decisions, PausedState};
 use crate::agent::unattended::StartedFor;
 use crate::error::Result;
@@ -148,6 +149,25 @@ fn origin_of(started_for: Option<StartedFor>) -> &'static str {
     started_for.map_or(CHAT, |s| s.origin.as_str())
 }
 
+/// Open what an answer leaves for the trader. The run of an automation that
+/// was deleted meanwhile leaves nothing that waits: its item is kept as
+/// settled, and nobody is alerted (the web's `_open`).
+fn leave(
+    tx: &Connection,
+    item: &NewItem,
+    started_for: Option<StartedFor>,
+    now: DateTime<Utc>,
+) -> Result<After> {
+    if !routines::is_deleted(tx, started_for)? {
+        return open(tx, item, now);
+    }
+    if let Some(id) = store::open(tx, item, now)? {
+        let it = Which::item(id);
+        store::settle(tx, &it, SettledBy::Resolved, DELETED, now)?;
+    }
+    Ok(After::changed(true))
+}
+
 fn question_id(id: &WireId) -> Option<i64> {
     match id {
         WireId::Number(id) => Some(*id),
@@ -170,7 +190,7 @@ pub fn approval_asked(
         question: question_id(&state.user_message_id),
     };
     let item = store::approval(tx, &of, &paused.run_id, state, paused.expires_at.clone())?;
-    open(tx, &item, now)
+    leave(tx, &item, state.started_for, now)
 }
 
 /// What an answer that has ended leaves for the trader besides an approval.
@@ -229,11 +249,12 @@ pub fn answer_left(
         });
         let about = frame["id"].as_str().unwrap_or_default();
         let item = store::question(tx, &of, about, &text, card)?;
-        after = after.and(open(tx, &item, now)?);
+        after = after.and(leave(tx, &item, by.started_for, now)?);
     }
     // The trader who asked reads it in the answer.
     if let Some(link) = left.sign_in.as_deref().filter(|_| of.origin != CHAT) {
-        after = after.and(open(tx, &store::sign_in(tx, &of, link)?, now)?);
+        let item = store::sign_in(tx, &of, link)?;
+        after = after.and(leave(tx, &item, by.started_for, now)?);
     }
     Ok(after)
 }
