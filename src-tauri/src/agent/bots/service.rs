@@ -10,6 +10,7 @@ use crate::agent::conversations::store::Conversation;
 use crate::agent::events;
 use crate::agent::follow_ups;
 use crate::agent::reply::Refusal;
+use crate::agent::routines;
 use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::services::analyzer_service::AnalyzerService;
@@ -174,6 +175,10 @@ pub async fn update(
             let after = store::save(&tx, &user, after, now)?;
             let told = history::changes(&tx, &before, &after);
             store::record(&tx, &user, id, &told, now)?;
+            if before.archived && !after.archived {
+                let owner = Owner { user, bot: id };
+                routines::store::due_from_now(&tx, Some(&owner), now)?;
+            }
             tx.commit()?;
             Ok(Ok((before, after)))
         })
@@ -225,6 +230,8 @@ pub async fn delete(
         return Err(not_found());
     };
     follow_ups::bot_deleted(app, &waiting);
+    events::routines_changed(app);
+    events::inbox_changed(app);
     changed(app, true).await;
     Ok(json!({"status": "success", "message": "Bot deleted"}))
 }

@@ -47,7 +47,7 @@
 
 import { useQuery } from '@tanstack/react-query'
 import { AlertCircle, Inbox as InboxIcon, SquarePen } from 'lucide-react'
-import { Fragment, useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
   agentErrorMessage,
@@ -68,6 +68,7 @@ import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -253,6 +254,7 @@ export function AgentPanel({
 
   const { turnAsked, open: openModel, startNew: startNewModel, change: changeModel } = model
   const stamped = useStampedIds(messages)
+  const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
   const context = useContextControls({
     conversationId,
     messages,
@@ -430,6 +432,7 @@ export function AgentPanel({
           />
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{bot.name}</span>
         </button>
+        <UsedInSession turns={turnTools} className="text-text-2" />
         <Button
           asChild
           variant="ghost"

@@ -12,6 +12,7 @@ use super::{tell, words, After};
 use crate::agent::chat::approval::{Only, SentTo};
 use crate::agent::chat::{self, request, Caller, Refusal};
 use crate::agent::follow_ups::{self, Sent};
+use crate::agent::routines;
 use crate::agent::run::tape::Follower;
 use crate::agent::run::PausedState;
 use crate::agent::unattended::ties;
@@ -266,6 +267,17 @@ async fn reply(
         return Err(Refusal::bad_request(why));
     }
     let card = &item.card;
+    // An automation may have been told since to offer no orders.
+    let trading = match item.routine_id {
+        Some(routine) if trading => {
+            let user = caller.user.clone();
+            db(app, move |ctx| {
+                routines::store::offers_orders(&*ctx.sqlite.conn()?, routine, &user)
+            })
+            .await?
+        }
+        _ => trading,
+    };
     let message = json!({
         "message": text,
         "conversation_id": item.conversation,

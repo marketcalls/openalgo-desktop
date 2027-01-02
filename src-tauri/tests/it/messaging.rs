@@ -457,6 +457,30 @@ fn open_fds() -> usize {
     std::fs::read_dir("/dev/fd").map(|d| d.count()).unwrap_or(0)
 }
 
+/// What this process has open, by name where the system tells it (Linux), so
+/// a count that fails says whether a socket or a database was left open.
+#[cfg(unix)]
+fn open_files() -> Vec<String> {
+    let all = std::fs::read_dir("/proc/self/fd").into_iter().flatten();
+    let mut names: Vec<String> = all
+        .filter_map(|fd| std::fs::read_link(fd.ok()?.path()).ok())
+        .map(|name| name.display().to_string())
+        .collect();
+    names.sort();
+    names
+}
+
+/// The app's own tasks read the main database at their own times (the order
+/// reconciler, the Agent's clock and watches). A read that overlaps the bot's
+/// opens another pooled connection, three descriptors, in the middle of a
+/// count: that is the pool, which has a bound, not the bot. So the pool is
+/// full before the count starts.
+#[cfg(unix)]
+fn count_without_the_pool(h: &H) {
+    h.ctx.reconciler.stop();
+    drop(crate::quick_store::every_connection(&h.ctx.sqlite));
+}
+
 // ------------------------------------------------------------ Telegram
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1584,11 +1608,7 @@ async fn telegram_hundred_start_stop_cycles_leave_no_tasks_or_descriptors() {
     crate::isolated!(telegram_hundred_start_stop_cycles_leave_no_tasks_or_descriptors);
     let _serial = SERIAL.lock().await;
     let h = H::new(false);
-    // The order reconciler's passes ask every owner whether it holds an
-    // order, some through the database pool; a read that overlaps the bot's
-    // own opens another pooled connection (three descriptors) mid-count.
-    // That is the pool, not the bot: count without it.
-    h.ctx.reconciler.stop();
+    count_without_the_pool(&h);
     let (_fake, base, _j) = spawn_fake().await;
     h.start_telegram(&base).await;
     h.ctx.messaging.telegram.stop(&h.ctx).await;
@@ -1605,9 +1625,10 @@ async fn telegram_hundred_start_stop_cycles_leave_no_tasks_or_descriptors() {
     let fds_after = open_fds();
     assert!(
         fds_after <= fds_before + 4,
-        "fds {} -> {}",
+        "fds {} -> {}: {:?}",
         fds_before,
-        fds_after
+        fds_after,
+        open_files()
     );
     assert_eq!(h.ctx.task_count(), tasks_before);
 }
@@ -2217,8 +2238,7 @@ async fn whatsapp_bot_start_stop_cycles_are_clean() {
     );
     assert_eq!(h.ctx.messaging.whatsapp.tasks_alive().await, (false, false));
 
-    // As for Telegram: count without the order reconciler's pooled reads.
-    h.ctx.reconciler.stop();
+    count_without_the_pool(&h);
     let fds_before = open_fds();
     let tasks_before = h.ctx.task_count();
     for _ in 0..100 {
@@ -2232,9 +2252,10 @@ async fn whatsapp_bot_start_stop_cycles_are_clean() {
     let fds_after = open_fds();
     assert!(
         fds_after <= fds_before + 4,
-        "fds {} -> {}",
+        "fds {} -> {}: {:?}",
         fds_before,
-        fds_after
+        fds_after,
+        open_files()
     );
     assert_eq!(h.ctx.task_count(), tasks_before);
     // Still paired, session intact.

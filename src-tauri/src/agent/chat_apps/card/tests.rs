@@ -160,6 +160,11 @@ fn what_is_no_order_is_approved_in_openalgo() {
     for (tool, args) in [
         ("save_openscript", save),
         ("request_mcp_action", request),
+        (
+            "routine_resume",
+            json!({"routine": 7, "task": "the whole text"}),
+        ),
+        ("routine_manage", order.clone()),
         ("a_tool_of_tomorrow", order.clone()),
         ("place_order ", order.clone()),
         ("", order),

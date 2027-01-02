@@ -21,7 +21,7 @@ use crate::agent::websearch::fetch_url::{
     self, host_matches, redirect_refusal, url_key, Check, Source,
 };
 use crate::agent::websearch::payloads::{FetchFailed, NotOk, PageSlice};
-use crate::agent::websearch::providers::Outcome;
+use crate::agent::websearch::providers::{Age, Outcome};
 use crate::agent::websearch::settings::Config;
 use crate::agent::websearch::{keyed, label, FETCH_PROVIDERS};
 use crate::security::Secret;
@@ -180,7 +180,7 @@ impl WebTool {
                 notices.push(NEXT_NOT_TRIED.into());
                 break;
             }
-            let o = keyed::fetch_with(&self.shared.net, name, url, key).await;
+            let o = keyed::fetch_with(&self.shared.net, name, url, key, Age::Usual).await;
             mark_used(&ctx.app, &o).await;
             if o.busy {
                 // A provider that failed before this one is in the notices.

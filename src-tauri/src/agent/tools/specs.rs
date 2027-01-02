@@ -53,21 +53,45 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 
 /// The web's words that would send the model to something the desktop does
 /// not have, and what it reads instead: the tool, the web's words (in its
-/// description once), ours. The web cites a page with `WebSources`, a
-/// component its `render_ui` has and the desktop's has not; its watches read
-/// a price every 15 seconds, and the desktop's read each one.
-const DESKTOP_WORDS: [(&str, &str, &str); 2] = [
+/// description once), ours. The web's watches read a price every 15 seconds,
+/// and the desktop's read each one; its routines may run code and place orders
+/// on their own, and the desktop's do neither.
+const DESKTOP_WORDS: [(&str, &str, &str); 5] = [
     (
-        "show_data",
-        "go to render_ui, cited with WebSources.",
-        "go to render_ui, with the page cited in your answer.",
+        "call_mcp_tool",
+        "instead of reading\npage after page.",
+        "instead of reading\npage after page. It runs in SQLite: true and false are 1 and 0.",
     ),
     (
         "watch_price",
         "code checks it every 15 seconds with no model running",
         "code reads each price as it comes, with no model running",
     ),
+    (
+        "routine_manage",
+        "Pick what runs. An AI routine (this tool) is a turn of yours each run: for\njudgement, reading the news, web research. To watch something, a check\nthen AI routine is cheaper: give ``watch_url`` and you wake, with what changed\non the page, only when it changes; a check written as Python goes through\nroutine_code. For deterministic work (a fixed calculation, a report from the\nAPI, an order rule) write a code routine with routine_code instead: it runs\nno model at all.",
+        "Each run is a turn of yours: no routine runs code. To watch a page, a check\nis cheaper: give ``watch_url`` and you wake, with what changed on the page, only\nwhen it changes. Each time it looks is one of the day's web calls.",
+    ),
+    (
+        "routine_manage",
+        "Resuming a routine that places orders on its own goes through routine_resume,\nwhich the trader approves.",
+        "No routine places an order on its own: in one that may offer orders, the trader\napproves each. Only the trader turns that on, and web search, on the Automations\npage. Resuming one that may offer orders goes through routine_resume, which the\ntrader approves.",
+    ),
+    (
+        "routine_resume",
+        "Resume a paused routine that places orders on its own: code whose Places\norders is on, or an AI routine the trader lets trade on its own. The trader\napproves this call first.",
+        "Resume a paused routine that may offer orders. The trader approves this call\nfirst.",
+    ),
 ];
+
+/// The same for what an argument is for: the tool, the argument, the web's
+/// words, ours.
+const DESKTOP_ARGUMENTS: [(&str, &str, &str, &str); 1] = [(
+    "routine_manage",
+    "ai_runs_per_day",
+    "Changing it turns\noff trading on its own, as a new task or schedule does.",
+    "More than it has\nnow waits for the trader's approval.",
+)];
 
 /// The web's description of tool `name` in the desktop's words.
 pub(super) fn desktop_words(name: &str, web: &str) -> String {
@@ -75,6 +99,17 @@ pub(super) fn desktop_words(name: &str, web: &str) -> String {
     ours.fold(web.to_string(), |text, (_, from, to)| {
         text.replacen(from, to, 1)
     })
+}
+
+/// The web's arguments of tool `name` in the desktop's words.
+pub(super) fn desktop_arguments(name: &str, mut web: Value) -> Value {
+    for (_, argument, from, to) in DESKTOP_ARGUMENTS.iter().filter(|words| words.0 == name) {
+        let stands = web.pointer_mut(&format!("/properties/{}/description", argument));
+        if let Some(Value::String(text)) = stands {
+            *text = text.replacen(from, to, 1);
+        }
+    }
+    web
 }
 
 /// The tools recorded from a later web commit than `specs.json`.
@@ -102,6 +137,9 @@ static SPECS: LazyLock<Value> = LazyLock::new(|| {
         for (name, entry) in tools.iter_mut() {
             if let Some(Value::String(text)) = entry.get_mut("description") {
                 *text = desktop_words(name, text);
+            }
+            if let Some(arguments) = entry.get_mut("parameters") {
+                *arguments = desktop_arguments(name, arguments.take());
             }
         }
     }
@@ -245,11 +283,10 @@ mod tests {
             assert_ne!(fixture["web_commit"], hunk.web_commit.as_str());
             let shipped = web(name).unwrap_or_else(|| panic!("no shipped spec for {}", name));
             assert!(shipped.description.contains(hunk.to.as_str()), "{}", name);
-            assert!(
-                !shipped.description.contains(hunk.from.as_str()),
-                "{}",
-                name
-            );
+            // A hunk that only adds keeps what it is added to.
+            let adds = hunk.to.contains(hunk.from.as_str());
+            let left = shipped.description.contains(hunk.from.as_str());
+            assert_eq!(left, adds, "{}", name);
             carried.push((name, hunk.web_commit.as_str()));
         }
         carried.dedup();
@@ -278,8 +315,7 @@ mod tests {
         assert_eq!(quote.required(), vec!["symbol", "exchange"]);
     }
 
-    /// The desktop's words stand where the web's were, once, and no tool is
-    /// told of a component only the web has.
+    /// The desktop's words stand where the web's were, once.
     #[test]
     fn the_desktops_words_replace_the_webs_once() {
         for (name, from, to) in DESKTOP_WORDS {
@@ -292,9 +328,23 @@ mod tests {
             let shipped = web(name).unwrap_or_else(|| panic!("no shipped spec for {name}"));
             assert!(shipped.description.contains(to), "{name}");
         }
+        for (name, argument, from, to) in DESKTOP_ARGUMENTS {
+            let told = |tool: &Value| {
+                let argument = &tool["parameters"]["properties"][argument];
+                argument["description"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let captured = told(&ahead()["tools"][name]);
+            assert_eq!(captured.matches(from).count(), 1, "{name}: {from:?}");
+            assert!(told(&SPECS["tools"][name]).contains(to), "{name}");
+        }
         for (name, entry) in SPECS["tools"].as_object().into_iter().flatten() {
-            let text = entry["description"].as_str().unwrap_or_default();
-            assert!(!text.contains("WebSources"), "{name}");
+            let text = entry.to_string();
+            for theirs in ["routine_code", "on its own goes"] {
+                assert!(!text.contains(theirs), "{name}: {theirs}");
+            }
         }
     }
 

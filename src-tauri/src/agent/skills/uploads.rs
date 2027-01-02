@@ -98,10 +98,37 @@ pub fn checked_pack(file_name: &str, data: &[u8], replacing: Option<&str>) -> Ch
     } else {
         Files::from([(SKILL_FILE.to_string(), text_of(SKILL_FILE, data)?)])
     };
+    kept(texts, replacing, mask)
+}
+
+/// The pack made of files that are read already, such as a folder's, by every
+/// rule an upload keeps. `masked` takes the keys out of a text.
+pub fn checked_files(
+    raw: BTreeMap<String, Vec<u8>>,
+    masked: impl Fn(&str) -> String,
+) -> Checked<Pack> {
+    let declared = raw
+        .iter()
+        .map(|(path, data)| (path.as_str(), data.len() as u64));
+    let paths = checked_paths(&declared.collect::<Vec<_>>())?;
+    let mut texts = Files::new();
+    for (path, data) in paths.into_iter().zip(raw.values()) {
+        if data.len() > MAX_FILE_BYTES {
+            return Err(file_too_large(&path));
+        }
+        let text = text_of(&path, data)?;
+        texts.insert(path, text);
+    }
+    kept(texts, None, masked)
+}
+
+/// The texts as they are kept, the head of the pack checked on the text as it
+/// came and again on the masked one.
+fn kept(texts: Files, replacing: Option<&str>, masked: impl Fn(&str) -> String) -> Checked<Pack> {
     checked_head(&texts, replacing)?;
     let texts: Files = texts
         .into_iter()
-        .map(|(path, text)| (path, mask(&text)))
+        .map(|(path, text)| (path, masked(&text)))
         .collect();
     let (name, description) = checked_head(&texts, replacing)?;
     match replacing.filter(|new| renamed_from(new, &name) && is_shipped(&name)) {
@@ -166,9 +193,16 @@ fn checked_contents(files: &[Entry<'_>]) -> Checked<Vec<String>> {
             "Replace each link with the file itself.",
         ));
     }
+    let declared = files.iter().map(|entry| (entry.name.as_str(), entry.size));
+    checked_paths(&declared.collect::<Vec<_>>())
+}
+
+/// The path of each file, once their names, their number and their sizes are
+/// within every limit.
+fn checked_paths(files: &[(&str, u64)]) -> Checked<Vec<String>> {
     let paths = files
         .iter()
-        .map(|entry| checked_path(&entry.name))
+        .map(|(name, _)| checked_path(name))
         .collect::<Checked<Vec<String>>>()?;
     let is_text = |path: &&String| {
         let path = path.to_lowercase();
@@ -191,7 +225,7 @@ fn checked_contents(files: &[Entry<'_>]) -> Checked<Vec<String>> {
     }
     let declared = files
         .iter()
-        .fold(0u64, |sum, entry| sum.saturating_add(entry.size));
+        .fold(0u64, |sum, (_, size)| sum.saturating_add(*size));
     if declared > MAX_TOTAL_BYTES as u64 {
         return Err(too_large(declared));
     }

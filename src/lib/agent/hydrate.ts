@@ -17,6 +17,7 @@
  * | `{type: 'usage', ...}` | `usage` |
  * | `{type: 'confirm', run_id, session_id, requirements}` | `pending` |
  * | `{type: 'question', id, questions}` | one entry of `questions` |
+ * | `{type: 'report', routine, run_id, run_chat, at, question?}` | `report` |
  * | `{type: 'quick_model', model}` | `quickModel` |
  *
  * A row of role `compaction` is not a turn: it is the divider of a summary or
@@ -59,8 +60,10 @@ import type {
 } from '@/api/agent'
 import type { AgentAttachmentMeta } from './attachments'
 import { failureOf } from './failedActions'
+import { readMedia } from './media'
 import { isMessageOrigin } from './openings'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
+import { type AgentReport, readReport } from './reports'
 import { writtenAt } from './timeStamps'
 import {
   type AgentMessage,
@@ -190,6 +193,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
   const tools: ToolCall[] = []
   for (const entry of stored) {
     if (!entry) continue
+    const media = readMedia(entry.media)
     tools.push({
       id: toText(entry.id),
       name: toText(entry.name),
@@ -199,6 +203,7 @@ function toTools(stored: ChatMessage['tools']): ToolCall[] {
       duration: toMeasure(entry.duration),
       ...(entry.writes === true ? { writes: true } : {}),
       ...failureOf(entry),
+      ...(media.length > 0 ? { media } : {}),
       ...(typeof entry.at === 'number' && entry.at >= 0 ? { at: entry.at } : {}),
     })
   }
@@ -229,6 +234,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
   let pending: AgentPendingConfirm | null = null
   const questions: AgentQuestionSet[] = []
   let quickModel: string | null = null
+  let report: AgentReport | null = null
 
   for (const entry of row.notices ?? []) {
     if (!entry) continue
@@ -256,10 +262,27 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
         notices.push({ level: 'error', message: toText(entry.message) })
         break
       case 'ui':
-        // The stored entry is the whole accumulated markup, not a delta, and
-        // a turn keeps at most one. Concatenating rather than replacing costs
-        // nothing and survives a row that somehow holds two.
-        markup += toText(entry.content)
+        // A stored entry with a view id is a view of its own, in the order it
+        // was drawn. One without holds the cards of an answer of 1.0.16 or
+        // earlier, which `StoredCardViz` draws.
+        if (entry.view) {
+          viz.push({
+            kind: OPENUI_VIZ,
+            spec: openUiSpec(
+              toText(entry.content),
+              toText(entry.view),
+              entry.state && typeof entry.state === 'object' && !Array.isArray(entry.state)
+                ? entry.state
+                : undefined,
+              entry.pages
+            ),
+            title: '',
+            source: '',
+            at: content.length,
+          })
+        } else {
+          markup += toText(entry.content)
+        }
         break
       case 'viz':
         viz.push({
@@ -293,6 +316,10 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
         if (asked) questions.push(asked)
         break
       }
+      case 'report':
+        report = readReport(entry)
+        if (report?.question) questions.push(report.question)
+        break
       case 'quick_model':
         quickModel = toText(entry.model) || null
         break
@@ -325,6 +352,7 @@ function hydrateMessage(row: ChatMessage, offers: (runId: string) => boolean): A
     quickModel,
     origin: isMessageOrigin(row.origin) ? row.origin : null,
     sentMidTurn: row.sent_mid_turn === true,
+    report,
     streaming: false,
     runId: pending?.runId ?? null,
     sessionId: pending?.sessionId ?? null,

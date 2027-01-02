@@ -272,8 +272,19 @@ pub enum Frame {
     },
     /// New characters of the model's reasoning trace.
     Reasoning { delta: String },
-    /// New characters of OpenUI Lang markup from `render_ui`.
-    Ui { delta: String },
+    /// One view `render_ui` drew: a whole OpenUI Lang program.
+    Ui {
+        delta: String,
+        /// The view's own id in its answer. The page keeps what the trader
+        /// picks in the view under it.
+        #[serde(default)]
+        view: String,
+        /// The web pages its `WebSources` cite, as written, each checked
+        /// against this turn's web steps. The page lists and opens only
+        /// these, whatever else the program builds as it runs.
+        #[serde(default)]
+        pages: Vec<String>,
+    },
     /// A chart a tool built from a service call (`kind` picks the renderer).
     Viz {
         #[serde(default)]
@@ -284,6 +295,19 @@ pub enum Frame {
         title: String,
         #[serde(default)]
         source: String,
+    },
+    /// Images, videos or sound of a connector's answer, kept on this computer
+    /// (`agent::media`), for the call that showed them. Each item's `url` is
+    /// a path of OpenAlgo's, so the page asks no other host for anything. They
+    /// come from a connector's answer only, never from the model's own words.
+    Media {
+        /// Sent right after this call's end ([`Frame::of_call`]).
+        #[serde(default)]
+        tool_id: String,
+        /// `id`, `kind`, `mime`, `alt`, `state` (`ready` or `too_large`),
+        /// `url` and `bytes`, and `limit_bytes` of one that is too large.
+        #[serde(default)]
+        items: Vec<Value>,
     },
     /// Commands for the `/charts` chart, each with an `op`.
     ChartCommand {
@@ -363,6 +387,17 @@ pub enum Frame {
 }
 
 impl Frame {
+    /// The frame, naming the call it is from when it is one that does.
+    pub fn of_call(self, call_id: &str) -> Frame {
+        match self {
+            Frame::Media { tool_id, items } if tool_id.is_empty() => Frame::Media {
+                tool_id: call_id.into(),
+                items,
+            },
+            other => other,
+        }
+    }
+
     /// The frame's `type` value.
     pub fn wire_type(&self) -> &'static str {
         match self {
@@ -373,6 +408,7 @@ impl Frame {
             Frame::Reasoning { .. } => "reasoning",
             Frame::Ui { .. } => "ui",
             Frame::Viz { .. } => "viz",
+            Frame::Media { .. } => "media",
             Frame::ChartCommand { .. } => "chart_command",
             Frame::Confirm { .. } => "confirm",
             Frame::Notice { .. } => "notice",
@@ -463,7 +499,7 @@ mod tests {
     /// keep the web's order.
     fn with_payload_maps_sorted(json: &str) -> String {
         let mut frame: Ordered = serde_json::from_str(json).unwrap();
-        for name in ["args", "result", "spec", "commands"] {
+        for name in ["args", "result", "spec", "commands", "items"] {
             if let Some(payload) = frame.field(name) {
                 payload.sort_maps();
             }
@@ -505,7 +541,7 @@ mod tests {
         // other one is compared with the web's bytes as they are.
         assert_eq!(
             payload_order_differs,
-            ["tool_start", "tool_end", "viz", "confirm"]
+            ["tool_start", "tool_end", "viz", "media", "confirm"]
         );
     }
 
@@ -545,12 +581,20 @@ mod tests {
                 unclear: false,
             },
             Frame::Reasoning { delta: "a".into() },
-            Frame::Ui { delta: "a".into() },
+            Frame::Ui {
+                delta: "a".into(),
+                view: String::new(),
+                pages: Vec::new(),
+            },
             Frame::Viz {
                 kind: String::new(),
                 spec: Map::new(),
                 title: String::new(),
                 source: String::new(),
+            },
+            Frame::Media {
+                tool_id: String::new(),
+                items: vec![],
             },
             Frame::ChartCommand { commands: vec![] },
             Frame::Confirm {

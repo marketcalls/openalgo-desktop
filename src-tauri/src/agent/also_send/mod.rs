@@ -25,6 +25,7 @@ use crate::agent::bots::lasting::Asker;
 use crate::agent::check_backs;
 use crate::agent::contract::tool::ToolCtx;
 use crate::agent::prompts::PromptSection;
+use crate::agent::routines::store::reports::sends_to;
 use crate::agent::unattended::{StartedFor, TurnOrigin};
 use crate::error::Result;
 use crate::messaging::channels::{self, ChannelName};
@@ -268,7 +269,14 @@ fn started_with(conn: &Connection, started_for: Option<StartedFor>) -> Result<Se
             origin: TurnOrigin::CheckBack | TurnOrigin::Watch,
             row,
         }) => check_backs::store::set_with(conn, row),
-        _ => Ok(SetWith::default()),
+        Some(StartedFor {
+            origin: TurnOrigin::Routine,
+            row,
+        }) => Ok(SetWith {
+            to: sends_to(conn, row)?,
+            ..SetWith::default()
+        }),
+        None => Ok(SetWith::default()),
     }
 }
 

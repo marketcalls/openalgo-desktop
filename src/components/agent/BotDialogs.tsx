@@ -1,4 +1,4 @@
-/** The dialogs the agent page asks with before a bot is made, archived or deleted. */
+/** The dialogs the agent page asks with before a bot is made, moved, archived or deleted. */
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -11,17 +11,26 @@ import {
 import { freshName } from '@/lib/agent/botNames'
 import { builtinOf } from '@/lib/agent/builtinBot'
 import { freeColor } from '@/lib/agent/mascot/palette'
+import type { MemoryBot } from '@/lib/agent/memory'
 import { ArchiveBotDialog } from './ArchiveBotDialog'
 import { CreateBotDialog } from './bot-panel/CreateBotDialog'
 import { DeleteBotDialog } from './DeleteBotDialog'
+import { ExportBotDialog } from './ExportBotDialog'
+import { ImportBotDialog } from './ImportBotDialog'
 
 /** What is being asked about the bots. */
-export type BotQuestion = { ask: 'create' } | { ask: 'archive' | 'delete'; bot: Bot }
+export type BotQuestion =
+  | { ask: 'create' }
+  | { ask: 'import'; file: File }
+  | { ask: 'export'; bot: MemoryBot }
+  | { ask: 'archive' | 'delete'; bot: Bot }
 
 interface BotDialogsProps {
   question: BotQuestion | null
   listing: BotListing | undefined
   onClose: () => void
+  /** Asks another question in place of this one. */
+  onAsk: (question: BotQuestion) => void
   onCreated: (bot: Bot) => void
   onArchived: (id: number) => void
   onDeleted: (id: number) => void
@@ -33,6 +42,7 @@ export function BotDialogs({
   question,
   listing,
   onClose,
+  onAsk,
   onCreated,
   onArchived,
   onDeleted,
@@ -50,6 +60,15 @@ export function BotDialogs({
       void queryClient.invalidateQueries({ queryKey: agentQueryKeys.bots(), exact: true })
     },
   })
+  /** Opens the first bot an import made, once the list has it. With none, the dialog stays on what came in. */
+  const openImported = async (id: number | null) => {
+    await queryClient.refetchQueries({ queryKey: agentQueryKeys.bots(), exact: true })
+    const now = queryClient.getQueryData<BotListing>(agentQueryKeys.bots())
+    const made = now?.bots.find((bot) => bot.id === id)
+    if (!made) return
+    onClose()
+    onCreated(made)
+  }
   return (
     <>
       <CreateBotDialog
@@ -64,6 +83,16 @@ export function BotDialogs({
         creating={create.isPending}
         error={create.error ? agentErrorMessage(create.error, 'Could not create a bot') : null}
         onCreate={(values) => create.mutate(values)}
+        onImportFile={(file) => {
+          create.reset()
+          onAsk({ ask: 'import', file })
+        }}
+      />
+      <ExportBotDialog bot={question?.ask === 'export' ? question.bot : null} onClose={onClose} />
+      <ImportBotDialog
+        file={question?.ask === 'import' ? question.file : null}
+        onClose={onClose}
+        onImported={(id) => void openImported(id)}
       />
       <ArchiveBotDialog
         bot={question?.ask === 'archive' ? question.bot : null}

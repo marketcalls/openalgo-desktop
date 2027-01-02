@@ -28,9 +28,10 @@ const NOTICE_ROWS: i64 = 200;
 pub const NOTICING: &str = "noticing";
 /// How the journal's row of a pass ended that kept nothing for
 /// [`Why::OutsideText`], for [`Why::UploadedSkill`] and for
-/// [`Why::Unattended`].
+/// [`Why::FromFile`] and [`Why::Unattended`].
 pub const OUTSIDE_TEXT: &str = "outside_text";
 pub const UPLOADED_SKILL: &str = "uploaded_skill";
+pub const FROM_FILE: &str = "from_file";
 const UNATTENDED: &str = "unattended";
 
 /// Migration `131_agent_noticed_through`: the last message of a chat a pass
@@ -164,6 +165,7 @@ fn passed_over(app: &AppState, chat: &Chat, unread: &Unread, why: Why) {
     let status = match why {
         Why::OutsideText => OUTSIDE_TEXT,
         Why::UploadedSkill => UPLOADED_SKILL,
+        Why::FromFile => FROM_FILE,
         Why::Unattended => UNATTENDED,
     };
     in_journal(app, chat, messages, false, status);

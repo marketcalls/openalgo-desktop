@@ -57,10 +57,17 @@ pub struct Outgoing {
     pub keeper: &'static dyn Keeper,
     /// The keeper's row.
     pub row: i64,
-    /// What it asks the trader, by the name its item has in the Inbox
-    /// (`request_id`). Their next message in a chat app it went to answers it
-    /// ([`questions`]).
-    pub question: Option<String>,
+    /// What it asks the trader. Their next message in a chat app it went to
+    /// answers it ([`questions`]).
+    pub question: Option<Asks>,
+}
+
+/// A question to the trader at the end of an answer.
+pub struct Asks {
+    /// The name its item has in the Inbox (`request_id`).
+    pub item: String,
+    /// The bot that asks; none is the built-in one.
+    pub bot: Option<i64>,
 }
 
 /// Each channel's queue, made on first use.
@@ -91,7 +98,11 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
         return;
     }
     let session = app_session(app);
-    let question = question.map(|name| Question { name, keeper, row });
+    let question = question.map(|asks| Question {
+        asks: Arc::new(asks),
+        keeper,
+        row,
+    });
     // Masked now, while the account it may name is the one connected.
     let laid = app.blocking(move |ctx| {
         let answer = Answer::new(&heading, &text).masked(|text| masked(ctx, text));

@@ -31,7 +31,10 @@ async fn a_question_is_answered_in_the_private_chat_only() {
     let pairing = of(app);
     let asked = Asked {
         question: Question {
-            name: "run-7".into(),
+            asks: Arc::new(Asks {
+                item: "run-7".into(),
+                bot: None,
+            }),
             keeper: &Reports,
             row: 7,
         },
@@ -44,6 +47,6 @@ async fn a_question_is_answered_in_the_private_chat_only() {
     let take = |account: &Account| questions.take(account, pairing.tie(), "s1", app.now());
     let mut there = pairing.account.clone();
     there.reply_to = Some(PICKED.into());
-    assert!(take(&there).is_none());
-    assert!(take(&pairing.account).is_some());
+    assert!(take(&there).is_empty());
+    assert_eq!(take(&pairing.account).len(), 1);
 }

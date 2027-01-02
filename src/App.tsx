@@ -89,6 +89,7 @@ const StrategyPortfolio = lazy(() => import('@/pages/StrategyPortfolio'))
 // part of this version (maintainer, 2026-10-12); unknown paths show NotFound.
 const AgentIndex = lazy(() => import('@/pages/agent/AgentIndex'))
 const AgentConfig = lazy(() => import('@/pages/agent/AgentConfig'))
+const AgentAutomations = lazy(() => import('@/pages/agent/AgentAutomations'))
 
 // Strategy module: multi-leg options strategies with risk management
 const StrategyList = lazy(() => import('@/pages/strategy/List'))
@@ -329,6 +330,7 @@ function App() {
                 <Route path="/agent" element={<AgentIndex />} />
                 <Route path="/agent/c/:conversationId" element={<AgentIndex />} />
                 <Route path="/agent/inbox" element={<AgentIndex />} />
+                <Route path="/agent/automations/:bot?" element={<AgentAutomations />} />
                 <Route path="/agent/config/:section?" element={<AgentConfig />} />
                 <Route path="/agent/config/connectors/:kind/:name" element={<AgentConfig />} />
                 <Route path="/historify" element={<Historify />} />

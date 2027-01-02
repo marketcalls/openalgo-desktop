@@ -5,7 +5,9 @@ use super::store::{self, Bots, CheckBack, NewCheckBack};
 use super::times::{checked_note, due_time, label};
 use super::{at_quit, section};
 use crate::agent::also_send::SetWith;
+use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::delete_conversation;
+use crate::agent::routines::switches;
 use crate::state::testing::{build, TestCtx};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use rusqlite::Connection;
@@ -198,7 +200,7 @@ async fn a_chat_and_a_bot_wait_for_so_many() {
     );
     assert!(add_at(&conn, chat(&conn, Some(5)), Some(5), soon).is_ok());
     assert_eq!(
-        add_at(&conn, 9999, None, soon).unwrap_err(),
+        add_at(&conn, 9999, Some(5), soon).unwrap_err(),
         store::CHAT_DELETED
     );
 }
@@ -234,6 +236,10 @@ async fn one_claim_has_it() {
             "UPDATE ag_builtin_bot SET automations_on = 1",
         ),
         (
+            "INSERT INTO ag_setting (key, value) VALUES ('automations_paused', 'true')",
+            "UPDATE ag_setting SET value = 'false' WHERE key = 'automations_paused'",
+        ),
+        (
             "UPDATE ag_check_back SET status = 'paused'",
             "UPDATE ag_check_back SET status = 'pending'",
         ),
@@ -267,6 +273,39 @@ async fn a_resumed_one_counts_its_lateness_from_then() {
     assert!(store::set_paused(&conn, id, "other", true, resumed)
         .unwrap()
         .is_none());
+}
+
+/// Web `_held_check_backs_resumed`: a switch that was off for a day makes
+/// nothing too late, and one that was on already moves nothing.
+#[tokio::test]
+async fn what_a_switch_held_counts_its_lateness_from_its_end() {
+    let t = app();
+    let conn = t.ctx.sqlite.conn().unwrap();
+    let id = add(&conn, chat(&conn, None));
+    let late_from = || {
+        let row = store::get(&conn, id, USER).unwrap().unwrap();
+        row.late_from()
+    };
+    let owner = Owner {
+        user: USER.into(),
+        bot: None,
+    };
+    let due_at = late_from();
+    let day = Duration::hours(24);
+    switches::set_bot(&conn, &owner, true, nine() + day).unwrap();
+    switches::set_all_paused(&conn, false, nine() + day).unwrap();
+    assert_eq!(late_from(), due_at, "neither was off");
+    switches::set_bot(&conn, &owner, false, nine()).unwrap();
+    switches::set_bot(&conn, &owner, true, nine() + Duration::minutes(5)).unwrap();
+    assert_eq!(late_from(), due_at, "it was not due yet");
+    switches::set_bot(&conn, &owner, false, nine()).unwrap();
+    switches::set_bot(&conn, &owner, true, nine() + day).unwrap();
+    assert_eq!(late_from(), nine() + day);
+    switches::set_all_paused(&conn, true, nine() + day).unwrap();
+    assert_eq!(late_from(), nine() + day);
+    switches::set_all_paused(&conn, false, nine() + day * 2).unwrap();
+    assert_eq!(late_from(), nine() + day * 2);
+    assert_eq!(due(&conn, nine() + day * 2), [id]);
 }
 
 /// A state is left once: what has started is not cancelled, and what was

@@ -847,6 +847,9 @@ async fn nothing_waiting_is_asked_while_the_app_quits() {
     assert_eq!(h.fake.sent().len(), 1);
     assert_eq!(asked(&h, conv), ["first"]);
     assert_eq!(rows(&h, conv).len(), 1, "it is there after the next start");
+    // No session counts as signed in during a quit, so a start would be
+    // refused as well; but that takes the message's sender away.
+    assert_eq!(senders(&h), 1, "nothing of it was touched");
 }
 
 /// The browser is signed out after its message was taken for its own and

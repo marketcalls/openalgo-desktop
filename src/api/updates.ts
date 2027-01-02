@@ -66,11 +66,17 @@ export interface UpdateActivity {
   sandbox_openscript_runs: number
   sandbox_scalping_stops: number
   sandbox_open_orders: number
+  /** Runs of the Agent's automations under way, and those due within minutes. */
+  automations_running: number
+  automations_due: number
 }
 
 export interface UpdateWarning {
-  /** live: Live trading would go unwatched; sandbox: only sandbox activity pauses. */
-  level: 'live' | 'sandbox'
+  /**
+   * live: Live trading would go unwatched; sandbox: only sandbox activity
+   * pauses; waiting: nothing is open, but automations run or are due.
+   */
+  level: 'live' | 'sandbox' | 'waiting'
   title: string
   intro: string
   items: string[]

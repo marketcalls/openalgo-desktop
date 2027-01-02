@@ -41,7 +41,7 @@ import type {
 } from '@/api/agent'
 import { fetchCSRFToken } from '@/api/client'
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || ''
+export const API_BASE_URL = import.meta.env.VITE_API_URL || ''
 
 /** Every route in `blueprints/agent.py` lives under this prefix. */
 export const AGENT_API_BASE = '/agent/api'
@@ -134,14 +134,22 @@ export interface ReasoningFrame {
 }
 
 /**
- * One chunk of OpenUI Lang markup from the `render_ui` tool.
+ * One view from the `render_ui` tool.
  *
- * Feed the renderer the whole accumulated string on every frame, not this
- * delta; its parser diffs internally and is O(new characters).
+ * `delta` is the view's whole program and `view` its id; each frame with a
+ * `view` is a view of its own. A frame without one is a piece of the single
+ * view an older server streamed, and is appended to it.
  */
 export interface UiFrame {
   type: 'ui'
   delta: string
+  view?: string
+  /**
+   * The page addresses the view's `WebSources` cites, exactly as written,
+   * after the server checked each against the turn's web steps. The browser
+   * lists and opens no other page.
+   */
+  pages?: string[]
 }
 
 /**
@@ -168,6 +176,18 @@ export interface VizFrame {
   title: string
   /** The service the data came from, so provenance is never a guess. */
   source: string
+}
+
+/**
+ * The images, videos or audio a connector's answer carried, kept on this
+ * server. Sent right after the `tool_end` of the call named by `tool_id`.
+ * `items` is read through `readMedia` before anything draws: only a path on
+ * this server's media route is ever loaded.
+ */
+export interface MediaFrame {
+  type: 'media'
+  tool_id: string
+  items: unknown[]
 }
 
 /** Commands for the `/charts` terminal to apply. */
@@ -310,6 +330,7 @@ export type AgentFrame =
   | ReasoningFrame
   | UiFrame
   | VizFrame
+  | MediaFrame
   | ChartCommandFrame
   | ConfirmFrame
   | NoticeFrame

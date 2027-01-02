@@ -9,7 +9,7 @@
 use super::fetch_url::MAX_URL_CHARS;
 use super::keyed::{answered_failure, first_text, objects, page};
 use super::providers::{
-    ask_json, bounded, cost_usd, Ask, Auth, Citation, Link, Net, Outcome,
+    ask_json, bounded, cost_usd, Age, Ask, Auth, Citation, Link, Net, Outcome,
     FETCH_PROVIDER_TIMEOUT_MS, FETCH_TIMEOUT, MAX_ANSWER_CHARS, MAX_CITATIONS, MAX_PAGE_CHARS,
     MAX_SNIPPET_CHARS, MAX_TITLE_CHARS, RESEARCH_INSTRUCTIONS, RESEARCH_TIMEOUT, SEARCH_TIMEOUT,
 };
@@ -165,12 +165,15 @@ fn link(row: &Value) -> Option<Link> {
 
 /// Read one page as markdown through Exa (`_exa_fetch`), which reports a
 /// page it could not read inside a 200 answer.
-pub async fn fetch(net: &Net, url: &str, key: &Secret) -> Outcome {
+pub async fn fetch(net: &Net, url: &str, key: &Secret, age: Age) -> Outcome {
     let started = Instant::now();
     let body = json!({
         "urls": [url],
         "text": {"maxCharacters": MAX_PAGE_CHARS},
-        "maxAgeHours": EXA_MAX_AGE_HOURS,
+        "maxAgeHours": match age {
+            Age::Usual => EXA_MAX_AGE_HOURS,
+            Age::Now => 0,
+        },
         "livecrawlTimeout": FETCH_PROVIDER_TIMEOUT_MS,
     });
     let asked = ask_exa(

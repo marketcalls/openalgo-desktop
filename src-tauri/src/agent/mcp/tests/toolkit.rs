@@ -18,13 +18,13 @@ use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
-struct Setup {
+pub(super) struct Setup {
     t: TestCtx,
-    server: Arc<FakeServer>,
-    clock: Arc<FakeClock>,
+    pub(super) server: Arc<FakeServer>,
+    pub(super) clock: Arc<FakeClock>,
 }
 
-fn setup() -> Setup {
+pub(super) fn setup() -> Setup {
     let t = build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
     let server = Arc::new(FakeServer::default());
     let clock = Arc::new(FakeClock::default());
@@ -47,7 +47,7 @@ impl Setup {
         (crate::agent::tools::mcp::GROUP.build)(c)
     }
 
-    async fn call(&self, tool: &str, args: Value, message: &str) -> ToolOutcome {
+    pub(super) async fn call(&self, tool: &str, args: Value, message: &str) -> ToolOutcome {
         let c = self.ctx(Surface::Chat, message);
         let tools = self.tools(&c);
         let t = tools.iter().find(|t| t.spec().name == tool).unwrap();
@@ -57,12 +57,12 @@ impl Setup {
 }
 
 /// The JSON inside a `<tool_result>` block.
-fn payload(out: &ToolOutcome) -> Value {
+pub(super) fn payload(out: &ToolOutcome) -> Value {
     let lines: Vec<&str> = out.text().trim().lines().collect();
     serde_json::from_str(&lines[1..lines.len() - 1].join("\n")).unwrap()
 }
 
-const ASKED: &str = "SBIN daily history for 3 months please";
+pub(super) const ASKED: &str = "SBIN daily history for 3 months please";
 
 #[tokio::test]
 async fn building_it_does_no_network_work() {
@@ -73,7 +73,7 @@ async fn building_it_does_no_network_work() {
     );
     let tools = s.tools(&s.ctx(Surface::Chat, ""));
     let names: Vec<&str> = tools.iter().map(|t| t.spec().name).collect();
-    assert_eq!(names, ["list_mcp_tools", "call_mcp_tool"]);
+    assert_eq!(names, ["list_mcp_tools", "call_mcp_tool", "show_media"]);
     assert!(s.server.seen.lock().is_empty());
     assert!(tools.iter().all(|t| !t.spec().needs_approval));
 }
@@ -327,10 +327,13 @@ async fn a_long_result_is_paged_and_page_two_needs_no_second_call() {
     assert_eq!(s.server.count("tools/call"), calls + 1);
 }
 
+/// Every row is reached by reading page after page, and a query reads them
+/// all at once. The list goes as a table, which names each key once, so a
+/// second page takes more rows than it did: the web's two years of candles.
 #[tokio::test]
 async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
     let s = setup();
-    let candles: Vec<Value> = (0..168).map(|i| json!({"date": format!("2026-{:03}", i), "open": 812.5, "high": 820.0, "low": 800.25, "close": 815.0, "volume": 1234567})).collect();
+    let candles: Vec<Value> = (0..672).map(|i| json!({"date": format!("2026-{:03}", i), "open": 812.5, "high": 820.0, "low": 800.25, "close": 815.0, "volume": 1234567})).collect();
     let answer = json!({"symbol": "SBIN", "next_end_date": "2026-01-01", "data": candles});
     *s.server.call_result.lock() =
         json!({"content": [{"type": "text", "text": answer.to_string()}]});
@@ -346,7 +349,7 @@ async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
     assert!(pages >= 2);
     assert!(
         first["rows"].as_str().unwrap().starts_with("rows 1-")
-            && first["rows"].as_str().unwrap().ends_with("of 168 in data")
+            && first["rows"].as_str().unwrap().ends_with("of 672 in data")
     );
     let mut joined: Vec<Value> = Vec::new();
     for p in 1..=pages {
@@ -362,7 +365,16 @@ async fn a_long_json_answer_is_paged_by_rows_and_each_page_stays_parsed() {
         assert!(page.get("truncated").is_none());
         assert_eq!(page["content"]["symbol"], "SBIN");
         assert_eq!(page["content"]["next_end_date"], "2026-01-01");
-        joined.extend(page["content"]["data"].as_array().unwrap().clone());
+        let table = &page["content"]["data"];
+        for row in table["rows"].as_array().unwrap() {
+            let names = table["columns"].as_array().unwrap().iter();
+            let names = names.map(|name| name.as_str().unwrap().to_string());
+            let values = row.as_array().unwrap().iter().cloned();
+            joined.push(Value::Object(names.zip(values).collect()));
+        }
+        let note = page["note"].as_str().unwrap();
+        assert!(note.starts_with("data is given as columns and rows"));
+        assert!(note.contains("all 672 rows at once"), "{}", note);
     }
     assert_eq!(Value::Array(joined), answer["data"]);
 }
@@ -435,7 +447,9 @@ async fn a_tool_error_keeps_the_server_words_inside_the_wrapper() {
 #[tokio::test]
 async fn the_tool_descriptions_name_every_registered_server() {
     let s = setup();
-    for t in s.tools(&s.ctx(Surface::Chat, "")) {
+    let tools = s.tools(&s.ctx(Surface::Chat, ""));
+    // The web's: `show_media` takes an address, never a server.
+    for t in tools.iter().filter(|t| t.spec().name != "show_media") {
         let d = t.spec().description.to_string();
         assert!(
             d.contains("demo_eod (Demo end-of-day data)")
@@ -530,7 +544,12 @@ async fn the_section_is_generated_from_the_registry() {
     let mut servers = demo_servers();
     servers[1].caveats = "Values are 15 minutes late.".into();
     let servers: Vec<Arc<McpServerSpec>> = servers.into_iter().map(Arc::new).collect();
-    let section = mcp_prompt_section(&servers).unwrap();
+    let signed_in = |waits: bool| servers.iter().map(move |s| (s.clone(), waits));
+    let waiting = mcp_prompt_section(&signed_in(true).collect::<Vec<_>>()).unwrap();
+    assert!(waiting.body.contains(
+        "in tests. It needs the operator to sign in first and answers nothing until then;"
+    ));
+    let section = mcp_prompt_section(&signed_in(false).collect::<Vec<_>>()).unwrap();
     assert_eq!(
         (section.key.as_str(), section.title.as_str(), section.order),
         ("mcp", "EXTERNAL DATA (MCP)", 22)
@@ -552,7 +571,10 @@ async fn the_section_is_generated_from_the_registry() {
     let s = setup();
     let app = &s.t.ctx;
     install(app.agent.mcp(), vec![chart_only], &s.server, &s.clock);
-    let offered = |surface| mcp_prompt_section(&app.agent.mcp().for_surface(app, surface));
+    let offered = |surface| {
+        let on = app.agent.mcp().for_surface(app, surface).into_iter();
+        mcp_prompt_section(&on.map(|s| (s, false)).collect::<Vec<_>>())
+    };
     assert!(offered(Surface::Chat).is_none());
     assert!(offered(Surface::Chart).is_some());
 }
@@ -857,8 +879,9 @@ async fn a_bot_reaches_only_the_connectors_it_was_given() {
     c.scope = reaching(&["demo_eod"]);
     let tools = s.tools(&c);
     for t in &tools {
-        let told = &t.spec().description;
-        assert!(told.contains("demo_eod") && !told.contains("demo_live"));
+        let (name, told) = (t.spec().name, &t.spec().description);
+        assert_eq!(told.contains("demo_eod"), name != "show_media", "{}", name);
+        assert!(!told.contains("demo_live"), "{}", name);
     }
     let section = ExternalDataSection.sections(&c.app, c.surface, &c.caps, &c.scope);
     assert!(section[0].body.contains("demo_eod") && !section[0].body.contains("demo_live"));

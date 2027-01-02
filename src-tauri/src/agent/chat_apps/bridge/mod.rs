@@ -172,6 +172,7 @@ async fn ask(
     match questions::answer(app, &turn.caller(), answers, words).await? {
         Answered::Nothing => {}
         Answered::NotOpen => return Ok(Some(questions::NOT_OPEN.into())),
+        Answered::Several => return Ok(Some(questions::SEVERAL.into())),
         Answered::Given(given) => {
             let Some(frames) = given.frames else {
                 return Ok(Some(queued(account)));

@@ -5,17 +5,19 @@
 use super::bridge::a_bot;
 use super::telegram_kit::{Telegram, ANOTHER_BOT, STRANGER, TRADER};
 use super::whatsapp_kit::WhatsApp;
-use crate::agent::also_send::deliver::{deliver, Keeper, Outgoing};
+use crate::agent::also_send::deliver::{deliver, Asks, Keeper, Outgoing};
 use crate::agent::also_send::SetWith;
 use crate::agent::chat::tests::unattended::Trades;
 use crate::agent::chat::tests::Harness;
-use crate::agent::chat_apps::questions::{ANSWER_HERE, NOT_OPEN};
+use crate::agent::chat_apps::questions::{ANSWER_HERE, NOT_OPEN, SEVERAL};
 use crate::agent::inbox::store::{self as items, Kind, NewItem};
 use crate::agent::testing::Reply;
+use crate::agent::unattended::clock::look;
 use crate::messaging::channels::ChannelName;
 use crate::messaging::telegram::db;
 use crate::state::AppState;
 use async_trait::async_trait;
+use axum::http::StatusCode;
 use chrono::Duration;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -66,6 +68,10 @@ async fn paired(script: Vec<Reply>) -> Telegram {
 
 /// A chat with `bot` and the question of a report in it.
 fn a_question(h: &Harness, bot: Option<i64>, trading: bool) -> i64 {
+    a_question_named(h, NAME, bot, trading)
+}
+
+fn a_question_named(h: &Harness, name: &str, bot: Option<i64>, trading: bool) -> i64 {
     let ctx = h.ctx();
     let conn = ctx.sqlite.conn().unwrap();
     let chat = conn
@@ -80,7 +86,7 @@ fn a_question(h: &Harness, bot: Option<i64>, trading: bool) -> i64 {
     let item = NewItem {
         conversation: Some(chat),
         bot_id: bot,
-        request_id: Some(NAME.into()),
+        request_id: Some(name.into()),
         card: Some(json!({"trading": trading, "surface": "chat"})),
         ..NewItem::new(
             "trader",
@@ -95,20 +101,32 @@ fn a_question(h: &Harness, bot: Option<i64>, trading: bool) -> i64 {
 }
 
 fn report(to: &str, row: i64) -> Outgoing {
+    report_of(to, row, NAME, None)
+}
+
+/// A report of `bot` that asks the question `name`.
+fn report_of(to: &str, row: i64, name: &str, bot: Option<i64>) -> Outgoing {
     Outgoing {
         heading: "Morning".into(),
         text: "NIFTY is flat. Shall I look on?".into(),
         to: SetWith::read(&json!({"send_to": [to]}).to_string()).to,
         keeper: &Reports,
         row,
-        question: Some(NAME.into()),
+        question: Some(Asks {
+            item: name.into(),
+            bot,
+        }),
     }
 }
 
 /// The report is sent; what Telegram got.
 async fn sent(t: &Telegram, row: i64) -> String {
+    sends(t, report("telegram", row)).await
+}
+
+async fn sends(t: &Telegram, report: Outgoing) -> String {
     let before = t.fake.texts().len();
-    deliver(t.h.ctx(), report("telegram", row)).await;
+    deliver(t.h.ctx(), report).await;
     let text = t.fake.told(before + 1).await.swap_remove(before);
     // It is held once Telegram has answered.
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
@@ -176,23 +194,25 @@ async fn it_is_offered_orders_where_both_may_trade() {
 #[tokio::test]
 async fn it_waits_for_the_account_the_pairing_and_the_bot_it_was_sent_to() {
     let later = async |t: &Telegram| t.h.t.clock.advance(Duration::minutes(30));
-    not_answered_after(false, later).await;
+    not_answered_after(later).await;
     let paused = async |t: &Telegram| {
         t.switch(json!({"enabled": false})).await;
         t.switch(json!({"enabled": true})).await;
     };
-    not_answered_after(false, paused).await;
-    not_answered_after(false, async |t| t.pair().await).await;
+    not_answered_after(paused).await;
+    not_answered_after(async |t| t.pair().await).await;
     let forgotten = async |t: &Telegram| t.h.ctx().agent.chat_apps().forget();
-    not_answered_after(false, forgotten).await;
-    // It is another bot's, which the app does not talk to.
-    not_answered_after(true, async |_| {}).await;
+    not_answered_after(forgotten).await;
+    let another_bot = async |t: &Telegram| {
+        let scout = a_bot(&t.h, "Scout");
+        t.switch(json!({"bot_id": scout})).await;
+    };
+    not_answered_after(another_bot).await;
 }
 
-async fn not_answered_after(of_another_bot: bool, change: impl AsyncFn(&Telegram)) {
+async fn not_answered_after(change: impl AsyncFn(&Telegram)) {
     let t = paired(vec![says("Hello.")]).await;
-    let bot = of_another_bot.then(|| a_bot(&t.h, "Scout"));
-    let chat = a_question(&t.h, bot, false);
+    let chat = a_question(&t.h, None, false);
     sent(&t, 7).await;
     change(&t).await;
     t.says("Yes, look on").await;
@@ -200,6 +220,99 @@ async fn not_answered_after(of_another_bot: bool, change: impl AsyncFn(&Telegram
     let asked = chat_with(&t.h, "Yes, look on");
     assert!(asked.is_some_and(|there| there != chat), "{:?}", asked);
     assert_eq!(outcome(&t.h), None, "it waits in OpenAlgo");
+}
+
+/// A report of a bot this app does not talk to: a message here is not for it.
+#[tokio::test]
+async fn a_report_of_a_bot_that_is_not_talked_to_here_asks_nobody() {
+    let t = paired(vec![says("Hello.")]).await;
+    let scout = a_bot(&t.h, "Scout");
+    let chat = a_question(&t.h, Some(scout), false);
+    let text = sends(&t, report_of("telegram", 7, NAME, Some(scout))).await;
+    assert!(!text.contains(ANSWER_HERE), "{}", text);
+    t.says("Yes, look on").await;
+    t.settled().await;
+    assert_ne!(chat_with(&t.h, "Yes, look on").unwrap(), chat);
+    assert_eq!(outcome(&t.h), None);
+}
+
+/// While two wait, nobody can tell which one the trader means: neither is
+/// answered, and they are told once.
+#[tokio::test]
+async fn a_message_answers_neither_of_two_reports() {
+    let t = paired(vec![says("Hello.")]).await;
+    let chats = [
+        a_question(&t.h, None, false),
+        a_question_named(&t.h, "run-9", None, false),
+    ];
+    sent(&t, 7).await;
+    sends(&t, report_of("telegram", 9, "run-9", None)).await;
+    t.says("Yes").await;
+    assert_eq!(t.fake.told(4).await[3], SEVERAL);
+    assert!(t.h.fake.sent().is_empty());
+    assert_eq!(chat_with(&t.h, "Yes"), None, "it is used for nothing");
+
+    t.says("Good morning").await;
+    assert_eq!(t.fake.told(5).await[4], "Hello.");
+    let chat = chat_with(&t.h, "Good morning").unwrap();
+    assert!(!chats.contains(&chat));
+    assert_eq!(outcome(&t.h), None, "both wait in the Inbox");
+}
+
+/// One that was answered in OpenAlgo waits no more, so the other is the one.
+#[tokio::test]
+async fn a_message_answers_the_one_report_that_still_waits() {
+    let t = paired(vec![says("Noted."), says("Looking on.")]).await;
+    let chat = a_question(&t.h, None, false);
+    a_question_named(&t.h, "run-9", None, false);
+    sent(&t, 7).await;
+    sends(&t, report_of("telegram", 9, "run-9", None)).await;
+    let (_, inbox) = t.h.json("GET", "/agent/api/inbox", None).await;
+    let path = format!("/agent/api/inbox/{}/answer", inbox["data"]["rows"][0]["id"]);
+    let (s, v) = t.h.json("POST", &path, Some(json!({"text": "No"}))).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    t.settled().await;
+    let newest = outcome(&t.h).is_none();
+    t.says("Yes, look on").await;
+    t.settled().await;
+    assert!(newest, "the Inbox lists the newest first");
+    assert_eq!(chat_with(&t.h, "Yes, look on"), Some(chat));
+    assert_eq!(outcome(&t.h).as_deref(), Some("Answered."));
+}
+
+/// A whole automation: its run asks, the report is in Telegram before it is in
+/// its chat, and the next message answers it once it is there.
+#[tokio::test]
+async fn an_automations_question_is_answered_from_telegram() {
+    let asks = Reply::Text(vec!["SBIN broke out.\n", "NEEDS INPUT: Shall I look on?"]);
+    let t = paired(vec![asks, says("Looking on.")]).await;
+    let routine = json!({
+        "name": "Open", "task": "Say how SBIN opened.",
+        "schedule": "daily at 10:05", "options": {"send_to": ["telegram"]},
+    });
+    let of_the_bot = "/agent/api/bots/builtin/routines";
+    let (s, v) = t.h.json("POST", of_the_bot, Some(routine)).await;
+    assert_eq!(s, StatusCode::CREATED, "{}", v);
+    let path = format!("/agent/api/routines/{}", v["data"]["id"]);
+    let (s, v) =
+        t.h.json("POST", &format!("{path}/run"), Some(json!({})))
+            .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let text = t.fake.told(2).await.swap_remove(1);
+    assert!(text.contains("SBIN broke out."), "{}", text);
+    assert!(text.ends_with(ANSWER_HERE), "{}", text);
+    t.settled().await;
+
+    t.says("Yes").await;
+    assert_eq!(t.fake.told(3).await[2], NOT_OPEN);
+    look(t.h.ctx()).await;
+    t.says("Yes, look on").await;
+    assert_eq!(t.fake.told(4).await[3], "Looking on.");
+    t.settled().await;
+    let (_, runs) = t.h.json("GET", &format!("{path}/runs"), None).await;
+    let reported = runs["data"][0]["report_to"].as_i64();
+    assert!(reported.is_some(), "{}", runs);
+    assert_eq!(chat_with(&t.h, "Yes, look on"), reported);
 }
 
 /// An alert account that is not the paired one gets the report, and nobody is

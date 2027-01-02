@@ -171,6 +171,27 @@ describe('hydrateMessages', () => {
     expect(message.streaming).toBe(false)
   })
 
+  it('restores each stored view in the order it was drawn, with the values picked in it', () => {
+    const [message] = hydrateMessages([
+      storedMessage({
+        content: 'Two views.',
+        notices: [
+          { type: 'ui', content: 'root = Col([a])', view: 'aaaaaaaaaaaa', state: { $tf: '5m' } },
+          { type: 'viz', kind: 'plotly', spec: {}, title: '', source: '' },
+          { type: 'ui', content: 'root = Col([b])', view: 'bbbbbbbbbbbb' },
+        ],
+      }),
+    ])
+
+    expect(message.viz.map((entry) => entry.kind)).toEqual([OPENUI_VIZ, 'plotly', OPENUI_VIZ])
+    expect(message.viz[0].spec).toEqual({
+      markup: 'root = Col([a])',
+      view: 'aaaaaaaaaaaa',
+      state: { $tf: '5m' },
+    })
+    expect(message.viz[2].spec).toEqual({ markup: 'root = Col([b])', view: 'bbbbbbbbbbbb' })
+  })
+
   it('restores a stored chart as the same item the live frame produced', () => {
     // `_TurnRecorder` stores the frame dict verbatim, which is what lets one
     // renderer branch serve a chart that is streaming and the same chart after
@@ -359,6 +380,31 @@ describe('hydrateMessages', () => {
       }),
     ])
     expect(message.questions).toEqual([{ id: 'q_1', questions: [asked] }])
+  })
+
+  it("reads a routine's report: its routine, time and run, and the question it asked", () => {
+    const [report] = hydrateMessages([
+      storedMessage({
+        content: 'NIFTY gapped up 1.2%.',
+        notices: [
+          {
+            type: 'report',
+            routine_id: 4,
+            routine: 'Gap scan',
+            run_id: 9,
+            run_chat: 31,
+            at: '2026-12-07T03:51:10+00:00',
+            question: 'Widen the band to 3%?',
+            item: 'run-9',
+          },
+        ],
+      }),
+    ])
+
+    expect(report.report).toMatchObject({ routine: 'Gap scan', runId: 9, runChat: 31 })
+    expect(report.questions).toEqual([
+      { id: 'run-9', questions: [{ question: 'Widen the band to 3%?', options: [] }] },
+    ])
   })
 
   it('survives a row whose sidecar is missing fields', () => {

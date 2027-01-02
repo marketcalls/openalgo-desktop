@@ -408,6 +408,8 @@ const SQL_FORMATS: &[(&str, usize, &str)] = &[
     ("agent/mcp/store.rs", 2, "constant column list"),
     ("agent/models/secrets.rs", 1, "a list of ? placeholders"),
     ("agent/models/store/mod.rs", 3, "constant column list and a fixed clause"),
+    ("agent/tools/mcp/paging.rs", 2, "an example in words for the model, not run here"),
+    ("agent/tools/mcp/query.rs", 6, "a table in memory: plain or made column names, ? placeholders; four are words for the model"),
     ("chartink/store.rs", 7, "constant column lists; migration table and column names"),
     ("db/duckdb/migrations.rs", 6, "migration table, column and sequence names"),
     ("db/sqlite/action_center.rs", 3, "constant column list; a column from a fixed list"),
@@ -544,6 +546,7 @@ const CACHES: &[(&str, usize, &str)] = &[
         "agent::chatgpt::models::PlanModelLists",
     ),
     ("agent/mcp/mod.rs", 1, "ExternalData.saved"),
+    ("agent/mcp/view_reads.rs", 1, "ExternalData.views"),
     (
         "agent/tools/price_reference.rs",
         1,

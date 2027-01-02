@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentQueryKeys } from '@/api/agent'
+import { routineKeys } from '@/api/agentRoutines'
 import { testSocket as socket } from '@/test/fakeSocket'
 import { useChatStep } from './liveStatus'
 import { useAgentEvents } from './pageEvents'
@@ -29,6 +30,8 @@ const KEYS = {
   inbox: agentQueryKeys.inbox(),
   channels: agentQueryKeys.channels(),
   botChanges: agentQueryKeys.botChanges(3),
+  routines: routineKeys.of('all'),
+  builtinRoutines: routineKeys.of('builtin'),
 }
 
 function mountAll() {
@@ -87,6 +90,16 @@ describe('useAgentEvents', () => {
     socket.push('agent_inbox', {})
 
     await waitFor(() => expect(reads.inbox).toBe(2))
+    expect(reads).toMatchObject({ list: 1, open: 1, bots: 1 })
+  })
+
+  it("reads every bot's automations again when one changes, and no chat", async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.routines).toBe(1))
+
+    socket.push('agent_routines', {})
+
+    await waitFor(() => expect(reads).toMatchObject({ routines: 2, builtinRoutines: 2 }))
     expect(reads).toMatchObject({ list: 1, open: 1, bots: 1 })
   })
 
@@ -154,6 +167,8 @@ describe('useAgentEvents', () => {
         inbox: 2,
         channels: 2,
         botChanges: 2,
+        routines: 2,
+        builtinRoutines: 2,
       })
     )
   })

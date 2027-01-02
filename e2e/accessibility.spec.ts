@@ -1,5 +1,7 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Locator, type Page, test } from '@playwright/test'
+import { routine, routineRun, WEEKDAYS_PREVIEW } from '../src/test/automationFixtures'
+import { builtinBot } from '../src/test/botFixtures'
 import { brokerEntry, brokerList, saved } from '../src/test/brokerList'
 import { chargeSettings, costReport, estimateFor } from '../src/test/sandboxChargesFixture'
 import { stubTerminal } from './support/terminalAnswers'
@@ -502,6 +504,53 @@ async function stubInbox(page: Page) {
   }
 }
 
+/** A built-in bot with an automation of each kind, one of them past its limit. */
+async function stubAutomations(page: Page) {
+  const own = { bot_id: null }
+  const routines = [
+    routine(1, own),
+    routine(2, {
+      ...own,
+      name: 'Notices',
+      kind: 'check',
+      check: { type: 'url', url: 'https://example.com/notices' },
+      ai_runs_per_day: 1,
+    }),
+    routine(3, { ...own, name: 'Fills', trigger: 'webhook', schedule: null, next_runs: [] }),
+    routine(4, { ...own, name: 'Expiry look', done: true, enabled: false, next_at: null }),
+  ]
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+  const at = `${tomorrow}T03:50:00+00:00`
+  const day = {
+    routine_id: 1,
+    date: tomorrow,
+    times: [at],
+    count: 1,
+    last: at,
+    skipped: 1,
+    skipped_from: `${tomorrow}T04:50:00+00:00`,
+    skipped_until: `${tomorrow}T04:50:00+00:00`,
+  }
+  const failed = routineRun({ id: 2, status: 'failed', outcome: 'No model is set up.' })
+  const answers: Record<string, unknown> = {
+    status: { configured: true, default_model_id: 1, model_count: 1 },
+    bots: { data: [], builtin: builtinBot(), toolkits: [] },
+    'bots/builtin/routines': { data: routines },
+    'bots/builtin/automations': { data: { paused_all: false, on: { builtin: true } } },
+    'bots/builtin/watches': { data: [] },
+    'bots/builtin/check-backs': { data: [] },
+    'bots/builtin/routines/calendar?*': { data: [day] },
+    'routines/1/runs': { data: [routineRun(), failed] },
+    'routines/preview': { data: WEEKDAYS_PREVIEW },
+    'routines/send-to': { data: [] },
+  }
+  // The preview answers a path it does not know with the page itself.
+  await page.route('**/agent/api/**', (route) => route.fulfill({ status: 503, json: {} }))
+  for (const [path, body] of Object.entries(answers)) {
+    await page.route(`**/agent/api/${path}`, (route) => route.fulfill({ status: 200, json: body }))
+  }
+}
+
 /**
  * The sandbox charges pages with a plan, a priced trade and a report, as the
  * server answers an Indian broker (the fixture the page tests use).
@@ -636,6 +685,32 @@ test.describe('Accessibility - signed in', () => {
         expect(await scan(page, open)).toEqual([])
         await inbox.getByRole('button', { name: 'All items' }).click()
       }
+    })
+  }
+
+  // What the trader gives a bot to do by itself: the list, a card, the week and
+  // the form.
+  for (const theme of ['light', 'dark'] as const) {
+    test(`/agent/automations with one of each kind${theme === 'dark' ? ' (dark)' : ''}`, async ({
+      page,
+    }) => {
+      await signedIn(page, theme)
+      await stubAutomations(page)
+      await page.goto('/agent/automations/builtin')
+      await page.getByRole('button', { name: 'Open Open check' }).click()
+      await expect(page.getByText('No model is set up.')).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
+      await page.keyboard.press('Escape')
+      await page.getByRole('tab', { name: 'Calendar' }).click()
+      await expect(page.getByRole('tab', { name: 'Calendar' })).toHaveAttribute(
+        'aria-selected',
+        'true'
+      )
+      expect(await scan(page, wcag)).toEqual([])
+      await page.getByRole('button', { name: 'New automation' }).first().click()
+      await page.getByRole('dialog').getByText('Check then AI', { exact: true }).click()
+      await expect(page.getByLabel('Page to watch')).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
     })
   }
 

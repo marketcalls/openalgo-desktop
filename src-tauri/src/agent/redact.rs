@@ -66,7 +66,8 @@ const SAFE_KEY_NAMES: &[&str] = &[
 /// the common services' keys, as the web lists them: AWS (`AKIA`, `ASIA`),
 /// Slack (`xox?-`), Google (`AIza`), GitLab (`glpat-`), GitHub (`ghp_` and
 /// kin, `github_pat_`), Stripe (`sk_live_`), with the tokens of a Telegram
-/// bot, which its address carries, a Slack app (`xapp-`) and a Discord bot. A share is spared: `ASIANPAINT28MAR26FUT` has the
+/// bot, which its address carries, a Slack app (`xapp-`) and a Discord bot, and
+/// the address of an automation (`oaar_`). A share is spared: `ASIANPAINT28MAR26FUT` has the
 /// length and the letters of an `ASIA` key, so one starting `ASIANP` is not
 /// read as a key (the web hides that symbol).
 static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -85,6 +86,7 @@ static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\bglpat-[A-Za-z0-9_\-]{20,}",
         r"\bgh[pousr]_[A-Za-z0-9]{20,}",
         r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+        r"\boaar_[A-Za-z0-9_\-]{16,}",
         r"[0-9]{8,10}:[A-Za-z0-9_\-]{34,}",
         r"\b[A-Za-z0-9_\-]{23,28}\.[A-Za-z0-9_\-]{6,7}\.[A-Za-z0-9_\-]{27,40}",
     ]

@@ -17,6 +17,8 @@ use crate::agent::chat_apps;
 use crate::agent::check_backs;
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::follow_ups::store::{bot_deleted, Left};
+use crate::agent::routines;
+use crate::agent::transfer;
 use crate::agent::watches;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
@@ -312,8 +314,16 @@ pub fn delete(
              (SELECT id FROM ag_conversation WHERE bot_id = ?1 AND user_id = ?2)",
         params![id, user, stamp(now)],
     )?;
+    let owner = Owner {
+        user: user.to_string(),
+        bot: Some(id),
+    };
+    transfer::store::bot_deleted(&tx, &owner)?;
+    // The one its automations reported into is a plain chat from here on: it
+    // is not the built-in bot's for its own.
     tx.execute(
-        "UPDATE ag_conversation SET bot_id = NULL WHERE bot_id = ?1 AND user_id = ?2",
+        "UPDATE ag_conversation SET bot_id = NULL, kind = NULLIF(kind, 'main')
+         WHERE bot_id = ?1 AND user_id = ?2",
         params![id, user],
     )?;
     tx.execute(
@@ -324,13 +334,10 @@ pub fn delete(
         "DELETE FROM ag_bot_change WHERE bot_id = ?1 AND user_id = ?2",
         params![id, user],
     )?;
-    let owner = Owner {
-        user: user.to_string(),
-        bot: Some(id),
-    };
     memory::store::hand_over_forgotten(&tx, &owner, now)?;
     memory::store::delete(&tx, &owner)?;
     learned_skills::store::delete(&tx, &owner)?;
+    routines::bot_deleted(&tx, &owner, now)?;
     check_backs::store::forget_bot(&tx, id, user)?;
     watches::store::forget_bot(&tx, id, user)?;
     chat_apps::store::bot_deleted(&tx, id, user)?;

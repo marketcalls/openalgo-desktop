@@ -88,6 +88,13 @@ describe('an action nothing is known of', () => {
     )
   })
 
+  it('sends the trader to the connected service for a request, not to the order book', () => {
+    const args = { server: 'acme', tool: 'save_note' }
+    expect(failedActions([{ ...lost, name: 'request_mcp_action', args }])[0].text).toBe(
+      'Save note may or may not have gone through. Look in the connected service before you ask for it again.'
+    )
+  })
+
   it('sends the trader to the memory for what a bot may have kept, not to the order book', () => {
     expect(failedActions([{ ...lost, name: 'memory_update' }])[0].text).toBe(
       "Update its memory may or may not have gone through. Look in this bot's memory before you ask for it again."
@@ -96,6 +103,16 @@ describe('an action nothing is known of', () => {
       "Update its skills may or may not have gone through. Look at the skills in this bot's memory before you ask for it again."
     )
   })
+})
+
+it.each([
+  ['routine_manage', 'Update automations'],
+  ['routine_resume', 'Resume an automation'],
+  ['routine_delete', 'Delete an automation'],
+])('sends the trader to the Automations page for what %s may have done', (name, step) => {
+  expect(failedActions([{ id: 'a', name, writes: true, unclear: true }])[0].text).toBe(
+    `${step} may or may not have gone through. Look at the Automations page before you ask for it again.`
+  )
 })
 
 describe('the failure a frame or a stored call carries', () => {

@@ -229,6 +229,22 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Step::Planning,
         Plain("Setting a watch on an order"),
     ),
+    // Automations
+    (
+        "routine_manage",
+        Step::Building,
+        Plain("Working on an automation"),
+    ),
+    (
+        "routine_resume",
+        Step::Building,
+        Plain("Resuming an automation"),
+    ),
+    (
+        "routine_delete",
+        Step::Building,
+        Plain("Deleting an automation"),
+    ),
     // Reading up
     (
         "get_skill_instructions",
@@ -403,6 +419,12 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Step::Connector,
         Plain("Working in a connector"),
     ),
+    (
+        "request_mcp_action",
+        Step::Connector,
+        Plain("Asking to act in a connector"),
+    ),
+    ("show_media", Step::Connector, Plain("Showing a picture")),
 ];
 
 /// The names of every tool with a row.
@@ -436,6 +458,7 @@ pub fn in_connector(name: &str, title: &str) -> Working {
     if !title.is_empty() {
         doing.phrase = match name {
             "list_mcp_tools" => format!("Looking at what {} can do", title),
+            "request_mcp_action" => format!("Asking to act in {}", title),
             _ => format!("Working in {}", title),
         };
     }

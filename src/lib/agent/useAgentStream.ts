@@ -53,9 +53,12 @@ import {
 } from './attachments'
 import { shouldDraw, startDrawing } from './chartReplay'
 import { failureOf } from './failedActions'
+import { cancelFrame, requestFrame } from './frame'
 import { putTurnStatus } from './liveStatus'
+import { mergeMedia, readMedia } from './media'
 import { proseAfterStep } from './proseAfterStep'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
+import type { AgentReport } from './reports'
 import {
   type AgentChartCommand,
   type AgentFrame,
@@ -65,21 +68,14 @@ import {
   streamAgentFrames,
   type UsageFrame,
 } from './stream'
-import { type AgentVizItem, OPENUI_VIZ, openUiMarkup, openUiSpec, vizItemFromFrame } from './viz'
-
-/** Fallback cadence where `requestAnimationFrame` is missing, in ms. */
-const FRAME_MS = 16
-
-const hasAnimationFrame = typeof requestAnimationFrame === 'function'
-
-function requestFrame(callback: () => void): number {
-  return hasAnimationFrame ? requestAnimationFrame(callback) : window.setTimeout(callback, FRAME_MS)
-}
-
-function cancelFrame(handle: number): void {
-  if (hasAnimationFrame) cancelAnimationFrame(handle)
-  else clearTimeout(handle)
-}
+import {
+  type AgentVizItem,
+  OPENUI_VIZ,
+  openUiMarkup,
+  openUiSpec,
+  openUiView,
+  vizItemFromFrame,
+} from './viz'
 
 // ---------------------------------------------------------------------------
 // Shapes
@@ -161,6 +157,8 @@ export interface AgentMessage {
   origin: MessageOrigin | null
   /** A user message the running answer took in while it worked. */
   sentMidTurn: boolean
+  /** Set on an automation's report, which no turn of this chat wrote. */
+  report: AgentReport | null
   /** True while the turn is still streaming into this message. */
   streaming: boolean
   runId: string | null
@@ -205,6 +203,7 @@ export function createAgentMessage(
     quickModel: null,
     origin: null,
     sentMidTurn: false,
+    report: null,
     streaming: false,
     runId: null,
     sessionId: null,
@@ -551,11 +550,19 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           scheduleFlush()
           break
         case 'ui': {
-          // Deltas accumulate into the trailing OpenUI block, and anything
-          // else on the list closes it: a chart drawn between two render_ui
-          // calls means two blocks, not one with a chart wedged inside it.
           const open = draft.viz[draft.viz.length - 1]
-          if (open && open.kind === OPENUI_VIZ) {
+          if (frame.view) {
+            draft.viz = [
+              ...draft.viz,
+              {
+                kind: OPENUI_VIZ,
+                spec: openUiSpec(frame.delta, frame.view, undefined, frame.pages),
+                title: '',
+                source: '',
+                at: draft.content.length,
+              },
+            ]
+          } else if (open && open.kind === OPENUI_VIZ && !openUiView(open.spec)) {
             open.spec = openUiSpec(openUiMarkup(open.spec) + frame.delta)
           } else {
             draft.viz = [
@@ -616,6 +623,15 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
             ]
           }
           scheduleFlush()
+          break
+        }
+        case 'media': {
+          // By call id like `tool_end`; one for a call this turn did not make shows nothing.
+          const call = draft.tools.find((tool) => tool.id === frame.tool_id)
+          if (call) {
+            call.media = mergeMedia(call.media ?? [], readMedia(frame.items))
+            scheduleFlush()
+          }
           break
         }
         case 'chart_command':

@@ -15,6 +15,7 @@ const ORDER: JournalCall = {
   conversation_id: 12,
   chat: 'Morning plan',
   chat_deleted: false,
+  imported: false,
 }
 
 function journal(fields: Partial<BotJournal> = {}): BotJournal {
@@ -166,6 +167,7 @@ describe('the journal', () => {
   it.each([
     ['kept_nothing', 'Kept nothing: this chat has read text from outside OpenAlgo'],
     ['kept_nothing_skill', 'Kept nothing: this bot uses a skill you uploaded'],
+    ['kept_nothing_file', 'Kept nothing: this bot holds something from a file you imported'],
   ] as const)('says when noticing kept nothing of a chat, and why (%s)', async (outcome, says) => {
     const passedOver = { tool: 'noticing', line: 'messages=6', paper: null, order_ids: [] }
     state.days.today = journal({
@@ -177,6 +179,20 @@ describe('the journal', () => {
     const row = await screen.findByRole('listitem')
     expect(within(row).getByText(says)).toBeInTheDocument()
     expect(within(row).getByRole('link', { name: 'Morning plan' })).toBeInTheDocument()
+  })
+
+  it('marks an entry brought with an agent file, beside an own entry of the same id', async () => {
+    state.days.today = journal({
+      next: null,
+      calls: [ORDER, { ...ORDER, conversation_id: null, chat: 'Old desk', imported: true }],
+    })
+    renderJournal()
+
+    expect(
+      await screen.findByText(/Imported, from the chat Old desk, order 2512040001/)
+    ).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Morning plan' })).toBeInTheDocument()
+    expect(screen.getAllByText('place_order')).toHaveLength(2)
   })
 
   it('says when a day is empty', async () => {

@@ -189,6 +189,40 @@ async fn content_items_are_joined_and_others_named() {
     assert_eq!(r.structured, Some(json!({"a": 1})));
 }
 
+/// An answer that cannot be read is a failure, and one with nothing in it is
+/// an answer. The web reads both as an empty text.
+#[tokio::test]
+async fn an_answer_that_cannot_be_read_is_not_an_empty_one() {
+    for unread in [
+        json!({}),
+        json!({"content": "boom 7"}),
+        json!({"content": {"type": "text", "text": "boom 7"}}),
+        json!({"content": null, "structuredContent": null}),
+    ] {
+        let (client, server, _) = client_for(spec("demo_eod"));
+        *server.call_result.lock() = unread.clone();
+        let called = client.call_tool("get_stock_history", &args()).await;
+        let e = called.unwrap_err();
+        assert_eq!(e.code(), "protocol_error", "{unread}");
+        assert!(!e.message.contains("boom"), "{}", e.message);
+        assert_trader_safe(&e.message);
+    }
+    for (read, structured) in [
+        (json!({"content": []}), None),
+        (json!({"content": [], "structuredContent": null}), None),
+        (
+            json!({"structuredContent": {"a": 1}}),
+            Some(json!({"a": 1})),
+        ),
+    ] {
+        let (client, server, _) = client_for(spec("demo_eod"));
+        *server.call_result.lock() = read;
+        let called = client.call_tool("get_stock_history", &args()).await;
+        let r = called.unwrap();
+        assert_eq!((r.text.as_str(), r.structured), ("", structured));
+    }
+}
+
 // ------------------------------------------------- retry and the deadline
 
 #[tokio::test]

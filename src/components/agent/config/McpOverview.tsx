@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useState } from 'react'
+import { useNavigate } from 'react-router'
 import {
   type McpConnector,
   type McpConnectorCheck,
@@ -11,9 +12,15 @@ import {
 } from '@/api/agentMcp'
 import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
+import { prefillComposerWhenOpen } from '@/lib/agent/composer'
 import { cn } from '@/lib/utils'
 import { CopyButton } from './CopyButton'
-import { authorizationText, type ConnectorEntry, connectionSentence } from './mcpConnectors'
+import {
+  authorizationText,
+  type ConnectorEntry,
+  connectionSentence,
+  notReadyReason,
+} from './mcpConnectors'
 import { PASSED_DOT } from './SettingsList'
 
 const CATEGORY: Record<string, string> = {
@@ -285,8 +292,9 @@ function ConnectorAddress({ entry }: { entry: ConnectorEntry }) {
   )
 }
 
-/** The Overview tab: what the connector is and how it is connected. */
+/** The Overview tab: what the connector is, how it is connected, and a way to try it. */
 export function McpOverview({ entry }: { entry: ConnectorEntry }) {
+  const navigate = useNavigate()
   const module = entry.module
   const custom = entry.kind === 'custom' ? entry.servers[0] : undefined
   const description =
@@ -295,6 +303,11 @@ export function McpOverview({ entry }: { entry: ConnectorEntry }) {
     custom?.server_info?.description ||
     entry.servers[0]?.description ||
     ''
+  const notReady = notReadyReason(entry)
+  const tryInChat = () => {
+    prefillComposerWhenOpen(`What can you do with ${entry.title}?`)
+    navigate('/agent')
+  }
 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_16rem]">
@@ -325,6 +338,21 @@ export function McpOverview({ entry }: { entry: ConnectorEntry }) {
           ))}
         </section>
         <ConnectorAddress entry={entry} />
+        <section className="space-y-1">
+          <h3 className="text-sm font-medium">Try it</h3>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={notReady !== null}
+            onClick={tryInChat}
+          >
+            Try in chat
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            {notReady ?? 'Opens a new chat with a question about it, not sent.'}
+          </p>
+        </section>
       </div>
       <SideColumn entry={entry} />
     </div>

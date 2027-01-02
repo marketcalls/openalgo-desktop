@@ -520,6 +520,7 @@ pub struct Which<'a> {
     about: Option<&'a str>,
     link: Option<&'a str>,
     chat: Option<i64>,
+    routine: Option<i64>,
 }
 
 impl<'a> Which<'a> {
@@ -562,6 +563,15 @@ impl<'a> Which<'a> {
             ..Self::default()
         }
     }
+
+    /// What is about an automation; of one kind, or all of it.
+    pub fn of_routine(routine: i64, kind: Option<Kind>) -> Self {
+        Self {
+            kind,
+            routine: Some(routine),
+            ..Self::default()
+        }
+    }
 }
 
 /// Settle what is open of `which`, once: true for whoever did.
@@ -577,7 +587,8 @@ pub fn settle(
          WHERE state = 'open'
            AND (?4 IS NULL OR id = ?4) AND (?5 IS NULL OR kind = ?5)
            AND (?6 IS NULL OR run_id = ?6) AND (?7 IS NULL OR request_id = ?7)
-           AND (?8 IS NULL OR link = ?8) AND (?9 IS NULL OR conversation_id = ?9)",
+           AND (?8 IS NULL OR link = ?8) AND (?9 IS NULL OR conversation_id = ?9)
+           AND (?10 IS NULL OR routine_id = ?10)",
         params![
             stamp(now),
             by.as_str(),
@@ -587,7 +598,8 @@ pub fn settle(
             which.run,
             which.about,
             which.link,
-            which.chat
+            which.chat,
+            which.routine
         ],
     )?;
     Ok(settled > 0)

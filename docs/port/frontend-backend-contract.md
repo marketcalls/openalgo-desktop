@@ -13,9 +13,9 @@ The raw market data WebSocket is separate: the market data manager,
 `websocket_url` from `/api/websocket/config` and speak the protocol recorded in
 `tests/fixtures/web/websocket/`.
 
-The Python Strategy Host and the Agent are not part of this version
-(maintainer, 2026-10-12), so their pages and routes (`/python/*`,
-`/agent/api/*`) are not listed.
+The Python Strategy Host is not part of this version (maintainer, 2026-10-12),
+so its page and routes (`/python/*`) are not listed. Of the Agent's routes
+(`/agent/api/*`) only those that move the Agent are listed, at the end.
 
 ## Shared shell
 
@@ -49,6 +49,7 @@ useSocket, MarketDataManager, errorReporter and Footer.
 | `agent_conversations` | listen | services/agent/events.py:46 | every layout (`AgentEvents`): the list of chats is read again |
 | `agent_bots` | listen | services/agent/events.py | every layout (`AgentEvents`): the list of bots, and the history that is open, are read again |
 | `agent_inbox` `{}` | listen | services/agent/events.py:52 | every layout (`AgentEvents`): what waits on the trader, and how many, are read again |
+| `agent_routines` `{}` | listen | services/agent/events.py | every layout (`AgentEvents`): the automations and their runs are read again |
 | `agent_check_backs`, `agent_watches` `{conversation_id}` | listen | services/agent/events.py:49, :51 | every layout (`AgentEvents`): the strip above that chat's message box is read again |
 | `analyzer_mode_changed` | listen | none: desktop only (UI-01), `{analyze_mode, mode}` after every analyzer mode change from the app, `/api/v1/analyzer/toggle`, MCP or Telegram | shell (`components/desktop/ModeSync`) |
 | `force_logout` | listen | blueprints/auth.py:728, :832, :1336, :1463; utils/session.py:276 | shell |
@@ -190,7 +191,10 @@ Only the routes this part added are listed; they keep the web's shapes
 
 - **/agent and the Charts panel**: `/agent/api/conversations/<id>/check-backs` GET :5061; `/<row>` DELETE :5078, PATCH `{send_to}` :5134. `/agent/api/conversations/<id>/watches` GET :5155; `/<row>` DELETE :5172, PATCH `{send_to}` :5145. `/agent/api/routines/send-to` GET :4844: the channels that are set up
 - **/agent/inbox**: `/agent/api/inbox` GET :5190 `{rows, count}`; `/<id>/answer` POST :5204, `{decision: "approve" | "reject", note}` for an approval and `{text, trading_enabled}` for a question; `/<id>` DELETE :5387. A second answer is a 409 that says how the first one ended
-- **For the page of automations, which is still to come**: `/agent/api/bots/<bot>/check-backs` GET :4788 and `/watches` GET :4771 (`<bot>` may be `all`); `/agent/api/check-backs/<row>` PATCH `{paused}` :4829; `/agent/api/watches/<row>` PATCH `{paused}` :4814
+- **/agent/automations**: `/agent/api/bots/<bot>/routines` GET :4665 (`<bot>` may be `builtin`, and `all` where it only reads), POST :4854 `{name, task, trigger, schedule | event, enabled, options, ai_runs_per_day, kind, check}`; `/routines/calendar` GET :4939 `?start=&days=`; `/automations` GET :4708 `{paused_all, on}`, PATCH :4725 `{on}`; `/agent/api/automations/pause` GET :4745, PUT :4755 `{paused}`; `/agent/api/routines/preview` POST :4634; `/agent/api/routines/<id>` PATCH :4889, DELETE :4962; `/undo` POST :4923; `/address` POST :4978; `/run` POST :5025; `/runs` GET :5045. Its list of check-backs and watches: `/agent/api/bots/<bot>/check-backs` GET :4788 and `/watches` GET :4771; `/agent/api/check-backs/<row>` PATCH `{paused}` :4829; `/agent/api/watches/<row>` PATCH `{paused}` :4814
+  - `kind` is `ai` or `check`, and a check is `{type: "url", url}`. `code`, `{type: "code"}` and the option `may_trade` are refused with a sentence; the fields that hold them on the web are left out of the answers
+  - `address` is only in the answer that made or replaced it
+- **Called by a service, not by the page**: `/agent/webhook/<token>` POST :4997, without a session or a CSRF token. 202 `{status: "accepted", run}`, 200 `{status: "duplicate", run}`, 409 and 429 `{status: "skipped", message}`, 400, 413, and 404 for every address that starts nothing. The web answers 409 `paused` for a paused one
 - A stored message and a hit of the chat search carry `origin`: null for what the trader or a bot wrote, else `check_back`, `watch` or `routine` for what OpenAlgo started an answer with
 - **/agent/config, Chat apps**: `/agent/api/channels` GET :5438 `{channels, telegram, whatsapp, slack, discord}`; `/<kind>` POST :5462 (turn on WhatsApp), PATCH `{enabled}` or `{trading}` :5529, DELETE :5559; `/<kind>/code` POST :5495. `/agent/api/chat-apps/<kind>` (`slack` or `discord`; agent_chat_apps.py) PUT the tokens :60, PATCH `{channel_id}` :82, DELETE :105. The tokens are never answered
 - `/agent/api/chat/confirm` answers 409 with `outcome` where the approval is over: how it ended, as the Inbox says it. Desktop only
@@ -199,3 +203,29 @@ Calls with no web route behind them: `authApi.getSession`, `getBrokers`,
 `initiateBrokerAuth` (`/auth/session`, `/auth/brokers`, `/auth/broker/<b>`) and
 `getSimpleHealth` (GET `/health`) exist in the frontend code but nothing calls
 them.
+
+## Moving the Agent
+
+`/agent/api/transfer/*` (web: blueprints/agent_transfer.py at 59a10bb48), for a
+signed-in session. Used by the section "Move your agent" of the Agent's settings
+and the dialogs that export and import one bot. Refusals are `{status, message}`.
+
+- `summary` GET, `?bot=`: what an export would hold, counted.
+- `export` GET, `?bot=&memory=0&chats=1`: the file, `application/zip`. Without
+  `bot` it is the whole Agent; the memory is in it unless `memory=0`, the chats
+  only with `chats=1`.
+- `prompt` GET: the text to paste into another assistant.
+- `check` POST, `?file=&folder=&choices=`, the file as the body: the review.
+  Nothing is stored. `file` is its name, `folder=1` a folder packed by the page,
+  `choices` the trader's choices as JSON.
+- `import` POST, the same and `&review=`: 201 with what was imported. Desktop
+  only: `review` is the `review` of the check's answer. Without it the import is
+  refused (400). When it is no longer that review, the answer is 409 with the new
+  one in `data`, and nothing is stored.
+
+Desktop only, beside the web's fields: a bot of the review has `automations`
+(`name`, `task`, `trigger`, `when`, `page`, `ai_runs_per_day`, `web_search`,
+`notes`) and `price_watches` (`symbol`, `exchange`, `when`, `note`,
+`expires_at`), and the summary has `forgotten_in_automations`.
+
+`check` and `import` share 20 requests a minute.

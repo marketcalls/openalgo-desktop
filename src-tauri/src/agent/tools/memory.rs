@@ -212,6 +212,7 @@ impl AgentTool for MemoryTool {
             card: card(&effect),
             mark: mark(&effect),
             reason: why.reason(),
+            on_record: None,
         })
     }
 

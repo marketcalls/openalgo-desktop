@@ -37,10 +37,11 @@
 
 import { lazy, type ReactNode, Suspense, useMemo } from 'react'
 import { DATA_VIEW_VIZ } from '@/lib/agent/dataView'
-import { ViewHostContext } from '@/lib/agent/viewScope'
+import { ViewHostContext } from '@/lib/agent/viewHost'
 import type { AgentVizItem } from '@/lib/agent/viz'
-import { OPENUI_VIZ, openUiMarkup } from '@/lib/agent/viz'
+import { OPENUI_VIZ, openUiMarkup, openUiPages, openUiState, openUiView } from '@/lib/agent/viz'
 import { CandleViz } from './CandleViz'
+import { CONNECTOR_SIGN_IN_VIZ, ConnectorSignInCard } from './ConnectorSignInCard'
 import { DataViewCard } from './DataViewCard'
 import { InstrumentCard } from './InstrumentCard'
 import { LiveComboCard } from './LiveComboCard'
@@ -52,23 +53,19 @@ import { SETTING_OFF_VIZ, SettingOffCard } from './SettingOffCard'
 import { SnapshotCard } from './snapshot/SnapshotCard'
 
 /**
- * The OpenUI runtime, fetched only once a turn actually composes markup.
- *
- * It is by far the heaviest of the three: the component library, its
- * stylesheet and Recharts together are about 1.6MB of the agent page's bundle,
- * and most conversations never render a single block. Imported statically it
- * would be downloaded before the first message could be typed.
- *
- * `CandleViz` and `PlotlyViz` reach the same result their own way, by importing
- * their engines inside an effect, so no chart engine is in the page's first
- * load either. This one cannot: the library object is needed to render, not
- * after it.
+ * The component libraries a view is drawn with, and the parts a card of 1.0.16
+ * or earlier is, each fetched only once a turn holds one: most conversations
+ * never do. The chart library is a chunk of its own again, which only a card
+ * with a chart asks for.
  *
  * The fallback is deliberately empty. A spinner where a figure is about to
  * appear reads as a slower answer, and the chunk is served from the same origin
  * as the page that asked for it.
  */
 const OpenUiViz = lazy(async () => ({ default: (await import('./OpenUiViz')).OpenUiViz }))
+const StoredCardViz = lazy(async () => ({
+  default: (await import('./StoredCardViz')).StoredCardViz,
+}))
 
 export interface VizBlockProps {
   /**
@@ -106,6 +103,8 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
   )
   if (item.kind === SETTING_OFF_VIZ)
     return <SettingOffCard spec={item.spec} className={className} />
+  if (item.kind === CONNECTOR_SIGN_IN_VIZ)
+    return <ConnectorSignInCard spec={item.spec} className={className} />
   const drawn = drawCard(item, streaming, className)
   if (drawn === null) return null
   const card = (
@@ -116,7 +115,7 @@ export function VizBlock({ item, streaming, conversationId, className }: VizBloc
   return host ? <ViewHostContext.Provider value={host}>{card}</ViewHostContext.Provider> : card
 }
 
-function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): ReactNode {
+function drawCard(item: AgentVizItem, writing?: boolean, className?: string): ReactNode {
   switch (item.kind) {
     case 'candles':
       return (
@@ -178,7 +177,18 @@ function drawCard(item: AgentVizItem, streaming?: boolean, className?: string): 
     case OPENUI_VIZ:
       return (
         <Suspense fallback={null}>
-          <OpenUiViz markup={openUiMarkup(item.spec)} streaming={streaming} className={className} />
+          {openUiView(item.spec) ? (
+            <OpenUiViz
+              markup={openUiMarkup(item.spec)}
+              view={openUiView(item.spec)}
+              state={openUiState(item.spec)}
+              pages={openUiPages(item.spec)}
+              writing={writing}
+              className={className}
+            />
+          ) : (
+            <StoredCardViz markup={openUiMarkup(item.spec)} className={className} />
+          )}
         </Suspense>
       )
     default:

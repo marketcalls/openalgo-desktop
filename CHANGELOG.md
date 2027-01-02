@@ -216,6 +216,40 @@ position in the Sensex future and leave the Sensex 50 one open.**
   six messages it is one more paid call to your model.
 - API keys are masked before anything is kept.
 
+### Bots that come back by themselves, and the Inbox
+
+- **Ask a bot to look again later**: at 3 o'clock, when NIFTY is above a level, or
+  when an order has completed. It comes back to the same chat then. What waits
+  stands above the message box, where you can cancel it. **Every order it then
+  wants still waits for your approval.**
+- OpenAlgo has to be open and you have to be signed in. What came due while it was
+  closed starts late, and after 12 hours not at all. The Inbox says so.
+- **Inbox:** one page for everything that waits on you, from every bot: orders to
+  approve, questions, sign-ins, and what could not start, with the number beside
+  its name. You can approve, reject or answer there.
+- **Alerts:** a new group "Needs you" tells you on Telegram, WhatsApp, Slack or
+  Discord that a bot waits for you. It says what an order would do, so it is off
+  until you tick it on the Alerts page. What a bot says when it comes back can
+  also be sent to a channel you choose.
+- **An approval now also ends** when you switch between live and analyzer mode or
+  connect another broker account after it was asked. Ask the bot again.
+
+### Move the Agent to another computer
+
+- **Save your Agent as one file and import it on another computer**, in the
+  Agent settings under Move your agent: every bot with its memory, skills and
+  journal, your uploaded skills, connectors and settings. Files from OpenAlgo web
+  can be imported too.
+- **Your keys are never in the file.** Enter them again on the other computer.
+  Chats are in it only when you tick them.
+- **Everything you import arrives switched off.** You read what a file adds
+  before anything is saved, and a bot that got notes, skills or instructions from
+  a file asks you before every later save.
+- Save one bot as a file from its menu, and bring one in from Create a new bot.
+- Bring in skills from a zip file or a folder, and what another assistant knows
+  about you: OpenAlgo gives you a question to ask it, and you paste its reply.
+- Automations in a file from OpenAlgo web are not imported. The review says so.
+
 ### The Agent's cards and charts
 
 - **The Agent took an option's missing open interest for zero** and added it to
@@ -227,6 +261,21 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - Ask for a comparison, a ranking or a trend of what the Agent read, and it
   shows the rows as a view. A value the broker did not send is marked as
   missing.
+- **Ask for a dashboard, and the Agent puts one together**: figures, tables,
+  charts, live prices and option chains in one view, with lists to change the
+  symbol, expiry or candle size. The view then reads again from OpenAlgo, with
+  no new question. What you pick is there when you open the conversation again.
+  - A view only reads. It places no order, and its buttons only write into the
+    message box: you read the text and send it, and an order still waits for
+    your approval.
+  - The line under a view says where its figures come from, and when they are
+    your sandbox's. Numbers the Agent typed itself are marked "Numbers typed by
+    the assistant", and a dashboard with a typed price or profit is refused.
+  - Where a value is missing, the total is left open. It is not counted as zero.
+- **There are no maps in a view.** The maps at hand show Gilgit, Skardu,
+  Muzaffarabad and Aksai Chin outside India. The Agent ranks countries, states
+  and cities with their figures instead.
+- Cards in your earlier conversations open as before.
 - Save a card as a PNG or a PDF.
 - The Agent finds the near-month future of a commodity or currency by name, and
   can chart the last trading sessions you ask for.
@@ -288,6 +337,22 @@ position in the Sensex future and leave the Sensex 50 one open.**
   that reads as a trading or money action. Moving a connector to another server
   asks for its key again, and a request that may have arrived is never sent a
   second time.
+- **Choose for each tool of a connector: Allow, Ask first or Blocked.** A tool that
+  can change something, or that its service does not mark as only reading, always
+  asks first. A tool that is new or changed asks until you allow it again.
+- **The Agent can ask to do something at a connected service.** The card shows
+  exactly what is sent. Nothing is sent before you approve it, and it is sent
+  once. When no clear answer comes back, the chat says so and you check at the
+  service.
+- **Sign in to a connector in your browser**, or with a client ID and secret.
+  OpenAlgo names the host that gets the access before you press Connect. From
+  another computer this needs OpenAlgo Server at its https address.
+- **Images, video and sound from a connector** show in the chat and can be
+  downloaded. They are kept with the chat and removed with it.
+- The Agent reads a long list from a connector whole, and can filter, sort and add
+  it up without asking the service again. A view can show a connector's data if
+  its tool is set to Allow.
+- An answer lists the connectors, skills and web pages it used.
 - **NSE India's data is back in the Agent, and on.** What the Agent looks up
   there is asked of NSE's own servers, so the words it searches for go to NSE. To
   turn it off: System, Admin, Agent Config, Connectors, NSE India, More actions,

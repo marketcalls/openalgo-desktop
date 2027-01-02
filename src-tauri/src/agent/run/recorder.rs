@@ -3,12 +3,12 @@
 //!
 //! The prose is the token deltas, with a paragraph between what was written
 //! before a tool call and after it; each tool call is one timeline entry that
-//! knows how much of the prose came before it (`at`); everything else beside
+//! knows how much of the prose came before it (`at`) and carries the media it
+//! showed (`media`, up to [`MAX_STORED_MEDIA`] in an answer); everything else beside
 //! the prose (notices, errors, a confirmation, the questions asked, up to four
-//! charts, four `show_data` views and eight data tool cards, the OpenUI
-//! markup, the last usage) goes in `notices`, in the order it happened, with
-//! the run id last so an
-//! edit can forget the run.
+//! charts, four `show_data` views, eight data tool cards and eight views of
+//! `render_ui`, the last usage) goes in `notices`, in the order it happened,
+//! with the run id last so an edit can forget the run.
 
 use crate::agent::contract::frames::{Frame, Usage};
 use crate::agent::contract::viz::{Counted, MAX_TURN_CHARTS, MAX_TURN_VIEWS};
@@ -18,6 +18,12 @@ use serde_json::{json, Map, Value};
 /// `MAX_STORED_SNAPSHOTS`), beside its [`MAX_TURN_CHARTS`] charts.
 pub const MAX_STORED_SNAPSHOTS: usize = 8;
 
+/// How many views of `render_ui` one stored turn keeps (the web's).
+pub const MAX_STORED_VIEWS: usize = 8;
+
+/// How many images, videos and sounds of connectors one stored turn keeps,
+/// over all its calls (the web's).
+pub const MAX_STORED_MEDIA: usize = 24;
 /// The card of a connector that wants a sign-in (the web's
 /// `CONNECTOR_CARD`).
 pub(crate) const SIGN_IN_CARD: &str = "connector_sign_in";
@@ -49,7 +55,8 @@ pub struct TurnRecorder {
     charts: usize,
     views: usize,
     snapshots: usize,
-    ui: String,
+    drawn: usize,
+    media: usize,
     usage: Option<Usage>,
     pub run_id: String,
     pub session_id: String,
@@ -67,7 +74,12 @@ impl TurnRecorder {
                 }
                 self.text.push_str(delta);
             }
-            Frame::Ui { delta } => self.ui.push_str(delta),
+            Frame::Ui { delta, view, pages } => {
+                if self.drawn < MAX_STORED_VIEWS {
+                    self.drawn += 1;
+                    self.viz.push(stored_view(delta, view, pages));
+                }
+            }
             Frame::Start {
                 run_id, session_id, ..
             } => {
@@ -132,6 +144,7 @@ impl TurnRecorder {
                 }
             }
             Frame::Viz { kind, .. } => self.keep_card(Counted::of(kind), frame),
+            Frame::Media { tool_id, items } => self.keep_media(tool_id, items),
             Frame::Usage(usage) => self.usage = Some(usage.clone()),
             Frame::Notice { .. }
             | Frame::Error { .. }
@@ -147,6 +160,27 @@ impl TurnRecorder {
             | Frame::Steered { .. }
             | Frame::Status { .. }
             | Frame::Done { .. } => {}
+        }
+    }
+
+    /// Put what a call showed on its entry; for a call the turn did not make,
+    /// nothing.
+    fn keep_media(&mut self, tool_id: &str, items: &[Value]) {
+        let id = json!(tool_id);
+        let Some(entry) = self.tools.iter_mut().rfind(|e| e.get("id") == Some(&id)) else {
+            return;
+        };
+        let room = MAX_STORED_MEDIA - self.media;
+        let new: Vec<Value> = items.iter().take(room).cloned().collect();
+        if new.is_empty() {
+            return;
+        }
+        self.media += new.len();
+        match entry.get_mut("media").and_then(Value::as_array_mut) {
+            Some(kept) => kept.extend(new),
+            None => {
+                entry.insert("media".into(), Value::Array(new));
+            }
         }
     }
 
@@ -237,9 +271,6 @@ impl TurnRecorder {
         let mut entries = self.opening.clone();
         entries.extend(self.notices.iter().cloned());
         entries.extend(self.viz.iter().cloned());
-        if !self.ui.is_empty() {
-            entries.push(json!({"type": "ui", "content": self.ui}));
-        }
         if let Some(u) = &self.usage {
             entries.push(Frame::Usage(u.clone()).to_value());
         }
@@ -255,9 +286,21 @@ impl TurnRecorder {
             || !self.tools.is_empty()
             || !self.notices.is_empty()
             || !self.viz.is_empty()
-            || !self.ui.is_empty()
             || self.usage.is_some()
     }
+}
+
+/// One view as the answer keeps it. `views::state` adds what the trader
+/// picks in it under `state`.
+fn stored_view(markup: &str, view: &str, pages: &[String]) -> Value {
+    let mut entry = json!({"type": "ui", "content": markup});
+    if !view.is_empty() {
+        entry["view"] = json!(view);
+    }
+    if !pages.is_empty() {
+        entry["pages"] = json!(pages);
+    }
+    entry
 }
 
 #[cfg(test)]
@@ -327,8 +370,8 @@ mod tests {
                 level: NoticeLevel::Info,
                 message: "n".into(),
             },
-            Frame::Ui { delta: "a".into() },
-            Frame::Ui { delta: "b".into() },
+            drawn("a", "0123456789ab", &["https://www.nseindia.com/a"]),
+            drawn("b", "ba9876543210", &[]),
             Frame::Usage(Usage {
                 input_tokens: 1,
                 ..Default::default()
@@ -368,11 +411,100 @@ mod tests {
             .collect();
         assert_eq!(
             types,
-            ["notice", "viz", "viz", "viz", "viz", "ui", "usage", "run"]
+            ["notice", "viz", "viz", "viz", "viz", "ui", "ui", "usage", "run"]
         );
-        assert_eq!(side[5]["content"], "ab");
-        assert_eq!(side[6]["input_tokens"], 2);
-        assert_eq!(side[7]["run_id"], "r1");
+        assert_eq!(
+            side[5],
+            json!({
+                "type": "ui",
+                "content": "a",
+                "view": "0123456789ab",
+                "pages": ["https://www.nseindia.com/a"],
+            })
+        );
+        assert_eq!(
+            side[6],
+            json!({"type": "ui", "content": "b", "view": "ba9876543210"})
+        );
+        assert_eq!(side[7]["input_tokens"], 2);
+        assert_eq!(side[8]["run_id"], "r1");
+    }
+
+    fn drawn(markup: &str, view: &str, pages: &[&str]) -> Frame {
+        Frame::Ui {
+            delta: markup.into(),
+            view: view.into(),
+            pages: pages.iter().map(|page| page.to_string()).collect(),
+        }
+    }
+
+    fn call(id: &str) -> Frame {
+        Frame::ToolStart {
+            id: id.into(),
+            name: "call_mcp_tool".into(),
+            args: Map::new(),
+            writes: false,
+        }
+    }
+
+    fn media(id: &str, names: std::ops::Range<usize>) -> Frame {
+        let items = names.map(|n| json!({"id": n, "state": "ready"})).collect();
+        let tool_id = String::new();
+        Frame::Media { tool_id, items }.of_call(id)
+    }
+
+    #[test]
+    fn media_is_kept_on_its_call_up_to_what_an_answer_may_hold() {
+        let mut r = TurnRecorder::default();
+        for frame in [
+            call("c1"),
+            call("c2"),
+            media("c1", 0..2),
+            media("c2", 2..3),
+            media("c1", 3..4),
+            media("gone", 4..9),
+            media("c2", 9..90),
+            media("c1", 90..91),
+        ] {
+            r.observe(&frame);
+        }
+        let tools = r.tools().unwrap();
+        let ids = |at: usize| -> Vec<u64> {
+            let items = tools[at]["media"].as_array().unwrap().iter();
+            items.map(|item| item["id"].as_u64().unwrap()).collect()
+        };
+        assert_eq!(ids(0), [0, 1, 3]);
+        assert_eq!(ids(1), std::iter::once(2).chain(9..29).collect::<Vec<_>>());
+        assert_eq!(ids(0).len() + ids(1).len(), MAX_STORED_MEDIA);
+        assert_eq!(tools.as_array().unwrap().len(), 2);
+    }
+
+    /// Web `test_a_media_frame_is_addressed_to_its_call`.
+    #[test]
+    fn a_frame_is_addressed_to_its_call_once() {
+        let named = Frame::Media {
+            tool_id: "c1".into(),
+            items: vec![],
+        };
+        assert_eq!(named.clone().of_call("c2"), named);
+        assert_eq!(drawn("a", "", &[]).of_call("c2"), drawn("a", "", &[]));
+    }
+
+    /// An answer that draws without end does not grow the stored chat.
+    #[test]
+    fn the_first_eight_views_of_an_answer_are_kept() {
+        let mut r = TurnRecorder::default();
+        for at in 0..MAX_STORED_VIEWS + 3 {
+            r.observe(&drawn(&format!("v{at}"), "0123456789ab", &[]));
+        }
+        let kept = r.sidecar().unwrap();
+        let contents: Vec<&str> = kept
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["content"].as_str())
+            .collect();
+        assert_eq!(contents, ["v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7"]);
     }
 
     /// The web's `test_a_stored_tool_call_keeps_where_the_answer_was_when_it_
@@ -475,6 +607,26 @@ mod tests {
         r.rejoin(before);
         assert_eq!(r.content(), "Two.");
         assert_eq!(kinds(&r), ["usage", "run"]);
+    }
+
+    /// The web's `restart`: each stored answer of a run keeps its own eight.
+    #[test]
+    fn the_answer_after_a_message_taken_in_keeps_eight_views_of_its_own() {
+        let drawn = |view: usize| Frame::Ui {
+            delta: "root = Col([])".into(),
+            view: format!("{view:012}"),
+            pages: Vec::new(),
+        };
+        let kept = |r: &TurnRecorder| {
+            let side = r.sidecar().unwrap_or_default();
+            side.as_array().map_or(0, Vec::len)
+        };
+        let mut r = TurnRecorder::default();
+        (0..MAX_STORED_VIEWS + 1).for_each(|n| r.observe(&drawn(n)));
+        let before = r.split();
+        assert_eq!((kept(&before), kept(&r)), (MAX_STORED_VIEWS, 0));
+        (0..MAX_STORED_VIEWS + 1).for_each(|n| r.observe(&drawn(n)));
+        assert_eq!(kept(&r), MAX_STORED_VIEWS);
     }
 
     /// A question whose answer was stopped at once leaves no empty answer

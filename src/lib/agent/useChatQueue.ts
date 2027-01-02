@@ -179,12 +179,20 @@ export function useChatQueue({
     void readChat(conversationId)
   }, [conversationId, readChat, refresh])
 
+  // The chat a report was written into while the page showed an answer there.
+  const reportIn = useRef<number | null>(null)
+
   const { socket } = useSocketContext()
   useEffect(() => {
     if (!socket) return
     const changed = (payload?: ConversationsEvent) => {
       const now = latest.current
       if (now.conversationId === null || payload?.conversation_id !== now.conversationId) return
+      if (payload.written === 'report') {
+        if (now.running) reportIn.current = now.conversationId
+        else void readChat(now.conversationId)
+        return
+      }
       if (payload.running !== true || now.running) return
       void followNext(now.conversationId)
     }
@@ -192,7 +200,7 @@ export function useChatQueue({
     return () => {
       socket.off(AGENT_EVENTS.conversations, changed)
     }
-  }, [socket, followNext])
+  }, [socket, followNext, readChat])
 
   // A turn ending with messages waiting is when the server sends the next.
   // Switching chats also ends the turn on screen; that one is not followed.
@@ -203,10 +211,13 @@ export function useChatQueue({
       return
     }
     const id = answeringIn.current
+    const report = reportIn.current
     answeringIn.current = null
+    reportIn.current = null
     if (id === null || id !== latest.current.conversationId) return
     if (latest.current.items.length > 0) void followNext(id)
-  }, [running, conversationId, followNext])
+    else if (report === id) void readChat(id)
+  }, [running, conversationId, followNext, readChat])
 
   // In the order typed: the second of two quick messages must not reach the
   // running turn before the first.

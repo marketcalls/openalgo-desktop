@@ -373,6 +373,41 @@ describe('InboxPanel', () => {
     expect(state.retry).toHaveBeenCalled()
   })
 
+  it('links a routine that could not run to its card on the Automations page', async () => {
+    const { onLeave } = panel(
+      inbox([
+        item(1, {
+          kind: 'failed',
+          origin: 'routine',
+          routine_id: 5,
+          bot_id: null,
+          conversation_id: null,
+          text: 'No API key.',
+        }),
+        item(2, {
+          kind: 'failed',
+          origin: 'routine',
+          routine_id: 6,
+          subject: 'Evening scan',
+          conversation_id: null,
+        }),
+      ])
+    )
+
+    await open(/Evening scan/)
+    expect(screen.getByRole('link', { name: 'Open the automation' })).toHaveAttribute(
+      'href',
+      '/agent/automations/3?routine=6'
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'All items' }))
+    await open(/Morning scan/)
+    const link = screen.getByRole('link', { name: 'Open the automation' })
+    expect(link).toHaveAttribute('href', '/agent/automations/builtin?routine=5')
+    await userEvent.click(link)
+
+    expect(onLeave).toHaveBeenCalled()
+  })
+
   it('moves focus to the next item after an answer and says which it is', async () => {
     panel(inbox([item(1), item(2, { subject: 'Evening scan' })]))
 

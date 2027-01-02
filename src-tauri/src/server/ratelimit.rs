@@ -8,7 +8,8 @@
 //! | ApiKeyFail   | 10 per minute   | failed API-key checks; over it the key is not even tried |
 //! | StrategyWebhook | 100 per minute | `/strategy/webhook/<token>` per caller address |
 //! | FlowWebhook  | 100 per minute  | `/flow/webhook/<token>[/<symbol>]` per caller address, and per token |
-//! | WebhookFail  | 10 per minute   | failed strategy, Chartink and Flow webhook authentications, and wrong ChatGPT import codes, per caller |
+//! | AutomationCall | 10 per minute | `/agent/webhook/<token>` per automation, whoever calls |
+//! | WebhookFail  | 10 per minute   | failed strategy, Chartink, Flow and automation webhook authentications, and wrong ChatGPT import codes, per caller |
 //!
 //! Sign-in to OpenAlgo itself also has a failure budget per source
 //! ([`LoginBackoff`]), whatever name is typed. Callers behind a tunnel share
@@ -63,10 +64,14 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
                     | Bucket::StrategyWebhook
                     | Bucket::ChartinkWebhook
                     | Bucket::FlowWebhook
+                    | Bucket::AutomationCall
                     | Bucket::AgentApi
                     | Bucket::AgentStream
                     | Bucket::AgentTest
                     | Bucket::AgentViews
+                    | Bucket::AgentViewState
+                    | Bucket::AgentTransfer
+                    | Bucket::AgentMedia
                     | Bucket::AlertTest
                     | Bucket::ChartSyncSave
                     | Bucket::ChartSyncSummary
@@ -125,6 +130,11 @@ pub enum Bucket {
     /// however many addresses replay it (web `WEBHOOK_RATE_LIMIT`, scopes
     /// `flow_webhook_caller` and `flow_webhook_workflow`, 100 per minute).
     FlowWebhook,
+    /// An automation's address by the automation, under a keyed digest
+    /// (`middleware::keyed_limiter_key`), whoever calls it: each call can
+    /// start an answer of a model (web `ROUTINE_ADDRESS_RATE_LIMIT`, 10 per
+    /// minute).
+    AutomationCall,
     /// Failed strategy and Chartink webhook authentications (unknown
     /// address, caller outside the allowlist) by caller. Spent, it refuses
     /// further invalid attempts early; never a valid webhook address.
@@ -141,6 +151,15 @@ pub enum Bucket {
     /// The reads the cards of an answer make (web `VIEW_DATA_RATE_LIMIT`,
     /// 300 per minute), apart from the other Agent routes.
     AgentViews,
+    /// What the trader picks in a view, kept with the answer.
+    AgentViewState,
+    /// Reading a file for an import, and importing it (web
+    /// `TRANSFER_RATE_LIMIT`, 20 per minute): each reads the whole file.
+    AgentTransfer,
+    /// The images, videos and sound of a chat (web `MEDIA_RATE_LIMIT`, 600
+    /// per minute): a page loads many at once, and a video asks for a part
+    /// with every jump.
+    AgentMedia,
     /// An alert channel's test message (web `TEST_RATE_LIMIT` in
     /// `blueprints/alert_channels.py`, 5 per minute): a real send to a real
     /// account.
@@ -177,11 +196,14 @@ impl Bucket {
             Bucket::StrategyWebhook | Bucket::ChartinkWebhook | Bucket::FlowWebhook => {
                 (100, Duration::from_secs(60))
             }
-            Bucket::WebhookFail => (10, Duration::from_secs(60)),
+            Bucket::AutomationCall | Bucket::WebhookFail => (10, Duration::from_secs(60)),
             Bucket::AgentApi => (240, Duration::from_secs(60)),
             Bucket::AgentStream => (30, Duration::from_secs(60)),
             Bucket::AgentTest => (12, Duration::from_secs(60)),
             Bucket::AgentViews => (300, Duration::from_secs(60)),
+            Bucket::AgentViewState => (60, Duration::from_secs(60)),
+            Bucket::AgentTransfer => (20, Duration::from_secs(60)),
+            Bucket::AgentMedia => (600, Duration::from_secs(60)),
             Bucket::AlertTest => (5, Duration::from_secs(60)),
             Bucket::ChartSyncSave | Bucket::ChartSyncState | Bucket::DeviceWatchlists => {
                 (60, Duration::from_secs(60))

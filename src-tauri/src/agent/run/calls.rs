@@ -53,6 +53,9 @@ pub struct PendingCall {
     /// itself (`Asked::mark`).
     #[serde(default)]
     pub mark: Option<String>,
+    /// What the audit trail keeps of the decision then (`Asked::on_record`).
+    #[serde(default)]
+    pub on_record: Option<Map<String, Value>>,
 }
 
 /// What becomes of a call that has come up.
@@ -162,7 +165,7 @@ impl Calls<'_> {
         if let Some(asked) = self.asked(tool, args).await {
             return Fate::Waits(Some(asked), None);
         }
-        if !tool.spec().needs_approval {
+        if !tool.spec().needs_approval || tool.draws_its_card() {
             return Fate::Runs;
         }
         if !tool.only_saves(args) {
@@ -283,7 +286,7 @@ impl Calls<'_> {
         });
         if outcome.is_ok() {
             for frame in self.ctx.viz.drain() {
-                out.send(frame);
+                out.send(frame.of_call(call_id));
             }
         }
         if loaded {
@@ -428,9 +431,14 @@ fn pending(
     why: Option<Why>,
 ) -> PendingCall {
     let spec = tool.spec();
-    let (card, mark, reason) = match asked {
-        Some(asked) => (asked.card, Some(asked.mark), Some(asked.reason)),
-        None => (tool.card(&args), None, why.map(Why::reason)),
+    let (card, mark, reason, on_record) = match asked {
+        Some(asked) => (
+            asked.card,
+            Some(asked.mark),
+            Some(asked.reason),
+            asked.on_record,
+        ),
+        None => (tool.card(&args), None, why.map(Why::reason), None),
     };
     let missing = missing(tool, &args, &card);
     PendingCall {
@@ -446,5 +454,6 @@ fn pending(
         call: call.clone(),
         args,
         mark,
+        on_record,
     }
 }

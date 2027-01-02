@@ -51,6 +51,7 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse  # noqa: E402 - after the bytecode switch
+import dataclasses  # noqa: E402
 import importlib  # noqa: E402
 import importlib.abc  # noqa: E402
 import importlib.machinery  # noqa: E402
@@ -69,6 +70,8 @@ REPO = Path(__file__).resolve().parents[2]
 FIXTURE = REPO / "src-tauri/tests/fixtures/agent/tools.json"
 #: The tools carried from a later web commit than the full capture.
 AHEAD = REPO / "src-tauri/src/agent/tools/specs_ahead.json"
+#: The place of the guide tool: after every toolkit of a run.
+LAST = 1000
 
 #: Top-level web packages whose import would touch a database, a broker, the
 #: network or the filesystem. Each is replaced by an inert stand-in.
@@ -179,6 +182,7 @@ _MISSING_THIRD_PARTY = frozenset(
         "litellm",
         "cachetools",
         "eventlet",
+        "duckdb",
         "jwt",
         "psutil",
     }
@@ -213,12 +217,21 @@ def _surface_names(spec, registry) -> list[str]:
     return [s for s in (registry.SURFACE_CHAT, registry.SURFACE_CHART, registry.SURFACE_VOICE) if s in spec.surfaces]
 
 
-def _toolkit_tools(registry, spec) -> list[dict]:
-    cls = spec.resolve()
-    context = registry.ToolContext(
+def _with_a_connector_that_asks(toolkit: type) -> None:
+    """Let the connector toolkit build the tool it offers only for a connector
+    some of whose tools ask first. The stand-in connector is not named in the
+    descriptions: the capture keeps each tool's own words."""
+    module = importlib.import_module(toolkit.__module__)
+    asking = types.SimpleNamespace(spec=None, asks_approval=True)
+    module.connectors_for_surface = lambda *_args, **_kwargs: (asking,)
+    toolkit._describe_servers = lambda _self: None
+
+
+def _context(registry, surface: str):
+    return registry.ToolContext(
         api_key="capture-only",
         conversation_id=1,
-        surface=_surface_names(spec, registry)[0],
+        surface=surface,
         run_id="capture",
         session_id="capture",
         user_id="capture",
@@ -226,7 +239,17 @@ def _toolkit_tools(registry, spec) -> list[dict]:
         web_search_enabled=True,
         mcp_enabled=True,
     )
-    toolkit = cls(context)
+
+
+def _toolkit_tools(registry, spec) -> list[dict]:
+    cls = spec.resolve()
+    if spec.key == "mcp":
+        _with_a_connector_that_asks(cls)
+    toolkit = cls(_context(registry, _surface_names(spec, registry)[0]))
+    return _tools_of(registry, spec, toolkit)
+
+
+def _tools_of(registry, spec, toolkit) -> list[dict]:
     functions = toolkit.get_functions()
     tools = []
     for name, function in functions.items():
@@ -303,12 +326,30 @@ def _ahead(tools: list[dict], toolkits: list[dict], commit: str) -> dict:
     }
 
 
+def _guide(registry) -> tuple[dict, list[dict]]:
+    """The guide tool a run is given after every toolkit, beside `render_ui`.
+
+    It is in no registry entry (`bridge_tools.guide_toolkit`), so its entry
+    here is written with the surfaces of the toolkit it stands beside.
+    """
+    from services.agent.engines.bridge_tools import guide_toolkit  # noqa: PLC0415
+
+    beside = next(spec for spec in registry.TOOLKITS if spec.key == "openui")
+    context = _context(registry, _surface_names(beside, registry)[0])
+    guide = guide_toolkit(context, [beside.resolve()(context)])
+    spec = dataclasses.replace(
+        beside, key="ui_guide", order=LAST, description="", module=guide_toolkit.__module__, attr="guide_toolkit"
+    )
+    built = _tools_of(registry, spec, guide)
+    return _toolkit_entry(registry, spec, built), built
+
+
 def capture_ahead(web_root: str, names: list[str], commit: str | None) -> None:
     """Record the named tools, and those already recorded ahead, from this commit."""
     registry = _registry(Path(web_root).resolve())
     held = json.loads(AHEAD.read_text(encoding="utf-8"))["tools"] if AHEAD.exists() else {}
     wanted = {*names, *held}
-    known = {t["key"] for t in json.loads(FIXTURE.read_text(encoding="utf-8"))["toolkits"]}
+    known = {t["key"]: t for t in json.loads(FIXTURE.read_text(encoding="utf-8"))["toolkits"]}
     tools, toolkits, skipped = [], [], []
     for spec in sorted(registry.TOOLKITS, key=lambda s: (s.order, s.key)):
         try:
@@ -318,8 +359,14 @@ def capture_ahead(web_root: str, names: list[str], commit: str | None) -> None:
             continue
         mine = [t for t in built if t["name"] in wanted]
         tools.extend(mine)
-        if mine and spec.key not in known:
-            toolkits.append(_toolkit_entry(registry, spec, built))
+        entry = _toolkit_entry(registry, spec, built)
+        # A toolkit recorded whole stands in place of the older entry.
+        if mine and (spec.key not in known or (mine == built and entry != known[spec.key])):
+            toolkits.append(entry)
+    entry, built = _guide(registry)
+    if built[0]["name"] in wanted:
+        tools.extend(built)
+        toolkits.append(entry)
     missing = wanted - {t["name"] for t in tools}
     if missing:
         raise SystemExit(

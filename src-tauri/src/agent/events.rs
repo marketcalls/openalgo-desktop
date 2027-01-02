@@ -7,16 +7,18 @@
 //! time the socket connects). Only signed-in connections are pushed to.
 //!
 //! `agent_conversations` `{"conversation_id": int, "running": bool}`: an
-//! answer started or ended in that conversation. `agent_queue`
+//! answer started or ended in that conversation; with `"written": "report"`
+//! an automation's report was written into it. `agent_queue`
 //! `{"conversation_id": int}`: what waits there changed. `agent_status`
 //! `{"conversation_id": int, "step": str}`: the kind of step a running answer
 //! is on, one fixed word ([`Step`]), so it holds no data either. `agent_bots`
 //! `{}`: a bot was made, changed or deleted. `agent_inbox` `{}`: what waits
 //! on the trader changed. `agent_check_backs` `{"conversation_id": int}`: when
 //! a bot comes back to that chat changed. `agent_watches`
-//! `{"conversation_id": int}`: what a bot watches for there changed.
-//! `agent_channels` `{}`: a chat app was paired, switched or unpaired. The
-//! web's other events come with the parts they speak of.
+//! `{"conversation_id": int}`: what a bot watches for there changed. `agent_routines`
+//! `{}`: an automation or a run of one changed. `agent_channels` `{}`: a chat
+//! app was paired, switched or unpaired. The web's other events come with the
+//! parts they speak of.
 
 use crate::agent::contract::frames::Step;
 use crate::state::AppState;
@@ -39,6 +41,15 @@ pub const INBOX: &str = "agent_inbox";
 /// An item of the Inbox was opened, brought up to date or settled.
 pub fn inbox_changed(app: &AppState) {
     app.ui.emit_signed_in(None, INBOX, &json!({}));
+}
+
+/// The web's `events.ROUTINES`.
+pub const ROUTINES: &str = "agent_routines";
+
+/// An automation was made, changed or deleted, or one of its runs started or
+/// ended.
+pub fn routines_changed(app: &AppState) {
+    app.ui.emit_signed_in(None, ROUTINES, &json!({}));
 }
 
 /// The web's `events.CHECK_BACKS`.
@@ -70,6 +81,13 @@ pub fn channels_changed(app: &AppState) {
 /// An answer started (`running`) or ended in a conversation.
 pub fn turn_changed(app: &AppState, conversation: i64, running: bool) {
     let what = json!({"conversation_id": conversation, "running": running});
+    app.ui.emit_signed_in(None, CONVERSATIONS, &what);
+}
+
+/// An automation's report was written into a conversation, which no answer
+/// there wrote.
+pub fn report_written(app: &AppState, conversation: i64) {
+    let what = json!({"conversation_id": conversation, "running": false, "written": "report"});
     app.ui.emit_signed_in(None, CONVERSATIONS, &what);
 }
 

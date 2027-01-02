@@ -3,15 +3,9 @@
 //! the app joined with the trader's rows ([`join`]), and what one tool of a
 //! connector may be used for ([`McpServerSpec::use_of`]).
 //!
-//! **What is offered.** The web asks the trader before a tool that may act,
-//! and lets them allow, ask or block each one. The desktop has no such
-//! permissions yet, so nothing that may act is offered at all:
-//!
-//! - of a module, the tools its review marks `read`;
-//! - of a connector the trader added, a tool its server marks as only
-//!   reading (`readOnlyHint`) and whose name is not an action's. The
-//!   server's word only ever narrows: it opens nothing the name rules close.
-//!   The rest wait, shown on the connector's page.
+//! **What is offered.** Of a module, the tools its review marks `read`; of
+//! a connector the trader added, every tool its server lists. Each is
+//! allowed, asks the trader first or is blocked, as [`permissions`] says.
 //!
 //! And whoever added it, a tool named for an order or for moving money is
 //! never offered or called ([`tool_names`]).
@@ -20,10 +14,12 @@
 //! a connector sends, and no per-tool argument rules: the server's own
 //! `inputSchema` is the contract, read live and cached.
 
-use super::store::{Row, Version};
+use super::listing::{tool_name, Tool};
+use super::permissions::{self, Permission, Permissions, Standing};
+use super::store::{AuthMethod, Row, Version};
 use super::{modules, tool_names};
 use crate::agent::contract::tool::{Surface, Surfaces};
-use serde_json::{Map, Value};
+use serde_json::{json, Value};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -46,11 +42,12 @@ pub const MAX_TOOLS: usize = 100;
 /// What a tool a server lists may be used for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolUse {
-    /// The Agent may call it.
+    /// The Agent may call it on its own.
     Offered,
-    /// It may act, so it waits for the trader's permissions: shown, never
-    /// called.
-    Waiting,
+    /// It runs only after the trader approved the exact request.
+    Asks,
+    /// The trader blocked it: shown on the page, never told to the Agent.
+    Blocked,
     /// Its name is an order's or moves money: shown as never offered.
     Withheld,
     /// Not a plain name, or one a review keeps hidden: not even shown.
@@ -103,9 +100,13 @@ pub struct McpServerSpec {
     /// timeout, a lost connection or a 5xx.
     pub reviewed_read_tools: Vec<String>,
     /// A connector the trader added, which no review has looked at: only
-    /// what its server marks as only reading is offered, and http to this
-    /// computer is allowed.
+    /// what its server marks as only reading can be allowed, and http to
+    /// this computer is.
     pub added: bool,
+    /// It sends the access of a sign-in (`super::oauth`).
+    pub signs_in: bool,
+    /// What each tool may do without the trader.
+    pub permissions: Permissions,
     /// The headers sent with every request; their values are read for each
     /// operation (`store::credentials`).
     pub header_names: Vec<String>,
@@ -140,6 +141,8 @@ impl McpServerSpec {
             deny_tools: Vec::new(),
             reviewed_read_tools: Vec::new(),
             added: false,
+            signs_in: false,
+            permissions: Permissions::default(),
             header_names: Vec::new(),
             version: Version::default(),
             surfaces: Surfaces::ALL,
@@ -241,30 +244,49 @@ impl McpServerSpec {
             && (self.allow_tools.is_empty() || self.allow_tools.iter().any(|t| t == tool))
     }
 
+    /// Whether a call of one of its tools may need the trader: with a
+    /// connector they added, a tool it lists later does.
+    pub fn may_ask(&self) -> bool {
+        let asks = |p: &Permission| *p == Permission::Ask;
+        let acts = |name: &String| tool_names::is_named_for_action(name);
+        self.added
+            || asks(&self.permissions.default)
+            || self.permissions.own.values().any(asks)
+            || self.allow_tools.iter().any(acts)
+    }
+
+    /// What calling a tool does now, as its server lists it.
+    pub fn standing(&self, tool: &Tool) -> Standing {
+        permissions::standing(self, tool, Some(&permissions::fingerprint(tool)))
+    }
+
     /// What a tool, as its server lists it, may be used for.
-    pub fn use_of(&self, tool: &Map<String, Value>) -> ToolUse {
-        let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
+    pub fn use_of(&self, tool: &Tool) -> ToolUse {
+        let name = tool_name(tool);
         if !self.offers(name) {
-            let shown = tool_names::is_plain(name) && tool_names::is_trading_action(name);
-            return if shown {
+            return if withheld(tool) {
                 ToolUse::Withheld
             } else {
                 ToolUse::Dropped
             };
         }
-        let may_act = tool_names::is_named_for_action(name)
-            || hint(tool, "readOnlyHint") != Some(true)
-            || hint(tool, "destructiveHint") == Some(true);
-        if self.added && may_act {
-            ToolUse::Waiting
-        } else {
-            ToolUse::Offered
+        match self.standing(tool).permission {
+            Permission::Allow => ToolUse::Offered,
+            Permission::Ask => ToolUse::Asks,
+            Permission::Block => ToolUse::Blocked,
         }
     }
 }
 
+/// Whether a tool is named for an order or for moving money, so that the
+/// page names it as never offered.
+fn withheld(tool: &Tool) -> bool {
+    let name = tool_name(tool);
+    tool_names::is_plain(name) && tool_names::is_trading_action(name)
+}
+
 /// One of a tool's annotations, when the server states it as a switch.
-pub fn hint(tool: &Map<String, Value>, name: &str) -> Option<bool> {
+pub fn hint(tool: &Tool, name: &str) -> Option<bool> {
     tool.get("annotations")?.get(name)?.as_bool()
 }
 
@@ -297,6 +319,68 @@ pub struct Connector {
     pub row: Option<Row>,
 }
 
+impl Connector {
+    /// The tools of its last passing test, as they were saved.
+    fn saved_tools(&self) -> impl Iterator<Item = &Tool> {
+        self.row
+            .iter()
+            .flat_map(|r| &r.tools)
+            .filter_map(Value::as_object)
+    }
+
+    /// The tools the trader can set a permission for: a module's are those
+    /// its review offers, whatever its server lists; the trader's own are
+    /// those of the last passing test.
+    pub fn tools(&self) -> Vec<Tool> {
+        let Some((_, server)) = modules::server(&self.spec.key) else {
+            let offered = self
+                .saved_tools()
+                .filter(|t| self.spec.offers(tool_name(t)));
+            return offered.cloned().collect();
+        };
+        let reviewed = server.offered().map(|reviewed| {
+            let saved = self.saved_tools().find(|t| tool_name(t) == reviewed.name);
+            let mut tool = saved.cloned().unwrap_or_default();
+            tool.insert("name".into(), json!(reviewed.name));
+            tool.insert("title".into(), json!(reviewed.title));
+            tool
+        });
+        reviewed.collect()
+    }
+
+    /// The tools its last passing test listed that are never offered.
+    pub fn withheld(&self) -> impl Iterator<Item = &Tool> {
+        self.saved_tools().filter(|tool| withheld(tool))
+    }
+
+    /// The connector a saved row describes, or `None` for the row of a
+    /// module this version does not have.
+    pub fn of_row(row: Row) -> Option<Connector> {
+        match row.source {
+            Source::Custom => Some(Connector {
+                spec: Arc::new(custom_spec(&row)),
+                source: Source::Custom,
+                enabled: row.enabled,
+                row: Some(row),
+            }),
+            Source::Builtin => {
+                let (module, server) = modules::server(&row.key)?;
+                let spec = McpServerSpec {
+                    permissions: row.permissions.clone(),
+                    version: row.version(),
+                    ..server.spec(module)
+                };
+                Some(Connector {
+                    spec: Arc::new(spec),
+                    source: Source::Builtin,
+                    enabled: row.enabled,
+                    row: Some(row),
+                })
+            }
+        }
+    }
+}
+
 /// The modules' servers and then the trader's connectors, oldest first.
 ///
 /// `rows` is `None` when they could not be read: then every connector is
@@ -312,23 +396,16 @@ pub fn join(rows: Option<Vec<Row>>) -> Vec<Connector> {
         .flat_map(|m| m.servers.iter().map(move |s| (m, s)))
         .map(|(module, server)| {
             let row = own.iter().find(|row| row.key == server.key).cloned();
-            let mut spec = server.spec(module);
-            spec.version = row.as_ref().map_or_else(Version::default, Row::version);
-            Connector {
-                spec: Arc::new(spec),
-                source: Source::Builtin,
-                enabled: readable && row.as_ref().map_or(module.default_enabled, |r| r.enabled),
-                row,
-            }
+            row.and_then(Connector::of_row)
+                .unwrap_or_else(|| Connector {
+                    spec: Arc::new(server.spec(module)),
+                    source: Source::Builtin,
+                    enabled: readable && module.default_enabled,
+                    row: None,
+                })
         });
-    let added = custom.into_iter().map(|row| Connector {
-        spec: Arc::new(custom_spec(&row)),
-        source: Source::Custom,
-        enabled: row.enabled,
-        row: Some(row),
-    });
     shipped
-        .chain(added)
+        .chain(custom.into_iter().filter_map(Connector::of_row))
         .filter(|c| {
             c.spec
                 .check()
@@ -348,6 +425,8 @@ pub fn custom_spec(row: &Row) -> McpServerSpec {
         call_deadline: CUSTOM_CALL_DEADLINE,
         deny_tools: modules::hidden_at(&host),
         added: true,
+        signs_in: row.auth_method.is_some_and(AuthMethod::signs_in),
+        permissions: row.permissions.clone(),
         header_names: row.header_names.clone(),
         version: row.version(),
         ..McpServerSpec::new(

@@ -9,6 +9,7 @@
 //! paid for, at most [`MAX_PAGES_PER_RUN`] pages are kept, each cut to
 //! [`MAX_PAGE_CHARS`], and all of it goes with the run's tools.
 
+use crate::agent::contract::tool::WebPages;
 use crate::agent::websearch::fetch_url::url_key;
 pub(super) use crate::agent::websearch::providers::MAX_PAGE_CHARS;
 use parking_lot::Mutex;
@@ -35,9 +36,26 @@ struct Inner {
 }
 
 #[derive(Default)]
-pub(super) struct RunState(Mutex<Inner>);
+pub(super) struct RunState {
+    inner: Mutex<Inner>,
+    /// The turn's record of pages a view may cite.
+    cited: WebPages,
+}
 
 impl RunState {
+    pub(super) fn new(cited: WebPages) -> RunState {
+        RunState {
+            inner: Mutex::default(),
+            cited,
+        }
+    }
+
+    /// Note a page this turn may cite in a view and not fetch: a source an
+    /// answer of web research names.
+    pub(super) fn cite(&self, url: &str) {
+        self.cited.note(url);
+    }
+
     /// Note a URL a search returned, exactly as returned, without its
     /// fragment (`_remember_url`).
     pub(super) fn remember(&self, url: &str) {
@@ -46,27 +64,30 @@ impl RunState {
             return;
         }
         if let Some(key) = url_key(exact) {
-            self.0.lock().seen.insert(key, exact.to_string());
+            self.inner.lock().seen.insert(key, exact.to_string());
+            self.cite(exact);
         }
     }
 
     /// The URLs remembered so far.
     pub(super) fn seen(&self) -> HashMap<String, String> {
-        self.0.lock().seen.clone()
+        self.inner.lock().seen.clone()
     }
 
     /// A page already read this run.
     pub(super) fn page(&self, url: &str) -> Option<Page> {
         let key = url_key(url)?;
-        self.0.lock().pages.get(&key).cloned()
+        self.inner.lock().pages.get(&key).cloned()
     }
 
     /// Keep a page for reading on, while there is room.
     pub(super) fn keep(&self, url: &str, page: &Page) {
+        self.cite(url);
+        self.cite(&page.final_url);
         let Some(key) = url_key(url) else {
             return;
         };
-        let mut inner = self.0.lock();
+        let mut inner = self.inner.lock();
         if inner.pages.len() < MAX_PAGES_PER_RUN {
             inner.pages.insert(key, page.clone());
         }
@@ -74,7 +95,7 @@ impl RunState {
 
     /// A preferred source whose page could not be read.
     pub(super) fn fail_source(&self, domain: &str) {
-        let mut inner = self.0.lock();
+        let mut inner = self.inner.lock();
         if !inner.failed_sources.iter().any(|d| d == domain) {
             inner.failed_sources.push(domain.to_string());
         }
@@ -82,7 +103,7 @@ impl RunState {
 
     /// The preferred sources that have not failed this run, best first.
     pub(super) fn live_sources(&self, preferred: &[String]) -> Vec<String> {
-        let inner = self.0.lock();
+        let inner = self.inner.lock();
         preferred
             .iter()
             .filter(|d| !inner.failed_sources.contains(d))

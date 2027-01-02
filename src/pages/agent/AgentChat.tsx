@@ -89,6 +89,7 @@ import { MemoryPanel } from '@/components/agent/MemoryPanel'
 import { Message } from '@/components/agent/Message'
 import { TimeStampLine } from '@/components/agent/MessageTime'
 import { ModelPicker } from '@/components/agent/ModelPicker'
+import { UsedInSession } from '@/components/agent/mcpApps/UsedInSession'
 import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { ConversationUsageBadge, sumUsage } from '@/components/agent/UsageBadge'
 import { VoiceButton } from '@/components/agent/VoiceButton'
@@ -365,6 +366,7 @@ export default function AgentChat() {
   const showUsage = settings.data?.data.show_usage ?? false
   const showToolCalls = settings.data?.data.show_tool_calls ?? false
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
+  const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
 
   // The composer and the sidebar wait for a summary or a fresh start, so the
   // next question is read after it and its divider lands in the chat it was
@@ -712,6 +714,7 @@ export default function AgentChat() {
         onEditBot={(bot) => openPanel(bot.id)}
         onOpenMemory={setMemoryOf}
         onOpenJournal={(bot) => openPanel(bot.id, { tab: 'journal', pages: [] })}
+        onExportBot={(bot) => setQuestion({ ask: 'export', bot })}
         onArchiveBot={(bot) => setQuestion({ ask: 'archive', bot })}
         onDeleteBot={(bot) => setQuestion({ ask: 'delete', bot })}
       />
@@ -719,6 +722,7 @@ export default function AgentChat() {
         question={question}
         listing={listing}
         onClose={() => setQuestion(null)}
+        onAsk={setQuestion}
         onCreated={handleBotCreated}
         onArchived={handleBotArchived}
         onDeleted={handleBotDeleted}
@@ -765,6 +769,7 @@ export default function AgentChat() {
                 <ConversationUsageBadge totals={totals} />
               </div>
             )}
+            <UsedInSession turns={turnTools} className="h-8 w-8" />
             {/* The only route from the conversation to its own settings. The
                 profile menu carries one too, but an operator who is looking at
                 the chat does not think to open a dropdown three regions away,

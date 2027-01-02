@@ -6,7 +6,7 @@
 //! What these tests look at is what is decided and saved, not what a power cut
 //! leaves of it.
 
-use openalgo_desktop_lib::db::sqlite::SqliteDb;
+use openalgo_desktop_lib::db::sqlite::{DbConn, SqliteDb};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -14,15 +14,21 @@ use std::sync::Mutex;
 /// The connections of its pool.
 const CONNECTIONS: usize = 8;
 
+/// Every connection `db` can have, taken at once. Until they have been idle
+/// for minutes it opens no other, whoever reads at the same time.
+pub fn every_connection(db: &SqliteDb) -> Vec<DbConn> {
+    let all: Vec<_> = (0..CONNECTIONS).map(|_| db.conn().unwrap()).collect();
+    let (open, _) = db.pool_state();
+    assert_eq!(open as usize, CONNECTIONS, "it can open one more");
+    all
+}
+
 /// From here on no commit to `db` waits for the disk.
 pub fn waits_for_no_disk(db: &SqliteDb) {
     // The level belongs to the connection, so each of them is taken once.
-    let all: Vec<_> = (0..CONNECTIONS).map(|_| db.conn().unwrap()).collect();
-    for c in &all {
+    for c in &every_connection(db) {
         c.execute_batch("PRAGMA synchronous=OFF").unwrap();
     }
-    let (open, _) = db.pool_state();
-    assert_eq!(open as usize, CONNECTIONS, "one more would sync again");
 }
 
 /// A database with every migration and nothing else, once a test has made one:

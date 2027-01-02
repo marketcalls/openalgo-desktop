@@ -40,6 +40,7 @@ pub mod order_vocab;
 pub mod orders;
 pub mod phrases;
 pub mod price_reference;
+pub mod routines;
 pub mod save_card;
 pub mod service;
 pub mod settings_card;
@@ -95,6 +96,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     memory::GROUP,
     // Order 76, chat and chart.
     check_back::GROUP,
+    // Order 77, chat and chart.
+    routines::GROUP,
     // Order 78, chat and chart.
     watch::GROUP,
     // Order 79, chat and chart.
@@ -121,7 +124,8 @@ pub fn select<'a>(groups: &'a [ToolGroup], ctx: &ToolCtx) -> Vec<&'a ToolGroup> 
 /// Build the tools one run may use from `groups` (the app passes
 /// [`TOOLKITS`]). A name already taken by an earlier tool is a programming
 /// error: it is logged and the later tool skipped, so one name never means
-/// two tools.
+/// two tools. A run that can draw a view is given its guide last, as on the
+/// web.
 pub fn build_tools(groups: &[ToolGroup], ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     let mut names: HashSet<&'static str> = HashSet::new();
     let mut tools: Vec<Arc<dyn AgentTool>> = Vec::new();
@@ -139,6 +143,7 @@ pub fn build_tools(groups: &[ToolGroup], ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool
             }
         }
     }
+    tools.extend(openui::guide::beside(&tools));
     tracing::debug!(
         "Agent tools for surface={} trading={} web_search={} mcp={}: {}",
         ctx.surface.as_str(),
@@ -184,6 +189,7 @@ pub(crate) mod testing {
             chart_context: None,
             viz: VizSink::new(),
             results: TurnResults::tagged("kqd".into()),
+            pages: Default::default(),
             outside: Default::default(),
             unattended: None,
             chat_app: false,

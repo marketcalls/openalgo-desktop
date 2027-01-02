@@ -197,6 +197,11 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         crate::agent::bots::lasting::migrate,
     ),
     (
+        "135_agent_mcp_permissions",
+        crate::agent::mcp::store::migrate_permissions,
+    ),
+    ("136_agent_media", crate::agent::media::store::migrate),
+    (
         "144_agent_follow_ups",
         crate::agent::follow_ups::store::migrate,
     ),
@@ -210,6 +215,24 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         crate::agent::check_backs::store::migrate,
     ),
     ("153_agent_watches", crate::agent::watches::store::migrate),
+    ("157_agent_transfer", crate::agent::transfer::store::migrate),
+    ("160_agent_routines", crate::agent::routines::store::migrate),
+    (
+        "161_agent_routine_reports",
+        crate::agent::routines::store::reports::migrate,
+    ),
+    (
+        "162_agent_routine_calls",
+        crate::agent::routines::store::calls::migrate,
+    ),
+    (
+        "163_agent_routine_address",
+        crate::agent::routines::store::address::migrate,
+    ),
+    (
+        "164_agent_routine_page",
+        crate::agent::routines::store::pages::migrate,
+    ),
     (
         "168_agent_chat_apps",
         crate::agent::chat_apps::store::migrate,

@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { agentQueryKeys } from '@/api/agent'
+import { routineKeys } from '@/api/agentRoutines'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import { isStatusStep, putChatStep } from './liveStatus'
 
@@ -11,15 +12,20 @@ export const AGENT_EVENTS = {
   checkBacks: 'agent_check_backs',
   watches: 'agent_watches',
   inbox: 'agent_inbox',
+  routines: 'agent_routines',
   channels: 'agent_channels',
   queue: 'agent_queue',
   status: 'agent_status',
 } as const
 
-/** What `agent_conversations` carries: the chat, and whether a turn runs in it. */
+/**
+ * What `agent_conversations` carries: the chat, whether a turn runs in it, and
+ * `written: 'report'` once an automation's report was written into it outside a turn.
+ */
 export interface ConversationsEvent {
   conversation_id?: unknown
   running?: unknown
+  written?: unknown
 }
 
 function isConversationList(key: readonly unknown[]): boolean {
@@ -41,16 +47,19 @@ function listen(client: QueryClient) {
     },
     bots: () => void client.invalidateQueries({ queryKey: agentQueryKeys.bots() }),
     checkBacks: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: routineKeys.activeCheckBacks() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({
         queryKey: agentQueryKeys.checkBacks(payload.conversation_id),
       })
     },
     watches: (payload?: { conversation_id?: unknown }) => {
+      void client.invalidateQueries({ queryKey: routineKeys.activeWatches() })
       if (typeof payload?.conversation_id !== 'number') return
       void client.invalidateQueries({ queryKey: agentQueryKeys.watches(payload.conversation_id) })
     },
     inbox: () => void client.invalidateQueries({ queryKey: agentQueryKeys.inbox() }),
+    routines: () => void client.invalidateQueries({ queryKey: routineKeys.all() }),
     channels: () => void client.invalidateQueries({ queryKey: agentQueryKeys.channels() }),
     status: (payload?: { conversation_id?: unknown; step?: unknown }) => {
       if (typeof payload?.conversation_id !== 'number' || !isStatusStep(payload.step)) return
@@ -82,6 +91,7 @@ export function useAgentEvents(): void {
     socket.on(AGENT_EVENTS.checkBacks, on.checkBacks)
     socket.on(AGENT_EVENTS.watches, on.watches)
     socket.on(AGENT_EVENTS.inbox, on.inbox)
+    socket.on(AGENT_EVENTS.routines, on.routines)
     socket.on(AGENT_EVENTS.channels, on.channels)
     socket.on(AGENT_EVENTS.queue, on.queue)
     socket.on(AGENT_EVENTS.status, on.status)
@@ -92,6 +102,7 @@ export function useAgentEvents(): void {
       socket.off(AGENT_EVENTS.checkBacks, on.checkBacks)
       socket.off(AGENT_EVENTS.watches, on.watches)
       socket.off(AGENT_EVENTS.inbox, on.inbox)
+      socket.off(AGENT_EVENTS.routines, on.routines)
       socket.off(AGENT_EVENTS.channels, on.channels)
       socket.off(AGENT_EVENTS.queue, on.queue)
       socket.off(AGENT_EVENTS.status, on.status)

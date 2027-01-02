@@ -104,6 +104,15 @@ pub fn checked_name(raw: &str) -> Result<String, Refused> {
     Ok(name)
 }
 
+/// A skill from a file, by the rules one made here keeps.
+pub fn checked(name: &str, when: &str, rules: &str) -> Result<(String, Rules), Refused> {
+    let rules = Rules {
+        description: description(when)?,
+        body: body(rules)?,
+    };
+    Ok((checked_name(name)?, rules))
+}
+
 /// Words that tell two names apart no better than none.
 const FILLER: [&str; 14] = [
     "a", "an", "and", "do", "for", "how", "my", "of", "rule", "rules", "skill", "task", "the", "to",
@@ -111,7 +120,7 @@ const FILLER: [&str; 14] = [
 
 /// The words of `name` without filler or a plural's s, in order, so names
 /// that say the same compare equal.
-fn folded(name: &str) -> Vec<&str> {
+pub fn folded(name: &str) -> Vec<&str> {
     let mut words: Vec<&str> = name
         .split('-')
         .filter(|word| !FILLER.contains(word))

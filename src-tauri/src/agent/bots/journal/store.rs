@@ -17,6 +17,16 @@ pub struct Span {
     pub until: String,
 }
 
+impl Span {
+    /// Every stored time.
+    pub fn always() -> Span {
+        Span {
+            from: String::new(),
+            until: "~".into(),
+        }
+    }
+}
+
 /// How a call ended, or the trader's answer to one.
 #[derive(Debug, Clone)]
 pub struct Call {
@@ -41,6 +51,23 @@ fn json_of(r: &Row<'_>, at: usize) -> rusqlite::Result<Value> {
     Ok(read.unwrap_or(Value::Null))
 }
 
+macro_rules! calls_sql {
+    ($order:literal) => {
+        concat!(
+            "SELECT c.id, c.ts, c.phase, c.tool, COALESCE(c.args, a.args), c.risk_verdict, c.ok,
+                CASE WHEN json_valid(c.response) THEN json_extract(c.response, '$.status') END,
+                c.paper, c.order_ids, c.conversation_id
+         FROM ag_audit c LEFT JOIN ag_audit a ON a.id = c.attempt_id
+         WHERE c.user_id = ?1 AND c.ts >= ?3 AND c.ts < ?4 AND c.phase IN ('result', 'decision')
+           AND (c.bot_id IS ?2
+                OR (?2 IS NULL AND c.bot_id NOT IN (SELECT value FROM json_each(?5))))
+         ORDER BY ",
+            $order,
+            " LIMIT ?6"
+        )
+    };
+}
+
 /// A bot's calls of a day, oldest first. What a bot that is gone did is the
 /// built-in bot's, as its chats are: `bots` are the ones there are, and a
 /// bot's id is never given again.
@@ -51,21 +78,36 @@ pub fn calls(
     day: &Span,
     most: usize,
 ) -> Result<Vec<Call>> {
-    let mut rows = logs.prepare(
-        "SELECT c.id, c.ts, c.phase, c.tool, COALESCE(c.args, a.args), c.risk_verdict, c.ok,
-                CASE WHEN json_valid(c.response) THEN json_extract(c.response, '$.status') END,
-                c.paper, c.order_ids, c.conversation_id
-         FROM ag_audit c LEFT JOIN ag_audit a ON a.id = c.attempt_id
-         WHERE c.user_id = ?1 AND c.ts >= ?3 AND c.ts < ?4 AND c.phase IN ('result', 'decision')
-           AND (c.bot_id IS ?2
-                OR (?2 IS NULL AND c.bot_id NOT IN (SELECT value FROM json_each(?5))))
-         ORDER BY c.ts, c.id LIMIT ?6",
-    )?;
+    read_calls(logs, calls_sql!("c.ts, c.id"), owner, bots, day, most)
+}
+
+/// The newest `most` of all of a bot's calls, oldest first.
+pub fn newest_calls(
+    logs: &Connection,
+    owner: &Owner,
+    bots: &[i64],
+    most: usize,
+) -> Result<Vec<Call>> {
+    let sql = calls_sql!("c.ts DESC, c.id DESC");
+    let mut calls = read_calls(logs, sql, owner, bots, &Span::always(), most)?;
+    calls.reverse();
+    Ok(calls)
+}
+
+fn read_calls(
+    logs: &Connection,
+    sql: &str,
+    owner: &Owner,
+    bots: &[i64],
+    span: &Span,
+    most: usize,
+) -> Result<Vec<Call>> {
+    let mut rows = logs.prepare(sql)?;
     let named = params![
         owner.user,
         owner.bot,
-        day.from,
-        day.until,
+        span.from,
+        span.until,
         json!(bots).to_string(),
         most as i64
     ];
@@ -118,13 +160,16 @@ pub struct Reply {
     pub tools: Value,
 }
 
-/// A bot's answers of a day, oldest first.
+/// A bot's answers of a day, oldest first. What an automation reported of one
+/// into another chat is not a second answer.
 pub fn replies(conn: &Connection, owner: &Owner, day: &Span, most: usize) -> Result<Vec<Reply>> {
     let mut rows = conn.prepare(
         "SELECT m.id, m.created_at, m.conversation_id, c.title, substr(m.content, 1, ?5), m.tools
          FROM ag_message m JOIN ag_conversation c ON c.id = m.conversation_id
          WHERE c.user_id = ?1 AND c.bot_id IS ?2 AND m.role = 'assistant'
            AND m.created_at >= ?3 AND m.created_at < ?4
+           AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE(m.notices, '[]')) n
+                           WHERE json_extract(n.value, '$.type') = 'report')
          ORDER BY m.created_at, m.id LIMIT ?6",
     )?;
     let named = params![

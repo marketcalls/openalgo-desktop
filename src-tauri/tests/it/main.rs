@@ -174,6 +174,7 @@ mod webui_support;
 
 mod agent_orders;
 mod agent_sandbox_bot;
+mod agent_view_bounds;
 mod analyzer_mode;
 mod api_v1_chart;
 mod api_v1_contract;

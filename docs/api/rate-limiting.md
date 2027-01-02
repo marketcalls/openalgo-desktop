@@ -65,6 +65,7 @@ Invalid API keys are counted per caller: 10 a minute. A caller that keeps sendin
 | `/strategy/webhook/<token>` | 100 per minute per caller |
 | `/chartink/webhook/<webhook_id>` | 100 per minute per caller |
 | `/flow/webhook/<token>` and `/flow/webhook/<token>/<symbol>` (one window for both) | 100 per minute per caller, and 100 per minute per workflow |
+| `/agent/webhook/<token>` (an automation of the Agent) | 10 per minute per automation, whoever calls, and 30 runs per hour |
 | Wrong webhook addresses | 10 per minute per caller; further wrong ones are refused at once |
 
 A Flow webhook over its limit is answered as on the web: HTTP 429 with a
@@ -84,6 +85,11 @@ budget for wrong webhook addresses, and ten for one workflow within 10
 minutes lock that workflow's webhook for 15 minutes (OpenAlgo web has no
 lockout). Behind the built-in tunnel every caller shares one identity, so the
 per-workflow window is what limits a tunnel caller.
+
+An automation's address that is paused, or that is called while you are signed
+out, is answered as a wrong one. That counts against the caller's budget for
+wrong addresses and never leads to a ban, so TradingView's other alerts still
+arrive.
 
 ## Sign-in Limits
 

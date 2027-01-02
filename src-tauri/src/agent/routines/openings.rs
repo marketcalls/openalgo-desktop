@@ -1,0 +1,101 @@
+//! What a run's answer starts with: the message the bot reads and the chat
+//! shows as OpenAlgo's (the web's `routines.opening`).
+
+use super::pages::address;
+use super::reports::reading::RULES;
+use super::schedule::ist;
+use super::store::calls::WaitingRun;
+use super::store::runs::Source;
+use super::store::{Routine, Trigger};
+use crate::agent::prompts::untrusted::wrap_outside_event;
+use crate::error::{AppError, Result};
+use chrono::{DateTime, Duration, Utc};
+
+/// A run this much after its time says so.
+const LATE: Duration = Duration::minutes(2);
+
+/// A moment as an opening says it: `09:20 IST on Mon 7 Dec`.
+pub fn ist_label(at: DateTime<Utc>) -> String {
+    ist(at).format("%H:%M IST on %a %-d %b").to_string()
+}
+
+/// The opening of a run that something outside the chat started: what came
+/// stands in a block of its own, as text from outside. The task is the
+/// trader's own.
+pub fn of_a_call(routine: &Routine, run: &WaitingRun) -> Result<String> {
+    let (fields, source) = (&routine.fields, run.source.as_str());
+    let block = wrap_outside_event(source, &run.said.text, &[("routine", Some(&fields.name))]);
+    let block = block.map_err(|e| AppError::Internal(format!("an opening names {:?}", e.0)))?;
+    let why = match run.source {
+        Source::Webhook => "called by its webhook".into(),
+        _ => format!("started because {}", run.said.happened),
+    };
+    Ok(format!(
+        "[Routine] {}, {} at {}. Task: {}\n\n{}\n\n{}",
+        fields.name,
+        why,
+        ist_label(run.at),
+        fields.task,
+        block,
+        RULES
+    ))
+}
+
+/// The opening of a Run now of an automation that waits for something other
+/// than a time.
+pub fn of_a_trial(routine: &Routine) -> String {
+    let what = match routine.trigger {
+        Trigger::Webhook => "no webhook was called",
+        _ => "no event happened",
+    };
+    format!(
+        "[Routine] {}, a test run from the Automations page. Task: {}\n\nThis is a test: {}. Do not place, change or cancel any order. Say what you would look at and what you would do when it comes for real.\n\n{}",
+        routine.fields.name, routine.fields.task, what, RULES
+    )
+}
+
+/// The opening of a run that was due at `at`, or that the trader started.
+pub fn of_a_time(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    format!("{}\n\n{}", due(routine, at, now), RULES)
+}
+
+fn due(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let late = now - at;
+    let note = if late > LATE {
+        format!(" (started {} minutes after its time)", late.num_minutes())
+    } else {
+        String::new()
+    };
+    format!(
+        "[Routine] {}, the run for {}. Task: {}{}",
+        routine.fields.name,
+        ist_label(at),
+        routine.fields.task,
+        note
+    )
+}
+
+/// The opening of a run, due `at` and started `now`, whose page changed:
+/// `lines` of it since it was `read`, as text from outside.
+pub fn of_a_change(
+    routine: &Routine,
+    (at, now): (DateTime<Utc>, DateTime<Utc>),
+    (url, read): (&str, DateTime<Utc>),
+    lines: &str,
+) -> Result<String> {
+    let said = format!(
+        "The page {} changed since it was read at {}.\nLines starting with - were removed and lines starting with + were added:\n\n{}",
+        address::told(url).address,
+        ist_label(read),
+        lines
+    );
+    let labels = [("routine", Some(routine.fields.name.as_str()))];
+    let block = wrap_outside_event("check", &said, &labels);
+    let block = block.map_err(|e| AppError::Internal(format!("an opening names {:?}", e.0)))?;
+    Ok(format!(
+        "{}\n\n{}\n\n{}",
+        due(routine, at, now),
+        block,
+        RULES
+    ))
+}

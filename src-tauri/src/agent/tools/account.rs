@@ -43,7 +43,8 @@ pub const STRATEGY_LABEL: &str = "OpenAlgo Assistant";
 pub const PRODUCTS: [&str; 3] = ["CNC", "NRML", "MIS"];
 
 const LIVE: &str = "live";
-const ANALYZE: &str = "analyze";
+/// The `mode` of a figure read from the sandbox.
+pub const ANALYZE: &str = "analyze";
 
 const ANALYZE_NOTE: &str = "Analyzer mode is on, so these are sandbox figures and not the live broker account. Say so when you report them.";
 

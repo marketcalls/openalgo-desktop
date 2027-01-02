@@ -22,7 +22,9 @@
  *   `<img>` tags. An image URL is an exfiltration channel: a model steered by
  *   injected content embeds a secret in a URL and the browser fetches it to
  *   the attacker's host without anybody clicking anything. This module feeds
- *   tool output back into the context, so it is exposed to exactly that.
+ *   tool output back into the context, so it is exposed to exactly that. The
+ *   images and videos a connector made are shown by `MediaItems` instead, from
+ *   this server only, and never from an address in the model's text.
  *
  * Streaming, and why the fence matters
  * ------------------------------------
@@ -57,6 +59,7 @@ import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import { failedActions } from '@/lib/agent/failedActions'
 import { type BotLook, BUILTIN_LOOK } from '@/lib/agent/mascot/look'
+import { turnMedia } from '@/lib/agent/media'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -73,11 +76,13 @@ import { lacksDetails, placesOrders, WaitingCalls } from './ApprovalParts'
 import { AttachmentChip } from './AttachmentChip'
 import { CodeArtifact } from './CodeArtifact'
 import { CompactionDivider } from './CompactionNote'
+import { MediaItems } from './MediaItems'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { ExactTimeLine, useExactTime } from './MessageTime'
 import { OpeningLine } from './OpeningLine'
 import { QuestionCard } from './QuestionCard'
+import { ReportCaption } from './ReportCaption'
 import { ToolTimeline } from './ToolTimeline'
 import { TurnStatusLine } from './TurnStatusLine'
 import { UsageBadge } from './UsageBadge'
@@ -501,6 +506,7 @@ export const Message = memo(function Message({
     () => splitTurn(split?.closed ?? '', message.viz, steps),
     [split?.closed, message.viz, steps]
   )
+  const media = useMemo(() => turnMedia(message.tools), [message.tools])
   const failed = useMemo(
     () => failedActions(message.tools, message.streaming),
     [message.tools, message.streaming]
@@ -588,6 +594,7 @@ export const Message = memo(function Message({
 
   return (
     <div className={cn('group space-y-3', className)} data-message-id={message.id} {...time.props}>
+      <ReportCaption report={message.report} />
       {showToolCalls && message.reasoning && <Reasoning text={message.reasoning} />}
       {showToolCalls && message.tools.length > 0 && (
         <ToolTimeline tools={message.tools} live={message.streaming} />
@@ -611,6 +618,7 @@ export const Message = memo(function Message({
       )}
       {/* Desktop: also when the steps show, where a refused order says only
           that it failed until it is opened. */}
+      <MediaItems items={media} />
       {failed.map((item) => (
         <p
           key={item.id}

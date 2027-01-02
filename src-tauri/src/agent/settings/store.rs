@@ -33,10 +33,16 @@ pub fn read(conn: &Connection, key: &str) -> Result<Option<String>> {
 /// Write several rows in one transaction, all or none.
 pub fn write_all(conn: &Connection, rows: &[(&str, String)]) -> Result<()> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
-    for (key, text) in rows {
-        write(&tx, key, text)?;
-    }
+    write_all_in(&tx, rows)?;
     tx.commit()?;
+    Ok(())
+}
+
+/// [`write_all`] in the caller's own transaction.
+pub fn write_all_in(tx: &Connection, rows: &[(&str, String)]) -> Result<()> {
+    for (key, text) in rows {
+        write(tx, key, text)?;
+    }
     Ok(())
 }
 

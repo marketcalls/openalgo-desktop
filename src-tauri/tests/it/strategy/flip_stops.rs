@@ -381,49 +381,48 @@ async fn the_old_side_keeps_its_stop_in_every_state_of_a_flip() {
 
 /// The run's own limits count the old side for as long as it is held: 10
 /// long lose or make 100 on 10 points, whatever part of it was closed there.
-#[tokio::test]
-async fn the_runs_limits_count_the_old_side_in_every_state_of_a_flip() {
-    let limits = [
-        ("overall_sl_mtm", 990.0, "overall_sl", "exit_overall_sl"),
-        (
-            "overall_target_mtm",
-            1010.0,
-            "overall_target",
-            "exit_overall_target",
-        ),
-        (
-            "daily_loss_limit_inr",
-            990.0,
-            "daily_loss_limit",
-            "exit_daily_loss_limit",
-        ),
-    ];
+async fn the_limit_counts_the_old_side(setting: &str, at: f64, reason: &str, kind: &str) {
     let mut wrong = vec![];
-    for (setting, at, reason, kind) in limits {
-        for (after, restarted) in every_state() {
-            let f = Flip::start(json!([bare_leg()]), json!({setting: 90})).await;
-            f.flip(after, at).await;
-            if restarted {
-                f.restart().await;
-            }
-            let n = f.count();
-            f.price(at).await;
-            f.price(at).await;
-            let (by, sent) = (f.stopped_by(), f.sent(n));
-            if by.as_deref() != Some(reason) || sent != after.exits(kind) {
-                wrong.push(format!(
-                    "{setting} {after:?}, restarted {restarted}: {by:?} {sent:?}"
-                ));
-                continue;
-            }
-            f.check(&format!("{setting} {after:?}"));
-            f.fill_exits(at).await;
-            let run = f.t.run(f.run);
-            assert!(run.stopped_at.is_some(), "{setting} {after:?}: not ended");
-            assert_eq!(run.pnl_realized, (at - 1000.0) * 10.0, "{after:?}");
+    for (after, restarted) in every_state() {
+        let f = Flip::start(json!([bare_leg()]), json!({setting: 90})).await;
+        f.flip(after, at).await;
+        if restarted {
+            f.restart().await;
         }
+        let n = f.count();
+        f.price(at).await;
+        f.price(at).await;
+        let (by, sent) = (f.stopped_by(), f.sent(n));
+        if by.as_deref() != Some(reason) || sent != after.exits(kind) {
+            wrong.push(format!(
+                "{setting} {after:?}, restarted {restarted}: {by:?} {sent:?}"
+            ));
+            continue;
+        }
+        f.check(&format!("{setting} {after:?}"));
+        f.fill_exits(at).await;
+        let run = f.t.run(f.run);
+        assert!(run.stopped_at.is_some(), "{setting} {after:?}: not ended");
+        assert_eq!(run.pnl_realized, (at - 1000.0) * 10.0, "{after:?}");
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[tokio::test]
+async fn the_runs_stop_counts_the_old_side_in_every_state_of_a_flip() {
+    the_limit_counts_the_old_side("overall_sl_mtm", 990.0, "overall_sl", "exit_overall_sl").await;
+}
+
+#[tokio::test]
+async fn the_runs_target_counts_the_old_side_in_every_state_of_a_flip() {
+    let (setting, reason) = ("overall_target_mtm", "overall_target");
+    the_limit_counts_the_old_side(setting, 1010.0, reason, "exit_overall_target").await;
+}
+
+#[tokio::test]
+async fn the_daily_loss_limit_counts_the_old_side_in_every_state_of_a_flip() {
+    let (setting, reason) = ("daily_loss_limit_inr", "daily_loss_limit");
+    the_limit_counts_the_old_side(setting, 990.0, reason, "exit_daily_loss_limit").await;
 }
 
 /// The trailing stop the old side had reached is the one it keeps, also
@@ -475,31 +474,43 @@ async fn the_old_sides_stop_trails_on_after_the_flip() {
 
 /// Stop, the kill switch and the square-off close what is held on both
 /// sides, once each, and the run ends with the whole result.
-#[tokio::test]
-async fn stop_kill_switch_and_square_off_close_both_sides_once_in_every_state() {
-    for way in ["stop", "kill switch", "square-off"] {
-        for (after, restarted) in every_state() {
-            let what = format!("{way} {after:?}, restarted {restarted}");
-            let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
-            f.flip(after, 990.0).await;
-            if restarted {
-                f.restart().await;
-            }
-            let n = f.count();
-            for _ in 0..2 {
-                f.stop_by(way).await;
-                // Through both stops while the exits are at the broker.
-                f.price(900.0).await;
-                f.price(1100.0).await;
-                assert_eq!(f.sent(n), after.exits("exit_close_all"), "{what}");
-                f.check(&what);
-            }
-            f.fill_exits(990.0).await;
-            let run = f.t.run(f.run);
-            assert!(run.stopped_at.is_some(), "{what}: not ended");
-            assert_eq!(run.pnl_realized, -100.0, "{what}");
+async fn both_sides_are_closed_once_by(way: &str) {
+    for (after, restarted) in every_state() {
+        let what = format!("{way} {after:?}, restarted {restarted}");
+        let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
+        f.flip(after, 990.0).await;
+        if restarted {
+            f.restart().await;
         }
+        let n = f.count();
+        for _ in 0..2 {
+            f.stop_by(way).await;
+            // Through both stops while the exits are at the broker.
+            f.price(900.0).await;
+            f.price(1100.0).await;
+            assert_eq!(f.sent(n), after.exits("exit_close_all"), "{what}");
+            f.check(&what);
+        }
+        f.fill_exits(990.0).await;
+        let run = f.t.run(f.run);
+        assert!(run.stopped_at.is_some(), "{what}: not ended");
+        assert_eq!(run.pnl_realized, -100.0, "{what}");
     }
+}
+
+#[tokio::test]
+async fn stop_closes_both_sides_once_in_every_state() {
+    both_sides_are_closed_once_by("stop").await;
+}
+
+#[tokio::test]
+async fn the_kill_switch_closes_both_sides_once_in_every_state() {
+    both_sides_are_closed_once_by("kill switch").await;
+}
+
+#[tokio::test]
+async fn the_square_off_closes_both_sides_once_in_every_state() {
+    both_sides_are_closed_once_by("square-off").await;
 }
 
 /// The old side with an exit under way is not exited again, however far the

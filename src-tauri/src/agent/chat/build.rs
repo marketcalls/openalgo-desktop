@@ -28,6 +28,7 @@ use crate::agent::long_chats::store::{past, Past, Summary};
 use crate::agent::long_chats::summary::section as summary_section;
 use crate::agent::prompts::{self, PromptSection, SystemPrompt};
 use crate::agent::quick_model;
+use crate::agent::routines;
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::history;
 use crate::agent::run::steering::Switches;
@@ -299,7 +300,8 @@ struct Reads {
     /// What the bot narrows, and whether the run goes to the sandbox.
     scope: BotScope,
     before: Before,
-    /// What the bot is told of what it keeps.
+    /// What the bot is told of what it keeps, and of its automations' reports
+    /// in the chat.
     kept: Vec<PromptSection>,
     settings: RunSettings,
     analyzer: bool,
@@ -414,6 +416,7 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         };
         let mut kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
         kept.extend(coming_back(&conn, &key, &scope, before.started_for)?);
+        kept.extend(routines::reports::section(&conn, key.conversation.id));
         Ok(Ok(Reads {
             bot,
             scope,
@@ -718,6 +721,7 @@ pub async fn run_parts(
         chart_context: key.chart_context,
         viz: VizSink::new(),
         results: TurnResults::new(),
+        pages: Default::default(),
         // Also when the question could not be stored with its files.
         outside: OutsideText::from_the_start(key.files.count > 0),
         unattended: started_for,

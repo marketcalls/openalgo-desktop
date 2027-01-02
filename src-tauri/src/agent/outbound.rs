@@ -43,5 +43,7 @@ pub fn error_kind(e: &reqwest_agent::Error) -> &'static str {
     }
 }
 
+pub mod place;
+
 #[cfg(test)]
 pub mod fake;

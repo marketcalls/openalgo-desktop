@@ -36,6 +36,7 @@ export const OUTCOME_LABELS: Record<JournalOutcome, string> = {
   unanswered: 'You did not answer',
   kept_nothing: 'Kept nothing: this chat has read text from outside OpenAlgo',
   kept_nothing_skill: 'Kept nothing: this bot uses a skill you uploaded',
+  kept_nothing_file: 'Kept nothing: this bot holds something from a file you imported',
 }
 
 /** `Sandbox` or `Live`, or null when the call does not say. */

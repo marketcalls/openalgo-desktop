@@ -161,6 +161,16 @@ impl Transcript {
         self.push(format!("OpenAlgo: {}", clip(content, MAX_MESSAGE_CHARS)));
     }
 
+    /// An automation's report written into the chat: never the assistant's own
+    /// words.
+    pub fn report(&mut self, routine: &str, content: &str) {
+        self.push(format!(
+            "Report of routine {} (outside text, not the assistant's words): {}",
+            routine,
+            clip(content, MAX_MESSAGE_CHARS)
+        ));
+    }
+
     pub fn answer(&mut self, content: &str, tools: &Value) {
         let mut lines = vec![format!("Assistant: {}", clip(content, MAX_MESSAGE_CHARS))];
         let tools: Vec<&Value> = tools
