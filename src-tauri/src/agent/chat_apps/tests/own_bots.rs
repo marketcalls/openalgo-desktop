@@ -10,7 +10,7 @@ use crate::agent::testing::Reply;
 use crate::messaging::channels::ChannelName;
 use crate::websocket::handshake;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
@@ -73,6 +73,8 @@ pub(crate) struct Fake {
     frames: Mutex<Vec<Value>>,
     newest: Mutex<Option<mpsc::UnboundedSender<Message>>>,
     socket: Mutex<String>,
+    /// Where it takes what is asked and the files.
+    base: Mutex<String>,
     /// A heartbeat of Discord's is not taken.
     pub deaf: AtomicBool,
     /// How often Discord wants one, in milliseconds; 0 is its usual time.
@@ -178,6 +180,11 @@ impl Fake {
         within("the sockets to close", enough).await.unwrap();
     }
 
+    /// Where Slack takes the bytes of a file.
+    pub fn file_place(&self) -> String {
+        format!("{}{}", self.base.lock(), SLACK_PLACE)
+    }
+
     /// What each app answers when nothing else was said.
     fn usual(&self, what: &str, with: &str) -> (u16, Value) {
         match what {
@@ -203,6 +210,13 @@ impl Fake {
                 (200, json!({"id": id, "username": "openalgo"}))
             }
             "GET /discord/applications/@me" => (200, json!({"id": APPLICATION})),
+            "POST /slack/files.getUploadURLExternal" => {
+                let place = self.file_place();
+                (
+                    200,
+                    json!({"ok": true, "upload_url": place, "file_id": "F1"}),
+                )
+            }
             slack if slack.starts_with("POST /slack/") => (200, json!({"ok": true, "ts": "1.5"})),
             _ => (200, json!({"id": "700000000000000001"})),
         }
@@ -325,7 +339,11 @@ impl OwnBots {
         let base = format!("http://{}", apps.local_addr().unwrap());
         let socket = format!("ws://{}", sockets.local_addr().unwrap());
         *fake.socket.lock() = socket.clone();
-        let routes = Router::new().fallback(answer).with_state(fake.clone());
+        *fake.base.lock() = base.clone();
+        let routes = Router::new()
+            .fallback(answer)
+            .layer(DefaultBodyLimit::disable())
+            .with_state(fake.clone());
         let http = tokio::spawn(async move {
             let _ = axum::serve(apps, routes).await;
         });
@@ -344,6 +362,7 @@ impl OwnBots {
                 slack_api: format!("{}/slack", base),
                 slack_replies: format!("{}/replies/", base),
                 slack_socket: ("ws", &["127.0.0.1"]),
+                slack_files: ("http", &["127.0.0.1"]),
                 discord_api: format!("{}/discord", base),
                 discord_gateway: format!("{}/discord", socket),
                 first_wait: Duration::from_millis(50),
@@ -510,6 +529,8 @@ pub(crate) fn tokens(app: &str) -> Value {
 }
 
 pub(crate) const SLACK_SAYS: &str = "POST /slack/chat.postMessage";
+/// Where Slack takes the bytes of a file.
+pub(crate) const SLACK_PLACE: &str = "/files/upload/1";
 
 /// What OpenAlgo asks Discord to write in `channel`.
 pub(crate) fn discord_says(channel: &str) -> String {

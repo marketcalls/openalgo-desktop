@@ -52,6 +52,13 @@ impl Kept {
     pub fn path(&self, data_dir: &Path, chat: i64) -> PathBuf {
         file::path(data_dir, chat, &self.id, self.media.ending)
     }
+
+    /// What it is called once it is outside OpenAlgo.
+    pub fn name(&self) -> String {
+        let (kind, ending) = (self.media.kind.as_str(), self.media.ending);
+        let id: String = self.id.chars().take(8).collect();
+        format!("openalgo-{}-{}.{}", kind, id, ending)
+    }
 }
 
 /// An item about to be kept.

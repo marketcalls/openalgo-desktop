@@ -8,7 +8,8 @@
 //! SECURITY: the bot token goes to Slack's own API only, in a header. What is
 //! sent has Slack's control characters escaped, so that nothing a bot repeats
 //! calls a channel or hides an address, and has no previews: to make one,
-//! Slack would open whatever address a bot writes.
+//! Slack would open whatever address a bot writes. A file goes to an address
+//! of Slack's own, without the token.
 
 pub(super) mod api;
 mod arriving;
@@ -17,12 +18,12 @@ pub(super) mod socket;
 use super::bots::Choice;
 use super::connect::Live;
 use super::held::Button;
-use super::messenger::{Delivery, Messenger, Out};
+use super::messenger::{Attached, Delivery, Messenger, Out, Still};
 use super::store::Account;
 use crate::messaging::channels::webhook::escape_slack;
 use crate::messaging::channels::ChannelName;
 use crate::state::AppState;
-use api::Api;
+use api::{Api, NotDone};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -30,6 +31,8 @@ use std::sync::Arc;
 /// Slack cuts a text at 40,000 characters, and an escaped one can be five times
 /// as long as it was.
 pub(super) const MESSAGE_CHARS: usize = 8_000;
+/// The largest file that is sent (the web's `FILE_BYTES`; Slack takes more).
+pub(super) const FILE_BYTES: u64 = 50 * 1024 * 1024;
 /// The longest text of a section, and of a button.
 const SECTION_CHARS: usize = 3_000;
 const BUTTON_CHARS: usize = 75;
@@ -120,23 +123,47 @@ impl Slack {
             channel: account.chat.clone(),
         })
     }
+
+    async fn post(&self, mut message: Value) -> Result<(), NotDone> {
+        message["channel"] = json!(self.channel);
+        self.api.call("chat.postMessage", &message).await?;
+        Ok(())
+    }
+
+    /// Share a file, and say below it what it is. A file is there once it is
+    /// shared, whatever becomes of the words.
+    async fn share(&self, file: &Attached, still: &dyn Still) -> Result<(), NotDone> {
+        self.api.share(&self.channel, file, still).await?;
+        if file.caption.is_empty() || !still.goes().await {
+            return Ok(());
+        }
+        if let Err(refused) = self.post(text_with(&file.caption, None)).await {
+            tracing::warn!("What a file shows was not said in Slack: {}", refused);
+        }
+        Ok(())
+    }
 }
 
 #[async_trait]
 impl Messenger for Slack {
     async fn send(&self, what: &Out<'_>) -> Delivery {
-        let mut message = match what {
-            Out::Words(text) => text_with(text, None),
+        let sent = match what {
+            Out::Words(text) => self.post(text_with(text, None)).await,
             Out::Request {
                 text,
                 button,
                 can_approve,
-            } => text_with(NOTIFY, Some(request(text, button, *can_approve))),
-            Out::Bots { text, choices } => text_with(text, Some(bots(text, choices))),
+            } => {
+                let blocks = request(text, button, *can_approve);
+                self.post(text_with(NOTIFY, Some(blocks))).await
+            }
+            Out::Bots { text, choices } => {
+                self.post(text_with(text, Some(bots(text, choices)))).await
+            }
+            Out::File { file, still } => self.share(file, *still).await,
         };
-        message["channel"] = json!(self.channel);
-        match self.api.call("chat.postMessage", &message).await {
-            Ok(_) => Delivery::Taken,
+        match sent {
+            Ok(()) => Delivery::Taken,
             Err(refused) => {
                 tracing::warn!("An agent's message was not sent to Slack: {}", refused);
                 Delivery::after(refused.pause())

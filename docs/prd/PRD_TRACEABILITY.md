@@ -304,7 +304,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-285 | `src-tauri/src/agent/chat_apps/connect/connection.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-286 | `src-tauri/src/agent/chat_apps/connect/arriving.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-287 | `src-tauri/src/agent/chat_apps/discord/arriving.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
-| FR-AI-288 | `src-tauri/src/agent/data/text.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-288 | `src-tauri/src/agent/data/text.rs` | [agent](../bdd/agent.feature) | 5 of 5 |
 | FR-AI-289 | `src-tauri/src/agent/usage/text.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)

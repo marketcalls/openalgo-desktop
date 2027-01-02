@@ -1,6 +1,7 @@
 //! What an answer's frames say to somebody who reads text only (the web's
 //! `chat_bridge.Reading`).
 
+use super::files::Files;
 use crate::agent::contract::frames::{CardQuestion, DoneReason, Frame};
 use crate::agent::contract::viz::DATA_VIEW_KIND;
 use crate::agent::data::text::of_view;
@@ -33,6 +34,8 @@ pub(super) struct Reading {
     settings: Vec<String>,
     /// The views of what it read, as text.
     views: Vec<String>,
+    /// What a connector made for it, which goes as files.
+    files: Files,
     drawn: bool,
     error: Option<String>,
     /// Something went to the app already.
@@ -72,6 +75,9 @@ impl Reading {
 
     fn read(&mut self, frame: Frame) -> Vec<Said> {
         match frame {
+            Frame::Start {
+                conversation_id, ..
+            } => self.files.are_of(&conversation_id),
             Frame::Token { delta } if !delta.is_empty() => {
                 if std::mem::take(&mut self.step_since_text) {
                     self.text.push_str(break_after_step(&self.text, &delta));
@@ -89,6 +95,7 @@ impl Reading {
             } if kind == DATA_VIEW_KIND => self.views.push(of_view(&spec, &title)),
             Frame::Viz { kind, .. } => self.drawn |= kind != SIGN_IN_CARD,
             Frame::Ui { .. } => self.drawn = true,
+            Frame::Media { items, .. } => self.files.add(&items),
             Frame::Error { message, .. } => self.error = Some(message),
             Frame::Done { reason } => self.cancelled = reason == DoneReason::Cancelled,
             // What follows is a new answer, to a message sent from the page.
@@ -114,8 +121,14 @@ impl Reading {
         vec![Said::Words(text)]
     }
 
-    /// What is left at the end. An answer that was stopped before it said
-    /// anything has nothing: whoever stopped it knows.
+    /// The files that follow its words.
+    pub(super) fn files(&self) -> Files {
+        self.files.clone()
+    }
+
+    /// What is left to say at the end. An answer that was stopped before it
+    /// said anything has nothing: whoever stopped it knows. One that is a file
+    /// needs no words.
     pub(super) fn rest(self) -> Option<String> {
         let mut parts = vec![self.text.trim().to_string()];
         parts.extend(self.questions);
@@ -125,7 +138,8 @@ impl Reading {
         parts.extend(self.error);
         parts.retain(|part| !part.is_empty());
         if parts.is_empty() {
-            return (!self.told && !self.cancelled).then(|| NO_ANSWER.to_string());
+            let is_silent = !self.told && !self.cancelled && self.files.is_empty();
+            return is_silent.then(|| NO_ANSWER.to_string());
         }
         Some(parts.join("\n\n"))
     }

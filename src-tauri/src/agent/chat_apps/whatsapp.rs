@@ -18,17 +18,21 @@
 
 use super::bridge::{self, ENDED};
 use super::commands::{self, Command};
-use super::messenger::{tell, Delivery, Messenger, Out};
+use super::messenger::{tell, Attached, Delivery, Messenger, Out, Still};
 use super::pairing;
 use super::store::Account;
 use crate::messaging::channels::ChannelName;
 use crate::messaging::whatsapp::db::{Linking, WaConfig};
+use crate::messaging::whatsapp::files::ForOwner;
 use crate::messaging::ReplyClass;
 use crate::state::AppState;
 use async_trait::async_trait;
 use std::sync::Arc;
 
 pub(super) const MESSAGE_CHARS: usize = 3500;
+/// The largest file that is sent. WhatsApp takes more; this is what OpenAlgo
+/// holds in memory for it.
+pub(super) const FILE_BYTES: u64 = 50 * 1024 * 1024;
 /// The one chat that is read: the web's `SELF_CHAT`.
 const SELF_CHAT: &str = "self";
 
@@ -177,6 +181,27 @@ impl WhatsApp {
             },
         }
     }
+
+    async fn send_file(&self, file: &Attached, still: &dyn Still) -> Delivery {
+        let to_send = ForOwner {
+            name: file.name.clone(),
+            mime: file.media.mime,
+            bytes: file.bytes.clone(),
+            caption: file.caption.clone(),
+        };
+        let whatsapp = &self.app.messaging.whatsapp;
+        let sent = whatsapp.send_file_to_owner(&self.linking, to_send, still.goes());
+        match sent.await {
+            Ok(()) => Delivery::Taken,
+            Err(why) => {
+                tracing::warn!(
+                    "A file of an agent's answer did not reach WhatsApp: {}",
+                    why
+                );
+                Delivery::Not
+            }
+        }
+    }
 }
 
 /// `text` as WhatsApp shows it letter for letter: in a block, where its marks
@@ -203,6 +228,7 @@ impl Messenger for WhatsApp {
                 };
                 format!("{}\n\n{}", shown, how)
             }
+            Out::File { file, still } => return self.send_file(file, *still).await,
         };
         let whatsapp = &self.app.messaging.whatsapp;
         let sent = whatsapp.send_to_owner(&self.app, &self.linking, &message);

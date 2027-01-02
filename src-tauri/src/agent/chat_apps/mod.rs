@@ -63,6 +63,8 @@ pub struct ChatApps {
     questions: questions::Questions,
     /// Slack's and Discord's connections.
     connections: connect::Connections,
+    /// Held by the one file that is on its way to an app.
+    files: tokio::sync::Mutex<()>,
 }
 
 impl ChatApps {

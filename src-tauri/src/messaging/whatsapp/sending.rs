@@ -16,10 +16,10 @@ use whatsapp_rust::Jid;
 
 /// Most recipients one send reaches (web `MAX_RECIPIENTS`).
 const MAX_RECIPIENTS: usize = 5;
-const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 /// Why a message for one linked account does not go through the client of
 /// another.
-const ANOTHER_PHONE: &str = "Another WhatsApp account is linked now.";
+pub(super) const ANOTHER_PHONE: &str = "Another WhatsApp account is linked now.";
 
 impl WhatsAppService {
     /// Web `send_sync`. `to` empty means the paired device itself.

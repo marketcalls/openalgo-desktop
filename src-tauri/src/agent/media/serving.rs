@@ -1,6 +1,7 @@
 //! One kept item on its way to the page (the web's
 //! `blueprints/agent_media.py`): only to the trader whose chat it is in, and
-//! in parts where the player asks for one, which is how a video seeks.
+//! in parts where the player asks for one, which is how a video seeks. A chat
+//! app gets it whole ([`Sending::whole`]).
 
 use super::store::{self, Kept};
 use crate::agent::conversations::store::get_conversation;
@@ -8,7 +9,7 @@ use crate::error::Result;
 use crate::state::AppState;
 use axum::body::{Body, Bytes};
 use std::fs::File;
-use std::io::{Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom};
 use tokio::io::AsyncReadExt;
 
 /// Read from the disk at a time.
@@ -55,11 +56,16 @@ pub struct Sending {
 }
 
 impl Sending {
-    /// What it is called once it is saved outside OpenAlgo.
-    pub fn name(&self) -> String {
-        let (kind, ending) = (self.kept.media.kind.as_str(), self.kept.media.ending);
-        let id: String = self.kept.id.chars().take(8).collect();
-        format!("openalgo-{}-{}.{}", kind, id, ending)
+    /// All of it, where that is at most `most` bytes; none when it has more.
+    /// Blocking.
+    pub fn whole(self, most: u64) -> std::io::Result<Option<Vec<u8>>> {
+        if self.size > most {
+            return Ok(None);
+        }
+        let mut bytes = Vec::with_capacity(self.size as usize);
+        // No further than its size was: a file does not grow while it is read.
+        self.file.take(self.size).read_to_end(&mut bytes)?;
+        Ok(Some(bytes))
     }
 
     pub fn body(self) -> Body {

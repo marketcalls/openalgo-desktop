@@ -2,6 +2,7 @@
 //! `TestReading` in `test/test_agent_chat_apps.py`).
 
 use super::*;
+use crate::agent::contract::frames::WireId;
 use serde_json::{json, Value};
 
 fn chunk(frame: Value) -> Bytes {
@@ -53,6 +54,37 @@ fn a_heartbeat_and_what_cannot_be_read_say_nothing() {
         assert!(reading.take(&Bytes::from(bytes)).is_empty());
     }
     assert_eq!(reading.rest().as_deref(), Some(NO_ANSWER));
+}
+
+/// The files a connector made follow the words: those of its own chat that
+/// were kept, each once, and one more than are sent at the most.
+#[test]
+fn what_was_kept_for_the_answer_follows_its_words() {
+    let item =
+        |id: &str, state: &str| json!({"id": id, "state": state, "url": "https://a.example"});
+    let mut reading = Reading::default();
+    for frame in [
+        json!({"type": "start", "run_id": "r", "session_id": "s", "conversation_id": 7}),
+        json!({"type": "media", "tool_id": "1", "items": [item("a", "ready"), item("b", "too_large")]}),
+        json!({"type": "media", "tool_id": "2", "items": [item("a", "ready"), item("c", "ready")]}),
+    ] {
+        assert!(reading.take(&chunk(frame)).is_empty());
+    }
+    let mut kept = Files::default();
+    kept.are_of(&WireId::Number(7));
+    kept.add(&[item("a", "ready"), item("c", "ready")]);
+    assert_eq!(reading.files(), kept);
+    // A file alone is an answer.
+    assert_eq!(reading.rest(), None);
+    for id in ["d", "e", "f", "g", "h"] {
+        kept.add(&[item(id, "ready")]);
+    }
+    let said = format!("{:?}", kept);
+    assert!(
+        said.contains("\"e\"") && !said.contains("\"g\""),
+        "{}",
+        said
+    );
 }
 
 /// The words before a request go out first, and a request alone is an answer.

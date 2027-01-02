@@ -1,9 +1,11 @@
 //! Slack's Web API, asked with one of the trader's own tokens.
 
 use crate::agent::chat_apps::connect::saved::{Identity, Tokens};
-use crate::agent::chat_apps::connect::{Live, Outside};
+use crate::agent::chat_apps::connect::{is_own, Live, Outside, Own};
+use crate::agent::chat_apps::messenger::{Attached, Still, FILE_TIMEOUT};
 use crate::security::Secret;
 use crate::state::AppState;
+use reqwest::multipart::Form;
 use serde_json::{json, Value};
 use std::fmt;
 use std::sync::Arc;
@@ -18,6 +20,8 @@ const BOT_TOKEN_REFUSED: &str = "Slack did not accept the bot token. Install the
      workspace, then copy the Bot User OAuth Token from OAuth and Permissions.";
 const NOT_REACHED: &str =
     "OpenAlgo could not reach Slack. Check your internet connection and try again.";
+
+const NO_MORE: NotDone = NotDone::NotReached("it is for nobody there any more");
 
 /// Why Slack did not do what it was asked.
 #[derive(Debug, PartialEq, Eq)]
@@ -82,6 +86,8 @@ async fn ask(request: reqwest::RequestBuilder, token: &Secret) -> Result<Value, 
 pub(super) struct Api {
     http: reqwest::Client,
     base: String,
+    /// Where Slack takes a file.
+    files: Own,
     token: Secret,
 }
 
@@ -96,6 +102,7 @@ impl Api {
         Api {
             http,
             base: outside.slack_api.clone(),
+            files: outside.slack_files,
             token,
         }
     }
@@ -109,6 +116,58 @@ impl Api {
     async fn call_form(&self, method: &str, form: &[(&str, &str)]) -> Result<Value, NotDone> {
         let request = self.http.post(format!("{}/{}", self.base, method));
         ask(request.form(form), &self.token).await
+    }
+
+    /// Put `file` in `channel`: Slack gives an address for it, takes the bytes
+    /// there, and is told then who sees it.
+    pub(super) async fn share(
+        &self,
+        channel: &str,
+        file: &Attached,
+        still: &dyn Still,
+    ) -> Result<(), NotDone> {
+        let length = file.bytes.len().to_string();
+        let asked = [
+            ("filename", file.name.as_str()),
+            ("length", length.as_str()),
+            ("alt_txt", file.caption.as_str()),
+        ];
+        let place = self.call_form("files.getUploadURLExternal", &asked).await?;
+        let address = place["upload_url"].as_str().unwrap_or_default();
+        self.put(address, file, still).await?;
+        if !still.goes().await {
+            return Err(NO_MORE);
+        }
+        let told = json!({
+            "files": [{"id": place["file_id"], "title": file.name}],
+            "channel_id": channel,
+        });
+        self.call("files.completeUploadExternal", &told).await?;
+        Ok(())
+    }
+
+    /// Send the bytes of `file` to the `address` Slack gave for them.
+    ///
+    /// SECURITY: an address of Slack's own and no other, and without the token,
+    /// which Slack does not ask for there. It is not logged: whoever has it may
+    /// write there.
+    async fn put(&self, address: &str, file: &Attached, still: &dyn Still) -> Result<(), NotDone> {
+        if !is_own(address, self.files) {
+            return Err(NotDone::NotReached("it gave no address of its own"));
+        }
+        if !still.goes().await {
+            return Err(NO_MORE);
+        }
+        let part = file.part();
+        let part = part.ok_or(NotDone::NotReached("the file could not be read"))?;
+        let request = self.http.post(address).timeout(FILE_TIMEOUT);
+        let reply = request.multipart(Form::new().part("file", part)).send();
+        let reply = reply.await;
+        let reply = reply.map_err(|_| NotDone::NotReached("the file did not reach it"))?;
+        match reply.status().is_success() {
+            true => Ok(()),
+            false => Err(NotDone::NotReached("it did not take the file")),
+        }
     }
 }
 

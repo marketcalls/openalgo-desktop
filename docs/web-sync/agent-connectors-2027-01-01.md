@@ -228,8 +228,8 @@ What differs from the web:
 - **The addresses an answer named are forgotten** with the chat, at a sign-out and
   after a day. They are kept for 64 chats; the web keeps 512.
 - **The tool order is the web's**: `show_media` comes before `request_mcp_action`.
-- **Not carried over:** sending the item on to Telegram or WhatsApp, which the
-  desktop's Agent does not write in.
+- **Sending the item on to a chat app** came with those
+  ([Pictures, video and sound](chat-apps-2027-01-02.md#pictures-video-and-sound)).
 
 ## Questions over a long answer (#2579)
 

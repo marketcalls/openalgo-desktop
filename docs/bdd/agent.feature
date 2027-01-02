@@ -5353,6 +5353,50 @@ Feature: The Agent and the chart Assistant
     When the answer goes to the phone
     Then the message says that a chart is in the chat in OpenAlgo
 
+  # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_picture_a_connector_made_follows_the_words_in_telegram"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_gets_a_file_at_an_address_of_its_own"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_gets_no_file_at_an_address_of_anybody_elses"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "discord_gets_a_file_where_the_answer_goes"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "whatsapp_gets_a_file_in_the_chat_with_oneself"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "telegram_gets_a_document_where_it_takes_nothing_else"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_description_leaves_without_a_key"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_file_of_another_chat_is_never_sent"
+  @FR-AI-288
+  Scenario: A picture on the phone
+    Given a connector made a picture for an answer, which the chat keeps
+    When the answer goes to the phone
+    Then the picture follows its words as a file with OpenAlgo's own name
+    And no address of it, and no file of another chat, is sent
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_file_an_app_does_not_take_is_said"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "no_more_than_four_files_are_sent"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "one_file_is_on_its_way_at_a_time"
+  @FR-AI-288
+  Scenario: A video the app is too small for
+    Given a connector made a video of 30 MB for an answer to a question from Discord
+    When the answer goes to Discord
+    Then a line says that it is larger than the 10 MB Discord takes, and is in the chat in OpenAlgo
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_is_sent_no_step_of_a_file_once_the_pairing_ends"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_file_is_shown_nowhere_once_its_chat_is_deleted"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "whatsapp_shows_no_file_once_the_pairing_ends"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "telegram_gets_no_document_once_the_pairing_or_the_bot_ends"
+  @FR-AI-288
+  Scenario Outline: A picture that is on its way when it may go no more
+    Given the bytes of a picture are on their way to an app
+    When <what> meanwhile
+    Then the picture is shown nowhere there, and nothing is said of it
+
+    Examples:
+      | what                       |
+      | the trader pauses the app  |
+      | the trader unpairs the app |
+      | the last browser signs out |
+      | the chat is deleted        |
+
   # Source: src-tauri/src/agent/usage/text.rs
   # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "the_weeks_usage_is_told"
   # Test: src-tauri/src/agent/usage/tests.rs "a_week_reads_as_plain_text"

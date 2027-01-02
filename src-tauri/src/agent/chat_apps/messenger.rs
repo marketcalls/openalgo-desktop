@@ -11,14 +11,48 @@ use super::whatsapp::{self, WhatsApp};
 use crate::agent::also_send::inline::{DISCORD, PLAIN, SLACK};
 use crate::agent::also_send::markdown::messages;
 use crate::agent::leaving::masked;
+use crate::agent::media::found::MediaType;
 use crate::messaging::channels::ChannelName;
 use crate::state::AppState;
 use async_trait::async_trait;
+use bytes::Bytes;
+use reqwest::multipart::Part;
 use std::sync::Arc;
 use std::time::Duration;
 
 /// The longest pause before a message that is waited for.
 const LONGEST_PAUSE: Duration = Duration::from_secs(30);
+
+/// How long an app may take over a file.
+pub(super) const FILE_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// A file one of the trader's chats keeps, on its way to an app.
+pub(super) struct Attached {
+    /// OpenAlgo's own name for it.
+    pub name: String,
+    pub media: &'static MediaType,
+    pub bytes: Bytes,
+    /// Its description in the app's own marks, or nothing.
+    pub caption: String,
+}
+
+impl Attached {
+    /// As a form sends it. The bytes are not copied.
+    pub(super) fn part(&self) -> Option<Part> {
+        let part = Part::stream(self.bytes.clone()).file_name(self.name.clone());
+        part.mime_str(self.media.mime).ok()
+    }
+}
+
+/// Whether what is on its way may still go to the account it is for.
+///
+/// SECURITY: a file takes an app minutes, and some take it in several steps.
+/// It is asked before each of them, so that nothing arrives after the pairing,
+/// the sign-in or the chat is gone.
+#[async_trait]
+pub(super) trait Still: Sync {
+    async fn goes(&self) -> bool;
+}
 
 /// One message on its way to an app.
 pub(super) enum Out<'a> {
@@ -35,6 +69,10 @@ pub(super) enum Out<'a> {
     Bots {
         text: &'a str,
         choices: &'a [Choice],
+    },
+    File {
+        file: &'a Attached,
+        still: &'a dyn Still,
     },
 }
 
@@ -77,6 +115,16 @@ pub(super) fn laid_out(app: ChannelName, text: &str) -> Vec<String> {
     }
 }
 
+/// The most bytes of a file that is sent to `app`.
+pub(super) fn largest_file(app: ChannelName) -> u64 {
+    match app {
+        ChannelName::Telegram => telegram::FILE_BYTES,
+        ChannelName::WhatsApp => whatsapp::FILE_BYTES,
+        ChannelName::Slack => slack::FILE_BYTES,
+        ChannelName::Discord => discord::FILE_BYTES,
+    }
+}
+
 /// Whether `app` shows `text` letter for letter, as [`Out::Request`] is
 /// sent: where a sign in it draws something, what stands there was not read.
 pub(super) fn shows_whole(app: ChannelName, text: &str) -> bool {
@@ -104,6 +152,11 @@ pub(super) async fn to(app: &Arc<AppState>, account: &Account) -> Option<Box<dyn
 
 /// Send `account` one message, once.
 pub(super) async fn send_once(app: &Arc<AppState>, account: &Account, what: &Out<'_>) -> Delivery {
+    if let Out::File { still, .. } = what {
+        if !still.goes().await {
+            return Delivery::Not;
+        }
+    }
     match to(app, account).await {
         Some(way) => way.send(what).await,
         None => Delivery::Not,

@@ -20,8 +20,11 @@
 //!   taken, when one that waited starts, and before each message of an answer
 //!   goes out ([`Turn::goes_on`]). Unpaired, paused or signed out, nothing
 //!   more is sent.
+//! - **What a connector made for the answer** follows its words, as the file
+//!   the chat keeps (`files`).
 
 mod deciding;
+mod files;
 mod reading;
 
 pub(crate) use deciding::press;
@@ -371,9 +374,11 @@ impl Turn {
                 _ = work.tick() => self.working(app).await,
             }
         }
+        let files = reading.files();
         if let Some(text) = reading.rest() {
             self.send(app, &text).await;
         }
+        self.send_files(app, &files).await;
     }
 
     async fn say(&self, app: &Arc<AppState>, said: Said) {

@@ -1,6 +1,7 @@
 //! A WhatsApp device played by a test, in place of the connected client.
 
 use super::db::{self, Linking};
+use super::files::ForOwner;
 use super::incoming::{on_message, Incoming, Intake, Own};
 use super::stop_notices::Link;
 use super::{Report, Run, WhatsAppService};
@@ -146,6 +147,12 @@ pub(crate) struct Phone {
     /// The linking its client is of.
     linking: Mutex<Linking>,
     sent: Mutex<Vec<String>>,
+    /// The files sent: the name, the type, how many bytes and what is said of
+    /// each.
+    files: Mutex<Vec<(String, String, usize, String)>>,
+    /// How many uploads began, and what they wait for where they are slow.
+    uploads: watch::Sender<usize>,
+    slow: Mutex<Option<Arc<Semaphore>>>,
     /// How many were sent, for a test to wait on.
     count: watch::Sender<usize>,
 }
@@ -220,6 +227,52 @@ impl Phone {
             sent: vec![to.first().cloned().unwrap_or_default()],
             ..Report::default()
         }
+    }
+
+    /// An upload takes, from now on, until the test lets it go.
+    pub(crate) fn is_slow(&self) -> Arc<Semaphore> {
+        let let_go = Arc::new(Semaphore::new(0));
+        *self.slow.lock() = Some(let_go.clone());
+        let_go
+    }
+
+    pub(crate) async fn uploads(&self, n: usize) {
+        let mut uploads = self.uploads.subscribe();
+        let enough = uploads.wait_for(|uploads| *uploads >= n);
+        let waited = tokio::time::timeout(Duration::from_secs(20), enough).await;
+        assert!(waited.is_ok(), "{} uploads", n);
+    }
+
+    /// How many uploads began.
+    pub(crate) fn uploading(&self) -> usize {
+        *self.uploads.borrow()
+    }
+
+    pub(super) async fn take_file(
+        &self,
+        linking: &Linking,
+        file: ForOwner,
+        goes_on: impl std::future::Future<Output = bool>,
+    ) -> Result<(), &'static str> {
+        if self.linking() != *linking {
+            return Err("another phone");
+        }
+        self.uploads.send_modify(|n| *n += 1);
+        let slow = self.slow.lock().clone();
+        if let Some(let_go) = slow {
+            let _ = let_go.acquire().await;
+        }
+        if !goes_on.await {
+            return Err("it is for nobody there any more");
+        }
+        let sent = (file.name, file.mime.into(), file.bytes.len(), file.caption);
+        self.files.lock().push(sent);
+        Ok(())
+    }
+
+    /// The files sent, in order.
+    pub(crate) fn files(&self) -> Vec<(String, String, usize, String)> {
+        self.files.lock().clone()
     }
 
     /// The messages sent, in order, once there are `n`.

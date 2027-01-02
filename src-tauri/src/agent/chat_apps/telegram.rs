@@ -5,9 +5,10 @@
 
 use super::bridge;
 use super::held::answer_in;
-use super::messenger::{leaves, Delivery, Messenger, Out};
+use super::messenger::{leaves, Attached, Delivery, Messenger, Out, Still};
 use super::store::Account;
-use crate::messaging::telegram::api::BotApi;
+use crate::agent::media::found::Kind;
+use crate::messaging::telegram::api::{BotApi, TgError};
 use crate::messaging::telegram::TelegramService;
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -17,7 +18,25 @@ use std::time::Duration;
 
 /// The web's `MESSAGE_CHARS`, under Telegram's own 4096.
 pub(super) const MESSAGE_CHARS: usize = 4000;
+/// The largest file a bot may send, and the largest it may send as a photo.
+pub(super) const FILE_BYTES: u64 = 50 * 1024 * 1024;
+const PHOTO_BYTES: usize = 10 * 1024 * 1024;
+const CAPTION_CHARS: usize = 1024;
 const WORKING_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How a file is sent: the method, and its field for the file.
+type Way = (&'static str, &'static str);
+const DOCUMENT: Way = ("sendDocument", "document");
+
+fn way_of(file: &Attached) -> Way {
+    match file.media.kind {
+        _ if file.media.mime == "image/gif" => ("sendAnimation", "animation"),
+        Kind::Image if file.bytes.len() <= PHOTO_BYTES => ("sendPhoto", "photo"),
+        Kind::Image => DOCUMENT,
+        Kind::Video => ("sendVideo", "video"),
+        Kind::Audio => ("sendAudio", "audio"),
+    }
+}
 
 pub(super) struct Telegram {
     api: BotApi,
@@ -43,6 +62,27 @@ impl Telegram {
             "text": text,
             "link_preview_options": {"is_disabled": true},
         })
+    }
+
+    async fn send_as(&self, way: Way, file: &Attached) -> Result<Value, TgError> {
+        let part = file.part().ok_or(TgError::Decode)?;
+        let caption = file.caption.chars().take(CAPTION_CHARS).collect();
+        self.api.send_file(self.chat, way, part, caption).await
+    }
+
+    /// Send a file as what it is, or as a document where Telegram does not take
+    /// it as that (a picture that is too long, a sound of another format).
+    async fn send_file(&self, file: &Attached, still: &dyn Still) -> Result<Value, TgError> {
+        let way = way_of(file);
+        match self.send_as(way, file).await {
+            Err(refused) if refused.code() == Some(400) && way != DOCUMENT => {
+                if !still.goes().await {
+                    return Err(refused);
+                }
+                self.send_as(DOCUMENT, file).await
+            }
+            sent => sent,
+        }
     }
 }
 
@@ -94,9 +134,11 @@ impl Press {
 #[async_trait]
 impl Messenger for Telegram {
     async fn send(&self, what: &Out<'_>) -> Delivery {
-        let message = match what {
+        let sent = match what {
             // Its own handler sends the bots to pick from, with their buttons.
-            Out::Words(text) | Out::Bots { text, .. } => self.message(text),
+            Out::Words(text) | Out::Bots { text, .. } => {
+                self.api.call("sendMessage", self.message(text)).await
+            }
             Out::Request {
                 text,
                 button,
@@ -109,10 +151,11 @@ impl Messenger for Telegram {
                 }
                 let mut message = self.message(text);
                 message["reply_markup"] = json!({"inline_keyboard": [row]});
-                message
+                self.api.call("sendMessage", message).await
             }
+            Out::File { file, still } => self.send_file(file, *still).await,
         };
-        let Err(refused) = self.api.call("sendMessage", message).await else {
+        let Err(refused) = sent else {
             return Delivery::Taken;
         };
         tracing::warn!("An agent's message was not sent to Telegram: {}", refused);

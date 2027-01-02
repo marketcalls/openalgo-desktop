@@ -6,7 +6,7 @@
 use super::api::{Api, NotDone, APP_TOKEN_REFUSED};
 use super::arriving;
 use crate::agent::chat_apps::connect::line::{Ended, Line};
-use crate::agent::chat_apps::connect::{Outside, Session};
+use crate::agent::chat_apps::connect::{is_own, Outside, Session};
 use serde_json::{json, Value};
 
 /// What Slack says of a token that no later try makes right.
@@ -21,11 +21,7 @@ const REFUSALS: [&str; 5] = [
 /// The address of a socket, where it is one of Slack's own.
 fn socket_of<'a>(answer: &'a Value, outside: &Outside) -> Option<&'a str> {
     let address = answer["url"].as_str()?;
-    let url = url::Url::parse(address).ok()?;
-    let (scheme, hosts) = outside.slack_socket;
-    let host = url.host_str()?;
-    let is_of = |of: &str| host == of || host.strip_suffix(of).is_some_and(|h| h.ends_with('.'));
-    (url.scheme() == scheme && hosts.iter().any(|of| is_of(of))).then_some(address)
+    is_own(address, outside.slack_socket).then_some(address)
 }
 
 pub(in crate::agent::chat_apps) async fn open(session: &Session) -> Result<Line, Ended> {

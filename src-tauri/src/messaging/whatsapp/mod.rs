@@ -23,12 +23,13 @@
 //! started for the new linking and when the device is unlinked, and what such a
 //! run still hands on is not done.
 //!
-//! Both tasks are `tasks`, what is sent is `sending`; this module keeps the
-//! service that owns them.
+//! Both tasks are `tasks`, what is sent is `sending` and, for a file, `files`;
+//! this module keeps the service that owns them.
 //! Messages about a scalping stop wait for the connection in `stop_notices`.
 
 pub mod commands;
 pub mod db;
+pub(crate) mod files;
 pub mod http;
 mod incoming;
 #[cfg(test)]

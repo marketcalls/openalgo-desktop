@@ -70,7 +70,7 @@ pub async fn get_one(
 }
 
 fn sent(sending: Sending, download: bool) -> Response {
-    let (size, name) = (sending.size, sending.name());
+    let (size, name) = (sending.size, sending.kept.name());
     let (status, length, range) = match sending.wanted {
         Wanted::Whole => (StatusCode::OK, size, None),
         Wanted::Part(first, many) => {

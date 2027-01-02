@@ -8,16 +8,17 @@ use crate::messaging::channels::ChannelName;
 use crate::messaging::telegram::bot::Bot;
 use crate::messaging::telegram::{db, page};
 use crate::security::Secret;
-use axum::extract::{Path, State};
+use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio::task::JoinHandle;
 
 /// The trader's own Telegram account, and another one.
@@ -37,6 +38,8 @@ pub(crate) struct Fake {
     token: Mutex<String>,
     /// The next message is refused, until a second has passed.
     asks_for_a_pause: AtomicBool,
+    /// The methods it refuses, each once what it waits for is let go.
+    refuses: Mutex<HashMap<String, Arc<Notify>>>,
     arrived: watch::Sender<usize>,
 }
 
@@ -46,11 +49,12 @@ async fn answer(
     body: axum::body::Bytes,
 ) -> (StatusCode, Json<Value>) {
     *fake.token.lock() = bot.trim_start_matches("bot").to_string();
-    let asked = serde_json::from_slice(&body).unwrap_or(json!({"file": true}));
+    let asked = serde_json::from_slice(&body)
+        .unwrap_or_else(|_| json!({"file": String::from_utf8_lossy(&body)}));
     let pause = method == "sendMessage" && fake.asks_for_a_pause.swap(false, Ordering::SeqCst);
     let n = {
         let mut calls = fake.calls.lock();
-        calls.push((method, asked));
+        calls.push((method.clone(), asked));
         calls.len()
     };
     fake.arrived.send_replace(n);
@@ -62,6 +66,12 @@ async fn answer(
             "parameters": {"retry_after": 1},
         });
         return (StatusCode::TOO_MANY_REQUESTS, Json(refused));
+    }
+    let refused = fake.refuses.lock().get(&method).cloned();
+    if let Some(let_go) = refused {
+        let_go.notified().await;
+        let refused = json!({"ok": false, "error_code": 400, "description": "Bad Request"});
+        return (StatusCode::BAD_REQUEST, Json(refused));
     }
     let result = json!({"message_id": n});
     (StatusCode::OK, Json(json!({"ok": true, "result": result})))
@@ -76,6 +86,21 @@ impl Fake {
     /// Refuse the next message, and ask for a pause of a second.
     pub fn asks_for_a_pause(&self) {
         self.asks_for_a_pause.store(true, Ordering::SeqCst);
+    }
+
+    /// Refuse `method` from now on, each time once the test lets it.
+    pub fn refuses(&self, method: &str) -> Arc<Notify> {
+        let let_go = Arc::new(Notify::new());
+        self.refuses.lock().insert(method.into(), let_go.clone());
+        let_go
+    }
+
+    /// The methods that sent something, in order.
+    pub fn sent(&self) -> Vec<String> {
+        let calls = self.calls.lock();
+        let methods = calls.iter().map(|(method, _)| method.clone());
+        let sends = |method: &String| method.starts_with("send") && method != "sendChatAction";
+        methods.filter(sends).collect()
     }
 
     /// What was asked with `method`, in order.
@@ -179,6 +204,7 @@ impl Telegram {
         let fake = Arc::new(Fake::default());
         let routes = Router::new()
             .route("/{bot}/{method}", post(answer))
+            .layer(DefaultBodyLimit::disable())
             .with_state(fake.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

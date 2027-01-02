@@ -26,6 +26,8 @@ use serde_json::{json, Value};
 
 /// Discord's longest message.
 pub(super) const MESSAGE_CHARS: usize = 2_000;
+/// The largest file Discord takes from a bot.
+pub(super) const FILE_BYTES: u64 = 10 * 1024 * 1024;
 const LABEL_CHARS: usize = 80;
 /// Buttons in a row, and rows in a message.
 const ROW: usize = 5;
@@ -109,20 +111,29 @@ impl Discord {
 #[async_trait]
 impl Messenger for Discord {
     async fn send(&self, what: &Out<'_>) -> Delivery {
-        let message = match what {
-            Out::Words(text) => message(text, None),
+        let to = format!("/channels/{}/messages", self.channel);
+        let sent = match what {
+            Out::Words(text) => self.api.post(&to, &message(text, None)).await,
             Out::Request {
                 text,
                 button,
                 can_approve,
             } => {
                 let block = format!("{FENCE}\n{text}\n{FENCE}");
-                message(&block, Some(answers(button, *can_approve)))
+                let request = message(&block, Some(answers(button, *can_approve)));
+                self.api.post(&to, &request).await
             }
-            Out::Bots { text, choices } => message(text, Some(bots(choices))),
+            Out::Bots { text, choices } => {
+                let message = message(text, Some(bots(choices)));
+                self.api.post(&to, &message).await
+            }
+            // One step, and who it is for was asked just now.
+            Out::File { file, .. } => {
+                let message = message(&file.caption, None);
+                self.api.post_file(&to, &message, file).await
+            }
         };
-        let to = format!("/channels/{}/messages", self.channel);
-        match self.api.post(&to, &message).await {
+        match sent {
             Ok(()) => Delivery::Taken,
             Err(refused) => {
                 tracing::warn!("An agent's message was not sent to Discord: {}", refused);

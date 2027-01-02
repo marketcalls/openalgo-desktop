@@ -72,6 +72,21 @@ const UNREADABLE: &str = "The saved tokens cannot be read on this install. Disco
      connect with them again.";
 const NOT_DISCONNECTED: &str = "OpenAlgo could not remove everything. Try Disconnect again.";
 
+/// A scheme, and the hosts that are an app's own, with whatever is below them.
+pub(crate) type Own = (&'static str, &'static [&'static str]);
+
+/// Whether an address an app gave is one of its own.
+pub(super) fn is_own(address: &str, (scheme, hosts): Own) -> bool {
+    let Ok(url) = url::Url::parse(address) else {
+        return false;
+    };
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let is_of = |of: &str| host == of || host.strip_suffix(of).is_some_and(|h| h.ends_with('.'));
+    url.scheme() == scheme && hosts.iter().any(|of| is_of(of))
+}
+
 /// Where the two apps are, and how soon a connection that dropped is opened
 /// again. Fixed; only a test has others.
 #[derive(Debug, Clone)]
@@ -79,8 +94,9 @@ pub(crate) struct Outside {
     pub slack_api: String,
     /// What the address a Slack command is answered at begins with.
     pub slack_replies: String,
-    /// The scheme and the hosts of the socket Slack gives.
-    pub slack_socket: (&'static str, &'static [&'static str]),
+    /// Where the socket Slack gives is, and where it takes a file.
+    pub slack_socket: Own,
+    pub slack_files: Own,
     pub discord_api: String,
     pub discord_gateway: String,
     pub first_wait: Duration,
@@ -92,6 +108,7 @@ impl Default for Outside {
             slack_api: "https://slack.com/api".into(),
             slack_replies: "https://hooks.slack.com/".into(),
             slack_socket: ("wss", &["slack.com", "slack-msgs.com"]),
+            slack_files: ("https", &["slack.com"]),
             discord_api: "https://discord.com/api/v10".into(),
             discord_gateway: "wss://gateway.discord.gg/?v=10&encoding=json".into(),
             first_wait: Duration::from_secs(2),

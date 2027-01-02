@@ -296,6 +296,11 @@ anything that does not fit in the message can be denied there, and is approved
 in OpenAlgo. Your limits and the Agent's stop switch hold as in the app. With
 the switch off, the app only says that a request waits in OpenAlgo.
 
+**Pictures.** An image, video or sound that one of the Agent's connectors made
+for your answer comes after it as a file, up to four for an answer. A file over
+50 MB (Discord: 10 MB) stays in the chat in OpenAlgo, and a line tells you so. A
+table the bot drew comes as text. A chart is in OpenAlgo's chat only.
+
 **A Discord channel.** You can also be answered in one channel of a server.
 Everyone who can open it reads the answers, your positions and P&L included, so
 pick one only you can open. No order is asked for or approved there.

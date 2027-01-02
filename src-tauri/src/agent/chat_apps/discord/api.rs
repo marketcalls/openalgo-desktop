@@ -2,8 +2,10 @@
 
 use crate::agent::chat_apps::connect::saved::{is_discord_id, Identity, Tokens};
 use crate::agent::chat_apps::connect::{Live, Outside};
+use crate::agent::chat_apps::messenger::{Attached, FILE_TIMEOUT};
 use crate::security::Secret;
 use crate::state::AppState;
+use reqwest::multipart::Form;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::Value;
 use std::fmt;
@@ -48,7 +50,14 @@ impl fmt::Display for NotDone {
 /// Send `request`; what went wrong is told without its address, which can hold
 /// the token of an interaction.
 async fn sent(request: reqwest::RequestBuilder) -> Result<Response, NotDone> {
-    let reply = request.timeout(TIMEOUT).send().await;
+    sent_within(TIMEOUT, request).await
+}
+
+async fn sent_within(
+    timeout: Duration,
+    request: reqwest::RequestBuilder,
+) -> Result<Response, NotDone> {
+    let reply = request.timeout(timeout).send().await;
     let reply = reply.map_err(|_| NotDone::NotReached("it could not be reached"))?;
     let status = reply.status();
     if status == StatusCode::TOO_MANY_REQUESTS {
@@ -100,6 +109,22 @@ impl Api {
 
     pub(super) async fn post(&self, path: &str, body: &Value) -> Result<(), NotDone> {
         sent(self.ask(Method::POST, path).json(body)).await?;
+        Ok(())
+    }
+
+    /// Post `message` with a file in it.
+    pub(super) async fn post_file(
+        &self,
+        path: &str,
+        message: &Value,
+        file: &Attached,
+    ) -> Result<(), NotDone> {
+        let part = file.part();
+        let part = part.ok_or(NotDone::NotReached("the file could not be read"))?;
+        let form = Form::new().text("payload_json", message.to_string());
+        let request = self.ask(Method::POST, path);
+        let request = request.multipart(form.part("files[0]", part));
+        sent_within(FILE_TIMEOUT, request).await?;
         Ok(())
     }
 
