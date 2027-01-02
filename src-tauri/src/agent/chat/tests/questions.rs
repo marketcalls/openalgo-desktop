@@ -165,6 +165,32 @@ async fn an_answer_goes_on_when_it_asked_nothing() {
     );
 }
 
+/// The list of questions sent as text, or in an object of its own, is refused
+/// before the tool reads it, with the web's words (pydantic's, for its
+/// `list[Any]`), and the model sends it again. The web's `parse_questions`
+/// reads text too, but its every call passes that check first.
+#[tokio::test]
+async fn questions_sent_as_text_are_asked_for_again() {
+    let listed = json!([{"question": "Which expiry?", "options": ["Weekly"]}]);
+    for sent in [json!(listed.to_string()), json!({"questions": listed})] {
+        let sent = json!({"questions": sent}).to_string();
+        let h = harness(vec![
+            Reply::Calls(vec![("q1", "ask_trader", sent)]),
+            asks("Which expiry?", vec![]),
+        ])
+        .await;
+        h.ctx().agent.set_toolkits(TOOLS);
+        let (_, f, raw) = h
+            .chat("/agent/api/chat/stream", json!({"message": "sell"}))
+            .await;
+        let cards = f.iter().filter(|f| f["type"] == "question").count();
+        assert_eq!((cards, h.fake.sent().len()), (1, 2), "{}", raw);
+        let told = h.fake.sent()[1]["messages"].to_string();
+        let why = "Wrong type or value: questions (Input should be a valid list).";
+        assert!(told.contains(why), "{}", told);
+    }
+}
+
 /// Web `test_a_turn_that_asked_the_trader_takes_nothing_more_in`, and its
 /// queue (`_answer_awaited`): what the trader wrote before they saw the
 /// question is no answer to it, so it waits until they have given one.
