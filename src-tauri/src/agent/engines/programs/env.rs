@@ -159,7 +159,7 @@ pub fn for_program(
         spec.is_some_and(|s| s.keeps_out.iter().any(|out| out.eq_ignore_ascii_case(name)))
     };
     let locale = here
-        .0
+        .variables
         .iter()
         .map(|(name, _)| name.as_str())
         .filter(|name| name.starts_with("LC_"));

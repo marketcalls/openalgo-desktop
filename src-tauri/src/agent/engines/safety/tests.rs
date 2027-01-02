@@ -6,6 +6,7 @@ use super::super::programs::tests::LONG;
 use super::super::testkit::{answer, calls, done, init, text, uses, Desk};
 use super::*;
 use crate::agent::engines::standing::ready;
+use crate::agent::engines::store::Confinement;
 use crate::state::testing::{build, TestCtx};
 use serde_json::Value;
 

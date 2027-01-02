@@ -110,7 +110,7 @@ fn one_line(text: &str) -> String {
 }
 
 /// The message the trader typed, out of what the model was sent of it.
-#[cfg(test)]
+#[cfg(any(feature = "desktop", test))]
 pub(crate) fn without_turn_context(sent: &str) -> &str {
     sent.rsplit_once("\n\nRIGHT NOW\n- ")
         .map_or(sent, |(typed, _)| typed)

@@ -16,7 +16,7 @@ use super::calls::PendingCall;
 use super::output::FrameOut;
 use super::turn::{Kind, LoopEnd, Turn, Words};
 use super::Answered;
-use crate::agent::contract::frames::{ErrorKind, Frame};
+use crate::agent::contract::frames::Frame;
 use crate::agent::engines::answer::{Answer, Event, Over};
 use crate::agent::engines::bridge::{Answer as Reply, Asked};
 use crate::agent::engines::pins::{outcomes, Outcome};

@@ -30,7 +30,7 @@ use super::rows;
 use super::sign_in::SignIn;
 use super::spec::Spec;
 use super::standing::{self, NotReady, Ready};
-use super::store::{self, Confinement, Tested};
+use super::store::{self, Tested};
 use crate::agent::contract::frames::{Billing, ErrorKind, Usage};
 use crate::agent::contract::tool::ToolSpec;
 use crate::agent::events;
@@ -135,8 +135,9 @@ pub async fn test(
         return Err(busy("Sign in to OpenAlgo, then run the test.".into()));
     }
     events::engines_changed(app);
+    let trips = engines.trips.lock().times(spec.kind);
     let before = Before {
-        trips: engines.trips.lock().times(spec.kind),
+        trips,
         enabled: standing::kept(app, spec).await?.enabled,
     };
     engines.known.forget();
