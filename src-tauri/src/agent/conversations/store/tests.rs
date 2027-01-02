@@ -9,6 +9,7 @@ fn db() -> Connection {
     migrate_identity(&c).unwrap();
     beside_chart::migrate(&c).unwrap();
     crate::agent::bots::setup::store::migrate(&c).unwrap();
+    crate::agent::bots::notice::store::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::apps::store::migrate(&c).unwrap();
     crate::agent::media::store::migrate(&c).unwrap();

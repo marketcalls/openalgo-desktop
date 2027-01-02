@@ -25,6 +25,7 @@ fn db() -> (Connection, i64) {
     migrate_identity(&c).unwrap();
     beside_chart::migrate(&c).unwrap();
     waiting::migrate(&c).unwrap();
+    crate::agent::bots::notice::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();
     crate::agent::check_backs::store::migrate(&c).unwrap();

@@ -351,8 +351,9 @@ async fn a_question_is_an_item_of_the_chat_it_is_in() {
 async fn a_question_is_alerted_only_where_its_report_does_not_go() {
     let b = bench();
     let routine = b.made("weekdays at 9:20", json!({}));
-    let set = "UPDATE ag_routine SET options = ?1 WHERE id = ?2";
-    let to = json!({"send_to": ["slack"]}).to_string();
+    let set =
+        "UPDATE ag_routine SET options = json_set(options, '$.send_to', json(?1)) WHERE id = ?2";
+    let to = json!(["slack"]).to_string();
     b.conn().execute(set, (&to, routine.id)).unwrap();
     b.answered(&routine, 0, "NIFTY broke out.\nNEEDS INPUT: Buy it?");
     let (chat, rows) = waiting(&b.conn(), USER, start()).unwrap().remove(0);

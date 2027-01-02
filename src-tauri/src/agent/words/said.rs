@@ -169,10 +169,11 @@ mod tests {
             ("What is your password:", "swordfish7 and INFY", "and INFY"),
             ("What is your password?", "swordfish7, for INFY", "for INFY"),
             ("Your API_KEY", "swordfish7", ""),
+            // A header's value may hold spaces, so it goes to the line's end.
             (
                 "Paste the header: Authorization: Bearer",
                 "abcdefgh12345678 INFY",
-                "INFY",
+                "",
             ),
             (
                 "Is swordfish7 your password:",
