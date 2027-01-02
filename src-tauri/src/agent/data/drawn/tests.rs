@@ -215,8 +215,11 @@ fn a_figure_a_dashboard_reads_is_named_and_never_told() {
 /// the rest is named. A table under a title that was left out has its own.
 #[test]
 fn a_long_dashboard_says_what_it_has_no_room_for() {
-    let long = |word: &str, times: usize| vec![word; times].join(" ");
-    let ranking = |label: String| format!("Leaderboard([\"{label}\"], [7])");
+    let long = |word: &str| vec![word; 475].join(" ");
+    let ranking = |label: &str, rows: usize| {
+        let labels = vec![format!("\"{label}\""); rows].join(", ");
+        format!("Leaderboard([{labels}], [{}])", vec!["7"; rows].join(", "))
+    };
     let told = |parts: &[(&str, Vec<String>)]| {
         let names: Vec<String> = (0..parts.len()).map(|n| format!("c{n}")).collect();
         let cards = parts.iter().enumerate().map(|(n, (title, rankings))| {
@@ -229,30 +232,28 @@ fn a_long_dashboard_says_what_it_has_no_room_for() {
         );
         tables_drawn(&[typed(&program)]).remove(0)
     };
-    let one = ("One", vec![ranking(long("one", 600))]);
-    let both = told(&[one.clone(), ("Two", vec![ranking(long("two", 600))])]);
+    let one = ("One", vec![ranking(&long("one"), 1)]);
+    let both = told(&[one.clone(), ("Two", vec![ranking(&long("two"), 1)])]);
     assert!(
         both.contains("**Two**") && !both.contains("Only in"),
         "{both}"
     );
     let most = told(&[
         one,
-        ("Two", vec![ranking(long("two", 1000)), ranking("B".into())]),
-        (
-            "Three",
-            vec![ranking("C".into()), ranking(long("six", 1000))],
-        ),
-        ("Four", vec![ranking(long("ten", 1000))]),
+        ("Two", vec![ranking(&long("two"), 2), ranking("B", 1)]),
+        ("Three", vec![ranking("C", 1), ranking(&long("six"), 2)]),
+        ("Four", vec![ranking(&long("ten"), 2)]),
     ]);
     assert!(most.chars().count() < 5_200, "{most}");
-    assert!(most.contains(&long("one", 600)), "{most}");
+    assert!(most.contains(&long("one")), "{most}");
+    assert!(!most.contains("two") && !most.contains("six"), "{most}");
     for (title, label) in [("Two", "B"), ("Three", "C")] {
         let table = format!("**{title}**\n\n| Label | Value |\n|---|---|\n| {label} | 7 |");
         assert!(most.contains(&table), "{most}");
     }
     let end = "\n\nOnly in the view in OpenAlgo: part of Two, part of Three, Four.";
     assert!(most.ends_with(end), "{most}");
-    let none = told(&[("One", vec![ranking(long("one", 2000))])]);
+    let none = told(&[("One", vec![ranking(&long("one"), 3)])]);
     assert_eq!(none, "Only in the view in OpenAlgo: One.");
 }
 
