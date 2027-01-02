@@ -3,6 +3,7 @@
 
 use crate::agent::redact::redact_secrets;
 use crate::agent::run::PausedState;
+use crate::agent::tools::mcp;
 use crate::agent::tools::orders::MUTATING_TOOLS;
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -12,9 +13,6 @@ use std::sync::LazyLock;
 pub const SUBJECT_CHARS: usize = 200;
 /// The longest text (the web's `PREVIEW_CHARS`).
 pub const PREVIEW_CHARS: usize = 600;
-
-/// The tool that sends a request to a connector's own tool.
-const CONNECTOR_TOOL: &str = "request_mcp_action";
 
 /// The marker an answer OpenAlgo starts opens with, `[Watch] ` and the like.
 static MARKER: LazyLock<Option<Regex>> =
@@ -46,7 +44,7 @@ pub fn subject_of(opening: &str) -> String {
 fn call_kind(tool: &str) -> &'static str {
     if MUTATING_TOOLS.contains(&tool) {
         "order"
-    } else if tool == CONNECTOR_TOOL {
+    } else if mcp::is_request(tool) {
         "connector"
     } else {
         "confirmation"
@@ -301,6 +299,10 @@ mod tests {
             ),
             (
                 "request_mcp_action",
+                "Send these arguments to a connector's unnamed tool.",
+            ),
+            (
+                "call_mcp_tool",
                 "Send these arguments to a connector's unnamed tool.",
             ),
             ("save_openscript", "Save an OpenScript study."),

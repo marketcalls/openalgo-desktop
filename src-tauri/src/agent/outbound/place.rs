@@ -39,6 +39,13 @@ pub fn place(ip: IpAddr) -> Place {
     }
 }
 
+/// A name only this computer or the trader's own network answers to, in lower
+/// case and without a dot at its end.
+pub fn is_local_name(name: &str) -> bool {
+    let local = [".localhost", ".local", ".internal", ".lan"];
+    name == "localhost" || local.iter().any(|end| name.ends_with(end))
+}
+
 /// The addresses of a URL's host; nothing when it has none, or none was
 /// answered in time.
 pub async fn resolve(lookup: &dyn Lookup, url: &Url) -> Option<Vec<SocketAddr>> {

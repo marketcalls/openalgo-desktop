@@ -26,6 +26,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { McpHeaderRows } from './McpHeaderRows'
 import { McpSignInControls } from './McpSignIn'
 import { McpSignInMethodFields } from './McpSignInMethod'
+import { McpViewsSwitch } from './McpViewsSwitch'
 import { composedValue, type HeaderDraft, headerRowsProblem, headersFromSaved } from './mcpHeaders'
 import { connectorUrlProblem } from './mcpPaste'
 import { movedKeyProblem, sameServer } from './mcpServerMove'
@@ -505,16 +506,29 @@ export function McpConfiguration({
   signIn: McpSignIn
 }) {
   const custom = servers.length === 1 && servers[0]?.source === 'custom' ? servers[0] : null
+  const viewed = servers.filter((server) => server.has_views || !server.show_views)
+  const views =
+    viewed.length > 0 ? (
+      <div className="divide-y divide-border rounded-md border border-line">
+        {viewed.map((server) => (
+          <McpViewsSwitch key={server.key} connector={server} />
+        ))}
+      </div>
+    ) : null
   if (!custom) {
     return (
-      <p className="rounded-md border border-line px-4 py-3 text-sm text-muted-foreground">
-        Nothing to set up: it needs no key, and its address and tools are fixed by its review.
-      </p>
+      <div className="space-y-6">
+        <p className="rounded-md border border-line px-4 py-3 text-sm text-muted-foreground">
+          Nothing to set up: it needs no key, and its address and tools are fixed by its review.
+        </p>
+        {views}
+      </div>
     )
   }
   return (
     <div className="space-y-6">
       <ConnectsSection connector={custom} signIn={signIn} />
+      {views}
       <DetailsRows key={custom.url} connector={custom} />
     </div>
   )

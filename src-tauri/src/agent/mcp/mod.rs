@@ -9,6 +9,7 @@
 //! - [`registry`]: both joined, and what each tool may be used for.
 //! - [`permissions`]: what the trader lets a tool do without asking.
 //! - [`tool_names`]: the names no connector may offer.
+//! - [`apps`]: which tools a connector keeps for its own page in the chat.
 //!
 //! Reaching one:
 //! - [`address`]: where a connector may point.
@@ -38,6 +39,7 @@
 
 pub mod adding;
 pub mod address;
+pub mod apps;
 pub mod catalogue;
 pub mod client;
 pub mod errors;

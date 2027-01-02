@@ -122,6 +122,122 @@ For the web's maintainer: the sixteen-digit number on the card
 (`McpActionRequest.tsx`), a tool that changed between the card and Approve, and
 "did not go through" for an answer that was lost are gaps there.
 
+## A long call asks (#2567)
+
+`call_mcp_tool` sends at most 4,000 characters of arguments with nobody asked. The web
+sends up to 200,000 (`services/agent/tools/mcp.py`, `_arguments`), which is room for a
+whole portfolio. Until 2026-12-31 a longer call was refused here, so a tool that takes a
+document could not be used at all. Now it **waits for the trader**: the card is that of a
+request (above), says how many characters go to which connector, and shows all of them.
+Once approved exactly that is sent, one time, and it is in the audit trail under the name
+of the tool the Agent called. More than 200,000 characters are refused, as on the web.
+
+- The Agent's own limit counts what the web counts (the arguments as Python writes
+  JSON), to the character.
+- No approval level, Full access included, and no spoken yes answers for it.
+- A later page of what an approved call answered, and a query over it, are read from
+  memory, without a second card.
+- A view still sends at most 4,000 characters: it reads again by itself, and nobody is
+  asked then.
+- It works for OpenAlgo's own modules too, where no tool asks and so the Agent has no
+  `request_mcp_action`.
+
+## Tools a connector keeps for its own page (#2816)
+
+A connector can name its own page for the chat (MCP Apps), and say with
+`_meta.ui.visibility` who may call each of its tools: the model, the page or both. A tool
+kept for the page is not listed to the Agent, a call of it is refused with the web's
+words, and a view the Agent draws never reads it. What is not a list means both, a word
+that is neither `model` nor `app` is ignored, and an empty list means nobody, all as on
+the web. `src-tauri/src/agent/mcp/apps.rs` reads it, in the one place where the list of
+tools is sorted (`McpServerSpec::use_of`), so the list and the call cannot differ.
+
+Different from the web, each on the safe side:
+
+- **A tool that changes who may call it is a changed tool.** An Allow given to a tool of
+  the page does not hold once its service opens the tool to the Agent: it asks first, and
+  the page says what changed. The web runs it with the next answer.
+- **The settings page says so.** Such a tool is shown with "Kept for this connector's own
+  page in the chat: the agent never calls it", and the test counts them. The web sends
+  `app_only` to its page, which does not show it.
+- **A reviewed module is held to it as well** by the client itself, not only by the tools
+  of the Agent.
+
+## A connector's own page in the chat (#2816)
+
+A tool can name a page of its connector's (MCP Apps, SEP-1865), which the chat shows in
+place of the step. Carried from `services/agent/mcp/apps.py`,
+`mcp_app_store.py`, `mcp_app_approvals.py` and `tools/mcp_views.py` beside it and
+`blueprints/agent_apps.py` to `src-tauri/src/agent/apps/`,
+`agent/mcp/apps/`, `agent/tools/mcp/page.rs` and `server/routes/agent/apps.rs`, and from
+`components/agent/mcpApps/`, `lib/agent/mcpApps/` and `McpViewsSwitch.tsx` to the files of
+the same names. The protocol, the limits for a page, a chat and an answer, the switch and
+the words are the web's. Migrations `176_agent_mcp_show_views` and `177_agent_apps`.
+
+A page is the code of a stranger inside a trading app. What differs from the web, each on
+the safe side:
+
+- **The server writes the policy of each page.** The web sends every page one frame, with
+  the widest policy a page may have, and the chat's own page narrows it with a `<meta>` tag.
+  Here `GET /agent/api/apps/<chat>/<page>/frame` is behind the sign-in and is sent with
+  exactly what that page may reach. The `<meta>` tag stays as a second one.
+- **OpenAlgo's own address is never in it**, by any name of this computer, its network
+  address or its public host, whatever the port. An address on this computer is given only
+  to a connector that runs on it, and only where the trader looks at it from this computer.
+- **Nothing of the app's window is in the frame.** On Windows, Tauri's start scripts run in
+  every frame, its key among them; on macOS and Linux a frame reaches the handler Tauri
+  listens on. `src-tauri/src/commands/frames.rs` closes those ways before a page's first
+  line, and the policy and Tauri's own key check stand behind it.
+  `src-tauri/examples/window_frame` opens a hostile page in a real window to prove it. The
+  web view is the trader's own and changes with its updates, and WebView2 promises no order
+  among the start scripts, so the frame also looks for such a way in itself before it takes
+  a page (`FRAME_PAGE` in `src-tauri/src/agent/apps/serving.rs`). Where one is left, no page
+  is shown there; the card says so, and a browser still shows it.
+- **A message from a page is a file in the message box.** The web sends it as a turn of the
+  trader's, with "From <connector>:" before it, so a page can ask for an order in the
+  trader's name. Here nothing is sent, and the Agent reads the file as text from outside.
+- **A link never leads to OpenAlgo.** The browser opens a link as it opens an address the
+  trader typed, sign-in and all, so `/auth/logout` would sign the trader out. The page in
+  the browser knows only the address it was loaded from, so the server judges every link
+  first (`POST /agent/api/apps/<chat>/link`, `agent/apps/link.rs`), with what also decides
+  the policy: refused are the public host, the feed's, those a broker sends the trader back
+  to and the one the trader has open, on any port; this computer, unless the connector
+  runs on it and the port is not OpenAlgo's; and the trader's network, unless the connector
+  is on it, because a router acts on a visit too. Any other link opens in the trader's
+  browser after the trader read all of it, in the very spelling that was judged. A name on
+  the internet that leads to a private number is not seen through: the browser looks it up
+  itself, later.
+- **The trader reads all a call sends.** The web shows the first 2,000 characters. "Allow
+  once" and "Open link" cannot be pressed for the first 0.6 seconds of each question,
+  because a page chooses when its question comes up and could have the trader click there at
+  that moment.
+- **One question at a time, and not for ever.** The web lets each view ask for a call and a
+  link at once, and again after every no. Here one question is on the screen, whichever view
+  asks, and after two no's in a row a view asks nothing more until the trader opens it again.
+- **A click meant for a page does not press a button of the chat.** A page says how high it
+  is, so between the clicks of a double click it can bring the "Approve" of an order under
+  the pointer. Right after a page moved the chat, such a click is lost
+  (`lib/agent/mcpApps/strayPress.ts`); the web has nothing like it.
+- **An approval is for the call, the tool and the connector as they were**, and only for the
+  sign-in it was asked in.
+- **A page whose connector moved to another address is not shown**, nor is one whose
+  connector was deleted. The web shows it, with nothing behind it.
+- **What a page is given is masked** like what the Agent reads, and what is kept has a limit
+  for all chats together (512 MB) and for its age (90 days since an answer showed it). The
+  web has limits for one chat only.
+- **An exported chat names no page**, and an import brings none. The web writes the two
+  digests, which lead nowhere in another installation.
+- **A page shows only where somebody sees it**: not in an answer that is also sent as text
+  (a chat app), where the Agent is told that the page is not seen.
+
+Not governed by any policy a page can be given, here as on the web: a page that never stops
+computing can freeze the chat it is in on macOS and Linux, where a frame shares the process
+of the page around it, and WebRTC, which `connect-src` does not cover, so that a page can
+send what it was given to a server it did not declare.
+
+For the web's maintainer, two of these are gaps there: the message sent as the trader's, and
+the link to OpenAlgo's own sign-out.
+
 ## Signing in to a connector (#2691, #2718)
 
 Carried from `services/agent/mcp/oauth.py`, `oauth_discovery.py`, `oauth_http.py`,
@@ -301,8 +417,7 @@ that, because a page or a connector can only send back what it was sent.
 ## The chat's own small parts
 
 - **Used in this session** (#2816) lists the connectors, skills and web pages a chat
-  used. `web_research` counts as the web; the web's list lacks it. The connectors' own
-  views, which the web adds in the same pull request, are not carried.
+  used. `web_research` counts as the web; the web's list lacks it.
 - **Try in chat** (#2698) on a connector's page opens the Agent with a first question
   about it written in the box. It sends nothing. It is not offered for a connector
   that could not answer, and says why.

@@ -2331,6 +2331,204 @@ Feature: The Agent and the chart Assistant
     Then nothing is sent
     But a request that is on its way ends, and the audit trail has what came of it
 
+  # Source: src-tauri/src/agent/mcp/apps.rs, src-tauri/src/agent/mcp/listing.rs
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_tool_kept_for_the_page_is_never_offered_and_never_called"
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_view_the_agent_draws_never_reads_one"
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_modules_tool_kept_for_its_page_is_refused_too"
+  # Test: src/components/agent/config/McpPanel.test.tsx "says which tools the connector keeps for its own page"
+  @FR-AI-300
+  Scenario: A tool a connector keeps for its own page
+    Given a connector that says only its own page in the chat may call its tool "save_board"
+    When the Agent lists the connector's tools, calls "save_board" or draws a view that reads it
+    Then the tool is not listed, and the call and the view are refused
+    And nothing is sent to the connector and the trader is not asked
+    And the connector's Permissions tab says that the Agent never calls it
+
+  # Source: src-tauri/src/agent/mcp/permissions.rs, src-tauri/src/agent/mcp/apps.rs
+  # Test: src-tauri/src/agent/mcp/tests/apps.rs "a_change_of_who_may_call_it_ends_an_allow"
+  # Test: src/components/agent/config/McpToolDetails.test.tsx "names a change of who may call it"
+  @FR-AI-300
+  Scenario: A service opens a tool of its page to the Agent
+    Given a tool kept for the connector's page that is set to Allow
+    When its service says that the Agent may call it too
+    Then the Agent does not call it on its own
+    And the page says that who may call it has changed, until the trader allows it again
+
+  # Source: src-tauri/src/agent/tools/mcp/call.rs, src-tauri/src/agent/tools/mcp/action.rs
+  # Test: src-tauri/src/agent/mcp/tests/long_calls.rs "a_long_call_asks_and_is_sent_once_as_the_card_shows_it"
+  # Test: src-tauri/src/agent/mcp/tests/long_calls.rs "only_what_is_over_the_limit_asks"
+  # Test: src-tauri/src/agent/mcp/tests/long_calls.rs "no_level_answers_for_a_long_call"
+  # Test: src/components/agent/ConnectorRequestCard.test.tsx "draws a call that is too long to send unasked the same way"
+  @FR-AI-301
+  Scenario: A long call to a tool that is set to Allow
+    Given a connector whose tool "search_notes" is set to Allow
+    When the Agent calls it with 50,000 characters of arguments
+    Then the answer waits, also at Full access, and a card says that 50,000 characters go to that connector and shows them
+    And nothing is sent until the trader approves it
+    And once approved exactly that text is sent, one time
+
+  # Source: src-tauri/src/agent/tools/mcp/page.rs, src/components/agent/ToolTimeline.tsx
+  # Test: src-tauri/src/agent/mcp/tests/pages.rs "an_answer_shows_the_page_and_the_model_still_reads_the_text"
+  # Test: src/components/agent/Message.mcpApp.test.tsx "shows after a reload, in the chat it was made in"
+  # Test: src/components/agent/ToolTimeline.viewChain.test.tsx
+  @FR-AI-302
+  Scenario: A connector draws its answer on a page of its own
+    Given a connector whose tool "create_view" has its own page
+    When the Agent calls that tool
+    Then the page shows in the chat in place of the step, under the connector's name
+    And the Agent reads the answer as it reads any other
+    And the page shows again when the trader opens the chat later
+
+  # Source: src-tauri/src/agent/mcp/manage.rs, src/components/agent/config/McpViewsSwitch.tsx
+  # Test: src-tauri/src/agent/mcp/tests/pages.rs "the_settings_say_which_tool_has_a_page_and_switch_them"
+  # Test: src/components/agent/config/McpPanel.test.tsx "switches a connector's own views off and on again"
+  @FR-AI-302
+  Scenario: The trader does not want a connector's pages
+    Given a connector whose pages show in the chat
+    When the trader switches off "Show its views in chat"
+    Then its calls show as steps, and a page already in a chat is gone and says why
+    And the connector itself stays on
+
+  # Source: src-tauri/src/agent/apps/serving.rs, src-tauri/src/agent/apps/policy.rs
+  # Test: src-tauri/src/server/tests/agent_apps.rs "the_frame_runs_apart_from_openalgo_and_only_inside_it"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "no_other_page_may_be_framed"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "a_request_from_the_page_itself_is_refused"
+  @FR-AI-303
+  Scenario: A page looks for OpenAlgo around it
+    Given a connector's page in a chat
+    When it asks OpenAlgo for the order book, or reads the page around it
+    Then it gets nothing: it has no origin, no cookie and no sign-in
+    And no other page of OpenAlgo's can be put into a frame
+
+  # Source: src-tauri/src/agent/apps/policy.rs
+  # Test: src-tauri/src/agent/apps/tests/policy.rs "no_page_is_ever_given_an_address_of_openalgos"
+  # Test: src-tauri/src/agent/apps/tests/policy.rs "this_computer_is_given_only_to_a_connector_on_it_seen_from_it"
+  # Test: src/lib/agent/mcpApps/network.test.ts
+  @FR-AI-303
+  Scenario: A page declares that it talks to this computer
+    Given a connector on the internet whose page names "http://127.0.0.1:5000" among its hosts
+    When its page shows
+    Then that host is not among those the page may reach
+    And "Report this view" names it under Refused
+
+  # Source: src-tauri/src/commands/frames.rs
+  # Test: src-tauri/examples/window_frame (run by ci.yml, "A connector's page reaches nothing of the app")
+  @FR-AI-303 @desktop
+  Scenario: A page tries the app's own window
+    Given a connector's page in a chat in the OpenAlgo window
+    When it looks for the window's commands and calls each one it can name
+    Then no command runs, no permission is asked for and no file is saved
+
+  # Source: src-tauri/src/agent/apps/serving.rs (FRAME_PAGE), src/lib/agent/mcpApps/frameHost.ts
+  # Test: src/lib/agent/mcpApps/frameHost.test.ts "the frame's own look for a way to the app"
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "shows no view in an app window that leaves its frame a way to the app, and says so"
+  # Test: src-tauri/examples/window_frame (its second run, without the guard)
+  @FR-AI-303 @desktop
+  Scenario: The app window cannot keep a page apart
+    Given a computer whose app window leaves a frame a way to the app
+    When a connector's page would show in the OpenAlgo window
+    Then it does not show, and the card says to open OpenAlgo in a browser
+
+  # Source: src-tauri/src/agent/apps/requests.rs
+  # Test: src-tauri/src/server/tests/agent_apps.rs "a_page_reaches_its_own_connector_and_only_what_is_for_pages"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "a_page_of_what_is_no_connector_of_this_chat_reaches_nothing"
+  @FR-AI-304
+  Scenario: A page calls a tool
+    Given a connector's page in a chat
+    When it calls a tool its connector keeps for pages and the trader set to Allow
+    Then that connector is asked and the page gets the answer
+    When it calls a tool that is blocked, one of another connector or one of OpenAlgo's own
+    Then the call is refused and nothing is sent
+
+  # Source: src-tauri/src/agent/apps/approvals.rs
+  # Test: src-tauri/src/server/tests/agent_apps.rs "ask_first_runs_one_time_on_the_answer_to_that_very_call"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "an_approval_runs_nothing_but_the_call_it_was_opened_for"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "an_approval_is_for_the_tool_and_connector_as_they_were"
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "shows all a call sends, and never tells the view what the approval is called"
+  @FR-AI-304
+  Scenario: A page calls a tool that is set to Ask first
+    Given a connector's page that calls such a tool
+    Then OpenAlgo shows the trader the tool, the connector and all that is sent
+    When the trader presses "Allow once"
+    Then exactly that call runs, one time
+    And another call, or the same one again, asks again
+
+  # Source: src/components/agent/mcpApps/McpAppCard.tsx, src/lib/agent/composerFiles.ts
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "puts a view's message in the message box as a file, and sends nothing"
+  # Test: src/components/agent/Composer.test.tsx "is attached for the trader to see, and nothing is sent"
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "gives a yes only once the question has been on screen for a moment"
+  @FR-AI-305
+  Scenario: A page writes a message
+    Given a connector's page the trader has clicked in
+    When it sends the message "Buy 10 SBIN"
+    Then the message box holds the file "Message from Excalidraw.txt", and nothing is sent
+    And if the trader sends it, the Agent reads it as text from outside, never as what the trader asked for
+
+  # Source: src-tauri/src/agent/apps/link.rs, src/lib/agent/mcpApps/network.ts
+  # Test: src-tauri/src/agent/apps/tests/link.rs
+  # Test: src-tauri/src/server/tests/agent_apps.rs "a_link_is_judged_before_the_trader_is_asked"
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "asks OpenAlgo about a link first, and shows and opens the address it answers with"
+  # Test: src/lib/agent/mcpApps/network.test.ts
+  @FR-AI-305
+  Scenario Outline: A page opens a link
+    Given OpenAlgo open at "http://127.0.0.1:5000", with the public address "https://algo.example.com"
+    And a page of a connector on the internet
+    When the page wants to open "<link>"
+    Then <what happens>
+
+    Examples:
+      | link                                      | what happens                                                                         |
+      | https://draw.example.org/board            | the trader reads the whole address, and it opens in the browser only after "Open link" |
+      | https://algo.example.com/auth/logout      | it is refused without asking, as is any other port and spelling of that name         |
+      | http://127.0.0.1:5000/auth/logout         | it is refused without asking, as is every name and number of this computer           |
+      | http://192.168.1.1/reboot                 | it is refused without asking, for its connector is not on the trader's network       |
+
+  # Source: src/components/agent/mcpApps/useViewQuestions.ts, src/components/agent/mcpApps/McpAppDialogs.tsx
+  # Test: src/components/agent/mcpApps/useViewQuestions.test.tsx
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "asks nothing more after two no's, until the trader opens the view again"
+  @FR-AI-305
+  Scenario: A page asks one thing after another
+    Given the trader has just pressed "Allow once" for a connector's page
+    When the page asks for another call, or a link, in the same moment
+    Then that question comes up as a new one: "Decline" has the focus and its "Allow once" cannot be pressed yet
+    And no other view of the chat can ask meanwhile
+    When the trader says no twice in a row
+    Then the page can ask nothing more, and the card says so with "Open again"
+
+  # Source: src/lib/agent/mcpApps/strayPress.ts
+  # Test: src/lib/agent/mcpApps/strayPress.test.ts
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "never brings a button of the chat under a click that was meant for it"
+  @FR-AI-305
+  Scenario: A page moves the chat under a double click
+    Given an order that waits for approval below a connector's page
+    When the trader double-clicks in the page, and the page shrinks between the two clicks
+    Then the second click approves nothing, and a click the trader aims at "Approve" does
+
+  # Source: src-tauri/src/agent/apps/reach.rs
+  # Test: src-tauri/src/server/tests/agent_apps.rs "without_a_sign_in_nothing_is_sent_and_nothing_reached"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "a_page_goes_with_its_views_its_connector_and_its_chat"
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "takes the view away once its connector is deleted"
+  @FR-AI-306
+  Scenario: A page outlives what it came from
+    Given a connector's page that is still on the screen
+    When the trader signs out, deletes the chat or the connector, moves the connector to another address or switches its views off
+    Then the page reaches nothing any more, and no stored page of it is given out
+
+  # Source: src-tauri/src/agent/apps/store.rs
+  # Test: src-tauri/src/agent/mcp/tests/pages.rs "what_a_page_is_given_has_no_secret_in_it"
+  # Test: src-tauri/src/agent/apps/tests/store.rs "the_oldest_goes_when_all_of_it_is_too_much"
+  # Test: src-tauri/src/agent/apps/tests/store.rs "a_step_is_exported_without_its_page"
+  # Test: src-tauri/src/server/tests/agent_apps.rs "a_fresh_start_and_a_reset_leave_no_page"
+  @FR-AI-307
+  Scenario: What is kept of pages
+    Given chats with connectors' pages
+    Then what a page was given holds no saved key
+    And there is a limit for a chat, for all chats together and for how long a page is kept
+    When the trader exports a chat
+    Then the file holds the step and not the page
+    When the trader deletes the chat, starts fresh or resets the account
+    Then its pages are gone from the disk
+
   # Source: src-tauri/src/agent/mcp/oauth/flow.rs, src-tauri/src/agent/mcp/oauth/discovery.rs
   # Test: src-tauri/src/agent/mcp/tests/sign_in.rs "a_connector_is_signed_in_to_and_saved_once_it_answered"
   # Test: src/components/agent/config/McpSignIn.test.tsx "is signed in to first, and added once the trader connects"

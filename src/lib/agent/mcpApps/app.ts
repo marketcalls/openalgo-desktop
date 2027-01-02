@@ -1,11 +1,65 @@
 /**
- * What a chat used, as the chat reads it from its own steps.
+ * A connector tool's own view on a tool call, and what a chat used, as the chat reads them.
  *
- * The web's file also reads a connector tool's own view (MCP apps), which the
- * desktop does not draw.
+ * Security: a view reaches the page only through `readMcpApp`, from an
+ * `mcp_app` frame or a stored tool call. It names its page and its call's
+ * input and result by digest, which the chat fetches from OpenAlgo's own
+ * routes for this chat; the input and result go to the view's frame and are
+ * never drawn as markup here.
  */
 
-import type { ToolCall } from '@/api/agent'
+import type { AgentMcpApp, ToolCall } from '@/api/agent'
+import type { McpAppFrame } from '../stream'
+
+const SERVER_KEY = /^[a-z][a-z0-9_]{1,31}$/
+const DIGEST = /^[0-9a-f]{64}$/
+const MAX_NAME_CHARS = 200
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function name(value: unknown): string {
+  return typeof value === 'string' ? value.trim().slice(0, MAX_NAME_CHARS) : ''
+}
+
+/**
+ * The view an `mcp_app` frame or a stored call carries, checked; null for anything else.
+ *
+ * @param value - The frame, or a stored call's `app`.
+ */
+export function readMcpApp(value: unknown): AgentMcpApp | null {
+  if (!isRecord(value)) return null
+  const { server, page, call } = value
+  if (typeof server !== 'string' || !SERVER_KEY.test(server)) return null
+  if (typeof page !== 'string' || !DIGEST.test(page)) return null
+  if (typeof call !== 'string' || !DIGEST.test(call)) return null
+  const tool = name(value.tool)
+  if (!tool) return null
+  return {
+    server,
+    server_title: name(value.server_title) || server,
+    tool,
+    tool_title: name(value.tool_title) || tool,
+    page,
+    call,
+  }
+}
+
+/** Puts the view of an `mcp_app` frame on its call; true when there is one to show. */
+export function putMcpApp(tools: readonly ToolCall[], frame: McpAppFrame): boolean {
+  const call = tools.find((tool) => tool.id === frame.tool_id)
+  const app = readMcpApp(frame)
+  // A call has one view: the first stays.
+  if (!call || !app || call.app) return false
+  call.app = app
+  return true
+}
+
+/** The tool definition a view is told it was made for. */
+export function appToolDefinition(app: AgentMcpApp): Record<string, unknown> {
+  return { name: app.tool, title: app.tool_title, inputSchema: { type: 'object' } }
+}
 
 /** OpenAlgo's tools that reach a connector, each naming it in `server`. */
 const CONNECTOR_TOOLS = new Set(['call_mcp_tool', 'request_mcp_action', 'list_mcp_tools'])
@@ -27,8 +81,8 @@ export function connectorOf(tool: ToolCall): string | null {
 
 /** What one chat used, by kind, each name once in first-use order. */
 export interface UsedInChat {
-  /** Connector keys. */
-  connectors: string[]
+  /** Connector keys, with the title a view named it by where one did. */
+  connectors: Array<{ key: string; title: string | null }>
   skills: string[]
   web: boolean
 }
@@ -41,7 +95,7 @@ export interface UsedInChat {
  * @param turns - Each turn's tool calls, in order.
  */
 export function usedInChat(turns: ReadonlyArray<readonly ToolCall[]>): UsedInChat {
-  const connectors = new Set<string>()
+  const connectors = new Map<string, string | null>()
   const skills = new Set<string>()
   let web = false
   for (const tools of turns) {
@@ -49,7 +103,10 @@ export function usedInChat(turns: ReadonlyArray<readonly ToolCall[]>): UsedInCha
       if (tool.ok !== true) continue
       const server = connectorOf(tool)
       if (server) {
-        connectors.add(server)
+        const title = tool.app?.server === server ? tool.app.server_title : null
+        if (!connectors.has(server) || (title && !connectors.get(server))) {
+          connectors.set(server, title)
+        }
         continue
       }
       if (SKILL_TOOLS.has(tool.name)) {
@@ -61,7 +118,7 @@ export function usedInChat(turns: ReadonlyArray<readonly ToolCall[]>): UsedInCha
     }
   }
   return {
-    connectors: [...connectors],
+    connectors: [...connectors].map(([key, title]) => ({ key, title })),
     skills: [...skills],
     web,
   }

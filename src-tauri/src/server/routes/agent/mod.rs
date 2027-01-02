@@ -12,7 +12,7 @@
 //! file ([`transfer`]), and two desktop additions: the audit trail's read route
 //! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
 //! for the approval card), and the reads a card in an answer makes
-//! ([`views`]).
+//! ([`views`]). A connector's own page in the chat is in [`apps`].
 //! Every route needs the signed-in user and carries the session's CSRF token
 //! on writes, like every page route. Two are public and have a credential of
 //! their own: where the browser comes back to from a connector's sign-in
@@ -24,6 +24,7 @@
 //! ordinary routes, 30 a minute on the streaming ones (per caller), and a
 //! 12 MB body.
 
+pub mod apps;
 pub mod audit;
 pub mod bot_journal;
 pub mod bot_memory;
@@ -98,6 +99,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(routines::table());
     routes.extend(webhook::table());
     routes.extend(long_chats::table());
+    routes.extend(apps::table());
     routes
 }
 
@@ -200,9 +202,13 @@ pub const VIEW_STATE: u8 = 4;
 pub const TRANSFER: u8 = 5;
 /// The images, videos and sound of a chat.
 pub const MEDIA: u8 = 6;
+/// The pages of connectors in a chat.
+pub const PAGES: u8 = 7;
+/// What those pages ask of their connector.
+pub const PAGE_ASKS: u8 = 8;
 
 /// The signed-in caller of a route, counted against one of the Agent's
-/// rate limits first (`LIMIT`: one of the seven above). Match it as
+/// rate limits first (`LIMIT`: one of those above). Match it as
 /// `Caller(c): ApiCaller`.
 pub struct Caller<const LIMIT: u8>(pub crate::agent::chat::Caller);
 
@@ -220,6 +226,10 @@ pub type ViewStateCaller = Caller<VIEW_STATE>;
 pub type TransferCaller = Caller<TRANSFER>;
 /// The caller that loads a chat's media (600 a minute).
 pub type MediaCaller = Caller<MEDIA>;
+/// The caller that loads a connector's page in a chat (600 a minute).
+pub type PageCaller = Caller<PAGES>;
+/// The caller a connector's page asks through (120 a minute).
+pub type PageAskCaller = Caller<PAGE_ASKS>;
 
 impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
     type Rejection = Response;
@@ -238,6 +248,8 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
             VIEW_STATE => Bucket::AgentViewState,
             TRANSFER => Bucket::AgentTransfer,
             MEDIA => Bucket::AgentMedia,
+            PAGES => Bucket::AgentPages,
+            PAGE_ASKS => Bucket::AgentPageAsks,
             _ => Bucket::AgentApi,
         };
         let ip = source_of(&parts.extensions).ip();

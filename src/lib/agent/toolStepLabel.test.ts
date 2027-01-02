@@ -127,7 +127,7 @@ describe('groupToolSteps', () => {
       call('d', 'get_positions', true),
       call('e', 'get_orderbook'),
     ])
-    expect(items.map((item) => (item.kind === 'run' ? item.id : item.tool.id))).toEqual([
+    expect(items.map((item) => ('tool' in item ? item.tool.id : item.id))).toEqual([
       'run:a',
       'c',
       'd',
@@ -143,7 +143,7 @@ describe('groupToolSteps', () => {
       { ...call('d', 'place_order', true), unclear: true },
       call('e', 'get_positions', true),
     ])
-    expect(items.map((item) => (item.kind === 'run' ? item.id : item.tool.id))).toEqual([
+    expect(items.map((item) => ('tool' in item ? item.tool.id : item.id))).toEqual([
       'run:a',
       'c',
       'd',

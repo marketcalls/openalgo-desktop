@@ -41,7 +41,9 @@ export function UsedInSession({
   })
   if (!any) return null
   const titles = new Map(connectors.data?.servers.map((item) => [item.key, item.title]) ?? [])
-  const connectorNames = used.connectors.map((key) => titles.get(key) ?? key).join(', ')
+  const connectorNames = used.connectors
+    .map((item) => titles.get(item.key) ?? item.title ?? item.key)
+    .join(', ')
 
   return (
     <Popover>

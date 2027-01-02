@@ -132,6 +132,9 @@ function ToolRow({
           {tool.destructive_hint === true ? (
             <span className="text-warning">Deletes or overwrites</span>
           ) : null}
+          {tool.app_only ? (
+            <span>Kept for this connector's own page in the chat: the agent never calls it</span>
+          ) : null}
           {tool.locked ? <span>Always asks first or stays blocked</span> : null}
           {tool.review ? <span className="text-warning">{REVIEW[tool.review]}</span> : null}
           {tool.own_permission === null ? (

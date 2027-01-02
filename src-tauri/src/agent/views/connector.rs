@@ -7,8 +7,8 @@
 //! - **Only what the Agent may call by itself.** The chat's bot reaches the
 //!   connector, external data is on, and the tool is among those the
 //!   connector offers now (`McpServerSpec::use_of`). One that asks first, is
-//!   blocked, is up for review or is named for an order is refused, never
-//!   asked for. Checked when the view is drawn and before every answer, a
+//!   blocked, is up for review, is kept for the connector's own page or is
+//!   named for an order is refused, never asked for. Checked when the view is drawn and before every answer, a
 //!   kept one included ([`allowed`]).
 //! - **Only what the trader wrote is sent.** The arguments stand in the view
 //!   as written values (`agent::openui`), and are held to the same boundary as
@@ -30,6 +30,7 @@ use super::registry::{RefusedState, ViewRefused};
 use crate::agent::bots::lasting::remember_outside;
 use crate::agent::contract::tool::{BotScope, OperatorWords, Surface};
 use crate::agent::conversations::store::{self, Conversation};
+use crate::agent::mcp::apps;
 use crate::agent::mcp::client::McpClient;
 use crate::agent::mcp::errors::{Kind, McpError};
 use crate::agent::mcp::headers::Credentials;
@@ -208,6 +209,9 @@ async fn reached(
 
 /// Why a tool the connector does not offer now is not read.
 fn held_back(spec: &McpServerSpec, listed: &Listed, tool: &str) -> ViewRefused {
+    if listed.keeps(tool) {
+        return refused(403, &apps::kept_for_its_page(tool, &spec.title));
+    }
     if listed.asks(tool) {
         return refused(
             403,

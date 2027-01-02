@@ -21,6 +21,11 @@
 //! leaves open whether it was done is told so, with the `unclear` mark of an
 //! order whose answer was lost, and never sent again.
 //!
+//! **A long call of `call_mcp_tool` is such a request too** ([`call::asks`]):
+//! more than the Agent may send on its own goes out only from here, by the
+//! name the model called it by. The card says how much is sent
+//! ([`Request::size`]).
+//!
 //! Arguments are not built through the taint boundary of a call the Agent
 //! makes on its own: here the trader reads them. No approval level answers
 //! for a request (`AgentTool::only_saves` stays false), nor does a spoken yes
@@ -29,7 +34,7 @@
 //!
 //! [`McpClient::act`]: crate::agent::mcp::client::McpClient::act
 
-use super::{answer, call, python_dumps_len, McpTool, ACTION};
+use super::{answer, call, python_dumps_len, McpTool, MAX_ARGUMENT_CHARS};
 use crate::agent::bots::lasting;
 use crate::agent::contract::tool::{Asked, Card, ToolCtx, ToolOutcome};
 use crate::agent::mcp::client::ToolResult;
@@ -56,6 +61,8 @@ const CHANGED: &str =
     "Its service describes this tool otherwise than when you allowed it, so it asks you first.";
 const ASKED_ANYWAY: &str =
     "You allow this tool. The Agent asks you about this request all the same.";
+const LONG: &str =
+    "You allow this tool. This request is longer than the Agent may send on its own, so it asks you first.";
 
 /// One request as it would be sent.
 struct Request {
@@ -80,6 +87,11 @@ struct Exact<'a> {
 impl Request {
     fn name(&self) -> &str {
         tool_name(&self.tool)
+    }
+
+    /// How many characters are sent, as the limits count them.
+    fn size(&self) -> usize {
+        python_dumps_len(&self.arguments)
     }
 
     fn mark(&self) -> String {
@@ -110,6 +122,7 @@ impl Request {
             "title": self.spec.title,
             "tool": self.name(),
             "arguments": text,
+            "characters": self.size(),
             "deletes": hint(&self.tool, "destructiveHint") == Some(true),
         });
         Ok(Card {
@@ -125,6 +138,7 @@ impl Request {
             (Some(always), ..) => always,
             (None, Some(Review::New), _) => NOT_ALLOWED_YET,
             (None, Some(Review::Changed), _) => CHANGED,
+            (None, None, Permission::Allow) if self.size() > MAX_ARGUMENT_CHARS => LONG,
             (None, None, Permission::Allow) => ASKED_ANYWAY,
             (None, None, _) => YOU_ASK,
         }
@@ -192,7 +206,7 @@ pub(super) async fn not_asked(
         Err(told) => told,
         Ok(_) => ToolOutcome::Retry(format!(
             "Nothing was sent: the operator has not been asked about this request. Call {} again, and they are.",
-            ACTION
+            t.spec.name
         )),
     }
 }
@@ -204,7 +218,9 @@ pub(super) async fn approved(
     args: &Map<String, Value>,
     mark: &str,
 ) -> ToolOutcome {
-    let trail = Trail::begin(ctx, args).await;
+    let by = t.spec.name;
+    let wants = call::wants(args).unwrap_or(answer::Wants::Page(1));
+    let trail = Trail::begin(ctx, by, args).await;
     let request = match read(t, ctx, args, true).await {
         Ok(request) if request.mark() == mark => request,
         // It does not answer, which says itself that nothing was sent.
@@ -246,12 +262,13 @@ pub(super) async fn approved(
         .await
         .unwrap_or_else(|_| Err(errors::lost(&spec, "the app ended the request")));
     let sent = answer::Sent {
-        by: ACTION,
+        by,
         spec: &spec,
         name: &name,
         arguments: &arguments,
+        approved: true,
     };
-    answer::finished(t, ctx, &sent, &answer::Wants::Page(1), answered).await
+    answer::finished(t, ctx, &sent, &tool, &wants, answered).await
 }
 
 #[derive(Serialize)]
@@ -261,7 +278,7 @@ struct Changed<'a> {
     tool: &'a str,
     error: &'static str,
     message: String,
-    next_step: &'static str,
+    next_step: String,
 }
 
 /// The approval was for a request that is not there any more.
@@ -279,13 +296,13 @@ fn changed(t: &McpTool, args: &Map<String, Value>) -> ToolOutcome {
             known.map_or(key.as_str(), |s| s.title.as_str()),
             tool.trim()
         ),
-        next_step: "Tell the operator. If they still want it, call list_mcp_tools for the tool as it is now and ask again with request_mcp_action.",
+        next_step: format!("Tell the operator. If they still want it, call list_mcp_tools for the tool as it is now and ask again with {}.", t.spec.name),
     };
     let labels = [
         ("server", Some(key.as_str())),
         ("mcp_tool", Some(tool.trim())),
     ];
-    wrapped(ACTION, &payload, &labels)
+    wrapped(t.spec.name, &payload, &labels)
 }
 
 /// The request in the audit trail: what was asked for before it is sent, and
@@ -295,10 +312,10 @@ struct Trail {
 }
 
 impl Trail {
-    async fn begin(ctx: &ToolCtx, args: &Map<String, Value>) -> Trail {
-        let mut attempt = Entry::of_run(Phase::Attempt, ACTION, ctx);
+    async fn begin(ctx: &ToolCtx, by: &str, args: &Map<String, Value>) -> Trail {
+        let mut attempt = Entry::of_run(Phase::Attempt, by, ctx);
         attempt.args = Some(Value::Object(call::read_out(args)));
-        let mut result = Entry::of_run(Phase::Result, ACTION, ctx);
+        let mut result = Entry::of_run(Phase::Result, by, ctx);
         result.attempt_id = audit::append(&ctx.app, attempt).await;
         result.order_ids = Some(Vec::new());
         Trail { result }

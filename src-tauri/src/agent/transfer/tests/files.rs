@@ -234,7 +234,8 @@ async fn a_field_named_like_a_credential_refuses_the_file() {
     // are someone else's.
     let chat = json!([{"title": "Morning", "surface": "chat", "created_at": "2026-07-01T04:30:15+00:00",
         "messages": [{"role": "assistant", "content": "Done.", "created_at": "2026-07-01T04:30:16+00:00",
-            "tools": [{"id": "c1", "name": "get_quote", "args": {"api_key": "planted-tool-arg-1212"}}]}]}]);
+            "tools": [{"id": "c1", "name": "get_quote", "args": {"api_key": "planted-tool-arg-1212"},
+                       "app": {"server": "draw", "tool": "x", "page": "a".repeat(64), "call": "b".repeat(64)}}]}]}]);
     let file = one_bot(&[("bots/bot-1/chats.json", chat)]);
     imported(&h, &file, &json!({})).await;
     let kept = counted(
@@ -242,6 +243,11 @@ async fn a_field_named_like_a_credential_refuses_the_file() {
         "SELECT COUNT(*) FROM ag_message WHERE tools LIKE '%planted-tool%'",
     );
     assert_eq!(kept, 0);
+    // Nor is the page of a connector's that a file names one of this app's.
+    let steps = "SELECT COUNT(*) FROM ag_message WHERE tools LIKE '%get_quote%'";
+    assert_eq!(counted(h.ctx(), steps), 1);
+    let pages = format!("{steps} AND tools LIKE '%\"app\"%'");
+    assert_eq!(counted(h.ctx(), &pages), 0);
 }
 
 fn skill_file(name: &str) -> String {

@@ -23,6 +23,7 @@ const ARGS = {
   title: 'Acme research',
   tool: 'save_note',
   arguments: SENDS,
+  characters: 12345,
   deletes: false,
 }
 
@@ -61,6 +62,7 @@ describe('the approval card for a request to a connector', () => {
     expect(within(card).getByText('(acme)')).toBeInTheDocument()
     expect(within(card).getByText(/You have not allowed this tool/)).toBeInTheDocument()
     expect(card.querySelector('pre')?.textContent).toBe(SENDS)
+    expect(within(card).getByText('12,345 characters')).toBeInTheDocument()
     expect(within(card).queryByText(/delete or overwrite/)).toBeNull()
     expect(client.get).not.toHaveBeenCalled()
   })
@@ -74,6 +76,13 @@ describe('the approval card for a request to a connector', () => {
     expect(shown.textContent).toBe(long)
     await user.click(screen.getByRole('button', { name: 'Show all 40 lines' }))
     expect(shown.className).toContain('overflow-auto')
+  })
+
+  it('draws a call that is too long to send unasked the same way', () => {
+    renderPending([request({ tool_name: 'call_mcp_tool' })])
+    expect(screen.getByText('Send a request to Acme research')).toBeInTheDocument()
+    expect(document.querySelector('pre')?.textContent).toBe(SENDS)
+    expect(approve()).toBeEnabled()
   })
 
   it('marks a tool its service says can delete or overwrite', () => {

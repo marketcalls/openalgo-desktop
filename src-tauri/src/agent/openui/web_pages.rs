@@ -8,6 +8,7 @@
 //! [`citation_key`]: the same scheme, host, port, path and query, only the
 //! fragment ignored.
 
+use crate::agent::outbound::place::is_local_name;
 use crate::agent::words::printable;
 use crate::flow::nodes::http::guard::{is_refused, same_host};
 use crate::flow::nodes::http::url::urlsplit;
@@ -135,8 +136,7 @@ fn host_refusal(url: &str, host: &str) -> Option<&'static str> {
         Some(Host::Ipv6(address)) => is_refused(IpAddr::V6(address)).then_some(NOT_PUBLIC),
         Some(Host::Domain(name)) => {
             let name = name.trim_end_matches('.').to_lowercase();
-            let local = [".localhost", ".local", ".internal", ".lan"];
-            if name == "localhost" || local.iter().any(|end| name.ends_with(end)) {
+            if is_local_name(&name) {
                 return Some(NOT_PUBLIC);
             }
             (!same_host(url, host)).then_some(UNREADABLE)

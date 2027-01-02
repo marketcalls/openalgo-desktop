@@ -83,7 +83,7 @@ impl OwnServer {
 }
 
 /// This computer by name, or by a loopback, unspecified or own address.
-pub(super) fn is_this_computer(url: &Url) -> bool {
+pub(crate) fn is_this_computer(url: &Url) -> bool {
     base_url::host_class(url) == Some(HostClass::Loopback)
         || number_of(url).map(unwrap_v4).is_some_and(|ip| {
             ip.is_unspecified() || crate::server::addr::own_addresses_cached().contains(&ip)

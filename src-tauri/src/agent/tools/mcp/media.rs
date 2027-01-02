@@ -33,7 +33,7 @@ const NOT_OFFERED: &str = "Not shown: show_media shows only an image, video or a
 
 /// The chat a run shows media in; none for a run without one, or with no
 /// page to draw on.
-fn chat_of(ctx: &ToolCtx) -> Option<i64> {
+pub(super) fn chat_of(ctx: &ToolCtx) -> Option<i64> {
     ctx.conversation_id.filter(|_| ctx.viz.is_present())
 }
 

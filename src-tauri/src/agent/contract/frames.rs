@@ -309,6 +309,16 @@ pub enum Frame {
         #[serde(default)]
         items: Vec<Value>,
     },
+    /// A connector's own page, shown in the chat in place of the step of the
+    /// call it came with (`agent::apps`). The page is not in the frame: the
+    /// chat reads it, and what the call gave it, by their names.
+    McpApp {
+        /// Sent right after this call's end ([`Frame::of_call`]).
+        #[serde(default)]
+        tool_id: String,
+        #[serde(flatten)]
+        shown: ShownPage,
+    },
     /// Commands for the `/charts` chart, each with an `op`.
     ChartCommand {
         #[serde(default)]
@@ -386,6 +396,26 @@ pub enum Frame {
     },
 }
 
+/// A connector's page and the call it shows, as the chat names them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ShownPage {
+    /// The connector's key and its name.
+    #[serde(default)]
+    pub server: String,
+    #[serde(default)]
+    pub server_title: String,
+    #[serde(default)]
+    pub tool: String,
+    #[serde(default)]
+    pub tool_title: String,
+    /// Where the page is kept, and what the call gave it
+    /// (`agent::apps::store::Names`).
+    #[serde(default)]
+    pub page: String,
+    #[serde(default)]
+    pub call: String,
+}
+
 impl Frame {
     /// The frame, naming the call it is from when it is one that does.
     pub fn of_call(self, call_id: &str) -> Frame {
@@ -393,6 +423,10 @@ impl Frame {
             Frame::Media { tool_id, items } if tool_id.is_empty() => Frame::Media {
                 tool_id: call_id.into(),
                 items,
+            },
+            Frame::McpApp { tool_id, shown } if tool_id.is_empty() => Frame::McpApp {
+                tool_id: call_id.into(),
+                shown,
             },
             other => other,
         }
@@ -409,6 +443,7 @@ impl Frame {
             Frame::Ui { .. } => "ui",
             Frame::Viz { .. } => "viz",
             Frame::Media { .. } => "media",
+            Frame::McpApp { .. } => "mcp_app",
             Frame::ChartCommand { .. } => "chart_command",
             Frame::Confirm { .. } => "confirm",
             Frame::Notice { .. } => "notice",
@@ -595,6 +630,10 @@ mod tests {
             Frame::Media {
                 tool_id: String::new(),
                 items: vec![],
+            },
+            Frame::McpApp {
+                tool_id: String::new(),
+                shown: ShownPage::default(),
             },
             Frame::ChartCommand { commands: vec![] },
             Frame::Confirm {

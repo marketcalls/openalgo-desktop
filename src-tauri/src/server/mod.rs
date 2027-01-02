@@ -11,7 +11,7 @@
 
 pub mod addr;
 pub mod api_v1;
-mod csp;
+pub mod csp;
 pub mod envelope;
 pub mod form;
 pub mod host;

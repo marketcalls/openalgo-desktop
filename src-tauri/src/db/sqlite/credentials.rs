@@ -238,6 +238,15 @@ pub fn redirect_url(conn: &Connection, broker: &str) -> Result<Option<String>> {
         .filter(|u| !u.trim().is_empty()))
 }
 
+/// Every redirect URL saved with a broker's keys: each names a host this app
+/// answers at.
+pub fn redirect_urls(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT redirect_url FROM broker_credentials WHERE redirect_url <> ''")?;
+    let urls = stmt.query_map([], |r| r.get(0))?;
+    Ok(urls.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn delete(conn: &Connection, broker: &str) -> Result<()> {
     conn.execute(
         "DELETE FROM broker_credentials WHERE broker_id = ?1",

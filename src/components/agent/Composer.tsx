@@ -85,6 +85,7 @@ import {
 } from '@/lib/agent/attachments'
 import { subscribeComposerPrefill } from '@/lib/agent/composer'
 import { type CommandHandler, composerCommand } from '@/lib/agent/composerCommands'
+import { subscribeComposerFiles } from '@/lib/agent/composerFiles'
 import {
   DEFAULT_FOLLOW_UP,
   type FollowUp,
@@ -286,6 +287,8 @@ export function Composer({
     },
     [canSee, canReadPdf, imageRefusal, pdfRefusal]
   )
+
+  useEffect(() => subscribeComposerFiles((file) => void addFiles([file])), [addFiles])
 
   const removeAttachment = useCallback((id: string) => {
     attachmentsRef.current = attachmentsRef.current.filter((item) => item.id !== id)

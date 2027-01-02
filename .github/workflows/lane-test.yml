@@ -36,7 +36,7 @@ on:
           - windows-latest
           - macos-latest
       window:
-        description: also save files from a real window (Linux and macOS)
+        description: also the checks in a real window (files on Linux and macOS, a connector's page on all)
         type: boolean
         required: false
         default: false
@@ -116,6 +116,9 @@ jobs:
       - name: A page's file reaches the Downloads folder
         if: inputs.window && runner.os != 'Windows'
         run: scripts/ci/window_downloads.sh
+      - name: A connector's page reaches nothing of the app
+        if: inputs.window
+        run: scripts/ci/window_frame.sh
       - name: Clippy
         if: inputs.clippy
         working-directory: src-tauri

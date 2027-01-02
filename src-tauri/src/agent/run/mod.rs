@@ -573,7 +573,7 @@ async fn card_or_why_not(ctx: &ToolCtx, requirements: Vec<Requirement>, saved: b
 /// Whether a spoken yes may approve a call. A request to a connector is
 /// approved by reading the arguments it sends, which nobody reads out.
 fn may_be_spoken(asked: &Requirement) -> bool {
-    asked.tool_name != crate::agent::tools::mcp::ACTION
+    !crate::agent::tools::mcp::is_request(&asked.tool_name)
 }
 
 /// One run's stored state.

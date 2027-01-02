@@ -9,7 +9,7 @@
 //!
 //! Every rendering tier travels this way: `viz` charts and cards, `ui`
 //! markup from `render_ui`, `chart_command` for the `/charts` chart, `media`
-//! of a connector's answer.
+//! of a connector's answer and `mcp_app`, a connector's own page.
 //!
 //! The sink belongs to one run and is dropped with it; there is no
 //! registry keyed by run id to leak. It holds at most
@@ -19,8 +19,9 @@
 //!
 //! It also keeps what the answer has drawn so far: an answer shows at most
 //! [`MAX_TURN_CHARTS`] charts and, counted apart so the reads that gathered
-//! a comparison leave room for it, [`MAX_TURN_VIEWS`] `show_data` views, and
-//! one card of each read a data tool made (the web's `SnapshotCards`).
+//! a comparison leave room for it, [`MAX_TURN_VIEWS`] `show_data` views,
+//! [`MAX_TURN_APPS`] pages of connectors, and one card of each read a data
+//! tool made (the web's `SnapshotCards`).
 
 use super::frames::Frame;
 use parking_lot::Mutex;
@@ -39,6 +40,9 @@ pub const SNAPSHOT_KIND: &str = "snapshot";
 
 /// Most `show_data` views one answer draws, on screen and stored alike.
 pub const MAX_TURN_VIEWS: usize = 4;
+
+/// Most pages of connectors one answer shows, on screen and stored alike.
+pub const MAX_TURN_APPS: usize = 8;
 
 /// The kind of a `show_data` view.
 pub const DATA_VIEW_KIND: &str = "data_view";
@@ -80,6 +84,7 @@ struct Drawn {
     queue: VecDeque<Entry>,
     charts: usize,
     views: usize,
+    apps: usize,
     /// What the answer has a card of, by [`VizSink::claim_card`]'s key.
     cards: HashSet<String>,
 }
@@ -88,13 +93,14 @@ impl Drawn {
     /// Count `frame` against its cap, or refuse it once the answer has its
     /// most. A card is counted by what it is of ([`VizSink::claim_card`]).
     fn has_room_for(&mut self, frame: &Frame) -> bool {
-        let Frame::Viz { kind, .. } = frame else {
-            return true;
-        };
-        let (shown, most) = match Counted::of(kind) {
-            Counted::Chart => (&mut self.charts, MAX_TURN_CHARTS),
-            Counted::View => (&mut self.views, MAX_TURN_VIEWS),
-            Counted::Card => return true,
+        let (shown, most) = match frame {
+            Frame::McpApp { .. } => (&mut self.apps, MAX_TURN_APPS),
+            Frame::Viz { kind, .. } => match Counted::of(kind) {
+                Counted::Chart => (&mut self.charts, MAX_TURN_CHARTS),
+                Counted::View => (&mut self.views, MAX_TURN_VIEWS),
+                Counted::Card => return true,
+            },
+            _ => return true,
         };
         if *shown >= most {
             return false;
@@ -129,6 +135,13 @@ impl VizSink {
         self.0
             .as_ref()
             .is_none_or(|sink| sink.lock().charts < MAX_TURN_CHARTS)
+    }
+
+    /// Whether the answer may still show a connector's page.
+    pub fn app_room(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|sink| sink.lock().apps < MAX_TURN_APPS)
     }
 
     /// True when the answer had no card of the read `key` yet; it has one

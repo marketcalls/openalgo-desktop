@@ -226,7 +226,7 @@ async fn arguments_may_arrive_as_a_json_string_and_pass_through() {
 }
 
 #[tokio::test]
-async fn arguments_that_are_not_an_object_or_too_long_are_a_correction() {
+async fn arguments_that_are_not_an_object_are_a_correction() {
     let s = setup();
     let call = |a: Value| {
         s.call(
@@ -237,10 +237,6 @@ async fn arguments_that_are_not_an_object_or_too_long_are_a_correction() {
     };
     assert_eq!(call(json!("[1, 2]")).await.text(), "The 'arguments' argument is invalid: it must be a JSON object of argument names to values. For example {\"symbol\": \"SBIN\", \"months\": 3}, or omit it.");
     assert_eq!(call(json!("{not json")).await.text(), "The 'arguments' argument is invalid: it is not valid JSON. Pass a JSON object, for example {\"symbol\": \"SBIN\"}.");
-    assert!(call(json!({"symbol": "x".repeat(4000)}))
-        .await
-        .text()
-        .contains("they exceed 4000 characters."));
     let p = |v: Value| {
         s.call(
             "call_mcp_tool",

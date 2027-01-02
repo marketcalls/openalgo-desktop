@@ -26,6 +26,7 @@ import type { ReactElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AgentModel, agentQueryKeys, type CatalogModel } from '@/api/agent'
 import { prefillComposer, useComposerPrefill } from '@/lib/agent/composer'
+import { attachToComposer } from '@/lib/agent/composerFiles'
 import { act, fireEvent, render, renderHook, screen, userEvent } from '@/test/test-utils'
 import { Composer } from './Composer'
 
@@ -112,6 +113,24 @@ function picker(): HTMLInputElement {
 beforeEach(() => {
   models = [model()]
   catalog = [entry()]
+})
+
+describe('a file handed to the composer', () => {
+  it('is attached for the trader to see, and nothing is sent', async () => {
+    const onSend = vi.fn()
+    const { unmount } = renderComposer(
+      <Composer onSend={onSend} onStop={vi.fn()} running={false} />
+    )
+    const file = new File(['Buy 10 SBIN'], 'Message from Excalidraw.txt', { type: 'text/plain' })
+    act(() => {
+      expect(attachToComposer(file)).toBe(true)
+    })
+    expect(await screen.findByText('Message from Excalidraw.txt')).toBeInTheDocument()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(screen.getByRole('textbox')).toHaveValue('')
+    unmount()
+    expect(attachToComposer(file)).toBe(false)
+  })
 })
 
 describe('Composer prefill', () => {

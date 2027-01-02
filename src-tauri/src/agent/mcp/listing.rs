@@ -1,5 +1,6 @@
 //! The tools a server lists, sorted by what each may be used for.
 
+use super::apps;
 use super::errors::{self, McpError};
 use super::registry::{McpServerSpec, ToolUse, MAX_TOOLS};
 use serde_json::{Map, Value};
@@ -22,6 +23,9 @@ pub struct Listed {
     pub asking: ToolList,
     /// Tools the trader blocked.
     pub blocked: Vec<Tool>,
+    /// Tools the server keeps for its own page in the chat: the Agent is not
+    /// told of them and never calls one (`super::apps`).
+    pub kept: Vec<Tool>,
     /// Tools named for an order or for moving money, never offered.
     pub withheld: Vec<Tool>,
 }
@@ -39,7 +43,7 @@ impl Listed {
             ));
         };
         let (mut offered, mut asking) = (Vec::new(), Vec::new());
-        let (mut blocked, mut withheld) = (Vec::new(), Vec::new());
+        let (mut blocked, mut withheld, mut kept) = (Vec::new(), Vec::new(), Vec::new());
         let mut names = HashSet::new();
         for item in items {
             let Value::Object(tool) = item else { continue };
@@ -47,11 +51,12 @@ impl Listed {
             if !names.insert(tool_name(&tool).to_string()) {
                 continue;
             }
-            let full = offered.len() + asking.len() + blocked.len() >= MAX_TOOLS;
+            let full = offered.len() + asking.len() + blocked.len() + kept.len() >= MAX_TOOLS;
             match spec.use_of(&tool) {
                 ToolUse::Offered if !full => offered.push(tool),
                 ToolUse::Asks if !full => asking.push(tool),
                 ToolUse::Blocked if !full => blocked.push(tool),
+                ToolUse::Kept if !full => kept.push(tool),
                 ToolUse::Withheld if withheld.len() < MAX_TOOLS => withheld.push(tool),
                 _ => {}
             }
@@ -60,6 +65,7 @@ impl Listed {
             offered: Arc::new(offered),
             asking: Arc::new(asking),
             blocked,
+            kept,
             withheld,
         })
     }
@@ -67,6 +73,20 @@ impl Listed {
     /// Whether the Agent calls the tool on its own.
     pub fn offers(&self, name: &str) -> bool {
         self.offered.iter().any(|tool| tool_name(tool) == name)
+    }
+
+    /// The tool `name`, whoever may call it and whatever the trader set for
+    /// it: never one named for an order or for moving money.
+    pub fn named(&self, name: &str) -> Option<&Tool> {
+        let mut settable = self.told().chain(&self.blocked).chain(&self.kept);
+        settable.find(|tool| tool_name(tool) == name)
+    }
+
+    /// The tools the server lists for its own page, those the trader blocked
+    /// among them.
+    pub fn for_pages(&self) -> impl Iterator<Item = &Tool> {
+        let listed = self.told().chain(&self.blocked).chain(&self.kept);
+        listed.filter(|tool| apps::visibility(tool).app)
     }
 
     /// The tools the Agent is told of: those it calls on its own, then those
@@ -78,6 +98,16 @@ impl Listed {
     /// Whether the tool runs only after the trader approved the request.
     pub fn asks(&self, name: &str) -> bool {
         self.asking.iter().any(|tool| tool_name(tool) == name)
+    }
+
+    /// Whether the server keeps the tool for its own page.
+    pub fn keeps(&self, name: &str) -> bool {
+        self.kept.iter().any(|tool| tool_name(tool) == name)
+    }
+
+    /// How many tools there are that are not named for an order.
+    pub fn count(&self) -> usize {
+        self.offered.len() + self.asking.len() + self.blocked.len() + self.kept.len()
     }
 }
 

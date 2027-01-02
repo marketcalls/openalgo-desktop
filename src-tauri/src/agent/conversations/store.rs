@@ -498,6 +498,7 @@ pub fn delete_in(tx: &Connection, id: i64) -> Result<()> {
         [id],
     )?;
     crate::agent::media::store::forget_chat(tx, id)?;
+    crate::agent::apps::store::forget_chat(tx, id)?;
     inbox::store::forget_chat(tx, id)?;
     routines::store::chats::forget(tx, id)?;
     check_backs::store::forget_chat(tx, id)?;

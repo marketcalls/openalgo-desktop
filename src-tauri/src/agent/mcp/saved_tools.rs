@@ -10,7 +10,12 @@
 //! **A changed tool is shown with what it said before.** The test that finds
 //! it changed keeps the words the trader allowed beside the new ones
 //! ([`with_accepted`]), within the same bound.
+//!
+//! **A tool the connector keeps for its own page says so** ([`APP_ONLY`], the
+//! web's name): the Agent is not told of it, so its words are shown as its
+//! service's. One that comes with a page says that too ([`VIEW`]).
 
+use super::apps;
 use super::catalogue::{self, Told};
 use super::listing::{tool_name, Listed, Tool};
 use super::permissions::{self, fingerprint, saved_fingerprint, Permissions, Review};
@@ -32,6 +37,12 @@ pub const MAX_CONNECTOR_BYTES: usize = 256 * 1024;
 /// What a tool said when the trader allowed it.
 const WAS: &str = "was";
 
+/// True on a saved tool that only the connector's own page may call.
+const APP_ONLY: &str = "app_only";
+
+/// True on a saved tool whose answers come with a page of the connector's.
+const VIEW: &str = "view";
+
 /// The fields [`catalogue::told`] is saved in.
 const TOLD: [&str; 3] = ["description", SAVED_ARGUMENTS, "cut"];
 
@@ -41,14 +52,21 @@ fn head(tool: &Tool) -> Tool {
         "readOnlyHint": hint(tool, "readOnlyHint"),
         "destructiveHint": hint(tool, "destructiveHint"),
     });
-    Map::from_iter([
+    let mut head = Map::from_iter([
         ("name".to_string(), json!(tool_name(tool))),
         (
             "title".to_string(),
             json!(visible(&server_info::tool_title(tool))),
         ),
         ("annotations".to_string(), marks),
-    ])
+    ]);
+    if !apps::visibility(tool).model {
+        head.insert(APP_ONLY.into(), json!(true));
+    }
+    if apps::resource_uri(tool).is_some() {
+        head.insert(VIEW.into(), json!(true));
+    }
+    head
 }
 
 /// Takes `text` out of `room`, or answers false when it does not fit.
@@ -80,12 +98,22 @@ fn row(tool: &Tool, room: &mut usize) -> Value {
     Value::Object(row)
 }
 
+/// Whether only the connector's own page may call a saved tool.
+pub fn app_only(tool: &Tool) -> bool {
+    tool.get(APP_ONLY) == Some(&Value::Bool(true))
+}
+
+/// Whether a saved tool comes with a page of the connector's.
+pub fn has_view(tool: &Tool) -> bool {
+    tool.get(VIEW) == Some(&Value::Bool(true))
+}
+
 /// The tools a passing test listed, as they are saved. One that is never
 /// offered is only named on the page.
 pub fn rows(listed: &Listed) -> Vec<Value> {
     let mut room = MAX_CONNECTOR_BYTES;
-    let told = listed.offered.iter().chain(listed.asking.iter());
-    let told = told.chain(&listed.blocked).map(|tool| row(tool, &mut room));
+    let told = listed.told().chain(&listed.blocked).chain(&listed.kept);
+    let told = told.map(|tool| row(tool, &mut room));
     let named = listed.withheld.iter().map(|tool| Value::Object(head(tool)));
     told.chain(named).collect()
 }
@@ -101,7 +129,9 @@ fn as_allowed(before: &Tool, accepted: &str) -> Option<Tool> {
     if saved_fingerprint(kept) != Some(accepted) {
         return None;
     }
-    let fields = TOLD.into_iter().chain(["title", SAVED_FINGERPRINT]);
+    let fields = TOLD
+        .into_iter()
+        .chain(["title", APP_ONLY, SAVED_FINGERPRINT]);
     Some(
         fields
             .filter_map(|field| Some((field.to_string(), kept.get(field)?.clone())))
@@ -140,7 +170,8 @@ pub fn with_accepted(
 /// server, says of it; `permission` is what calling it does now. The
 /// desktop's own are `input_schema` and `cut` (what the Agent is told),
 /// `review` (why an Allow does not hold for it) and `was` (what it said when
-/// it was allowed).
+/// it was allowed). `app_only` and `view` are always there; the web sends
+/// each only where it is true.
 pub fn shown(connector: &Connector, tool: &Tool) -> Value {
     let spec = &connector.spec;
     let reviewed = connector.source == Source::Builtin;
@@ -155,6 +186,8 @@ pub fn shown(connector: &Connector, tool: &Tool) -> Value {
         "description": text("description"),
         "input_schema": tool.get(SAVED_ARGUMENTS),
         "cut": tool.get("cut") == Some(&Value::Bool(true)),
+        "app_only": app_only(tool),
+        "view": has_view(tool),
         "read_only_hint": hint(tool, "readOnlyHint"),
         "destructive_hint": hint(tool, "destructiveHint"),
         "group": if reads { "read" } else { "write" },

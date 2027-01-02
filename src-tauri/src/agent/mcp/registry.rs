@@ -17,7 +17,7 @@
 use super::listing::{tool_name, Tool};
 use super::permissions::{self, Permission, Permissions, Standing};
 use super::store::{AuthMethod, Row, Version};
-use super::{modules, tool_names};
+use super::{apps, modules, saved_tools, tool_names};
 use crate::agent::contract::tool::{Surface, Surfaces};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -48,6 +48,9 @@ pub enum ToolUse {
     Asks,
     /// The trader blocked it: shown on the page, never told to the Agent.
     Blocked,
+    /// Its server keeps it for its own page in the chat: shown on the
+    /// settings page, never told to the Agent ([`apps`]).
+    Kept,
     /// Its name is an order's or moves money: shown as never offered.
     Withheld,
     /// Not a plain name, or one a review keeps hidden: not even shown.
@@ -271,9 +274,10 @@ impl McpServerSpec {
             };
         }
         match self.standing(tool).permission {
+            Permission::Block => ToolUse::Blocked,
+            _ if !apps::visibility(tool).model => ToolUse::Kept,
             Permission::Allow => ToolUse::Offered,
             Permission::Ask => ToolUse::Asks,
-            Permission::Block => ToolUse::Blocked,
         }
     }
 }
@@ -320,6 +324,17 @@ pub struct Connector {
 }
 
 impl Connector {
+    /// Whether the chat shows the pages its tools come with: the trader's
+    /// switch, on until they say otherwise.
+    pub fn shows_views(&self) -> bool {
+        self.row.as_ref().is_none_or(|row| row.shows_views)
+    }
+
+    /// Whether a tool of its last passing test comes with a page.
+    pub fn has_views(&self) -> bool {
+        self.saved_tools().any(saved_tools::has_view)
+    }
+
     /// The tools of its last passing test, as they were saved.
     fn saved_tools(&self) -> impl Iterator<Item = &Tool> {
         self.row

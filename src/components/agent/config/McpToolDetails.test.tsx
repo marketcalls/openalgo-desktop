@@ -12,6 +12,7 @@ function told(overrides: Partial<McpToolText> = {}): McpToolText {
     description: 'Finds research notes.',
     input_schema: { properties: { query: QUERY }, required: ['query'] },
     cut: false,
+    app_only: false,
     ...overrides,
   }
 }
@@ -108,6 +109,17 @@ describe('what the agent is told about a tool', () => {
     const details = show({ ...told(), review: 'changed', was: told() })
     expect(details).toHaveTextContent('something about it that the agent is not given')
     expect(within(details as HTMLElement).getAllByText('Finds research notes.')).toHaveLength(1)
+  })
+
+  it('names a change of who may call it', () => {
+    const now = { ...told({ app_only: true }), review: 'changed' as const, was: told() }
+    expect(show(now)).toHaveTextContent('Its service changed who may call it.')
+  })
+
+  it("has the service's words of a tool the agent is not told of", () => {
+    const details = show(told({ app_only: true }))
+    expect(details).toHaveTextContent('What its service says about it')
+    expect(details).not.toHaveTextContent('What the agent is told')
   })
 
   it('says so when what it said before was not kept', () => {
