@@ -14,6 +14,7 @@ use crate::agent::contract::tool::Capability;
 use crate::agent::tools::testkit::Kit;
 use crate::agent::tools::{memory, watch};
 use crate::agent::unattended::clock::look;
+use crate::agent::unattended::line::TRY_AGAIN;
 use crate::agent::watches::orders::Orders;
 use crate::agent::watches::store::{self, NewWatch, Target, WatchedOrder};
 use crate::brokers::common::streaming::{FeedEvent, NormalizedTick};
@@ -203,6 +204,16 @@ impl Desk {
 
     fn orders(&self) -> &Orders {
         &self.h.ctx().agent.watches().orders
+    }
+
+    /// An answer that was due while the chat still wrote one is tried again a
+    /// while later: that while has passed.
+    fn tries_again(&self) {
+        self.h
+            .t
+            .clock
+            .advance(Duration::from_std(TRY_AGAIN).unwrap());
+        self.h.ctx().agent.unattended().ring();
     }
 
     /// Give the app's tasks the time to do what they should not.
@@ -569,6 +580,7 @@ async fn an_order_that_ends_while_its_watch_is_being_set_is_caught() {
     let chat = d.ask(None, "hi").await;
     d.update(|u| u.order_status = "cancelled".into());
     d.ask(Some(chat), "tell me when 2504 ends").await;
+    d.tries_again();
     d.asked(4).await;
     let said = d.opening(chat).await.1;
     assert!(
