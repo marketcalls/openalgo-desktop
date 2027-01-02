@@ -11,6 +11,7 @@ use super::*;
 use crate::agent::chat::approval::ALREADY_ANSWERED;
 use crate::agent::contract::model::NoModelConfigured;
 use crate::agent::conversations::store;
+use crate::agent::inbox::store::{Kind, NewItem};
 use crate::agent::inbox::{self, RAN_OUT, WROTE_PAST};
 use crate::agent::unattended::ties::Broken;
 use crate::events::bus::Lane;
@@ -503,6 +504,32 @@ async fn only_an_answer_nobody_asked_for_pings_the_trader() {
     assert_eq!(sent[0].text, "Trade 1 SBIN at market.");
     assert!(sent[0].subject.starts_with("with "), "{:?}", sent[0]);
     assert!(!sent[0].subject.contains(&key), "{:?}", sent[0]);
+}
+
+/// What the alert asks is masked as well: a bot's own words, which can hold
+/// what it has read.
+#[tokio::test]
+async fn an_alert_asks_nothing_with_a_key_in_it() {
+    let h = harness(vec![]).await;
+    let pings = Arc::new(Pings::default());
+    h.ctx().bus.subscribe(pings.clone(), Lane::BestEffort);
+    let key = ["sk", "-", "abcdefghijklmnopqrstuvwx"].concat();
+    let text = format!("May I use {} for SBIN?", key);
+    let asks = NewItem::new("trader", Kind::Question, "watch", "SBIN", &text);
+    let after = {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        inbox::open(&conn, &asks, h.ctx().now()).unwrap()
+    };
+    inbox::tell(h.ctx(), after);
+    within("the alert", async {
+        while pings.0.lock().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await;
+    let sent = pings.0.lock()[0].text.clone();
+    assert!(sent.starts_with("May I use ") && sent.ends_with(" for SBIN?"));
+    assert!(!sent.contains(&key), "{}", sent);
 }
 
 /// A connector that wants a sign-in waits until the trader has signed in.

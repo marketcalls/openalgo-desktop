@@ -362,6 +362,9 @@ struct Rows {
     fails: AtomicBool,
     due: AtomicUsize,
     book: Mutex<Option<Arc<Book>>>,
+    /// The looks that are reading it now, and the most there were at once.
+    reading: AtomicUsize,
+    at_once: AtomicUsize,
 }
 
 static ROWS: Rows = Rows {
@@ -369,6 +372,8 @@ static ROWS: Rows = Rows {
     fails: AtomicBool::new(false),
     due: AtomicUsize::new(0),
     book: Mutex::new(None),
+    reading: AtomicUsize::new(0),
+    at_once: AtomicUsize::new(0),
 };
 
 struct Broken;
@@ -393,6 +398,11 @@ impl Source for Due {
     async fn due(&self, _: &Arc<AppState>, user: &str, _: DateTime<Utc>) -> Result<Vec<Work>> {
         assert_eq!(user, "trader");
         ROWS.reads.fetch_add(1, Ordering::SeqCst);
+        let reading = ROWS.reading.fetch_add(1, Ordering::SeqCst) + 1;
+        ROWS.at_once.fetch_max(reading, Ordering::SeqCst);
+        // Long enough for another look to come in, if one could.
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        ROWS.reading.fetch_sub(1, Ordering::SeqCst);
         if ROWS.fails.load(Ordering::SeqCst) {
             return Err(AppError::Internal("locked".into()));
         }
@@ -427,6 +437,9 @@ async fn clocked(rows: usize, signed_in: bool) -> (TestCtx, Arc<Book>, impl Size
     ROWS.reads.store(0, Ordering::SeqCst);
     ROWS.fails.store(false, Ordering::SeqCst);
     ROWS.due.store(rows, Ordering::SeqCst);
+    // An app that ended while it read it never said so.
+    ROWS.reading.store(0, Ordering::SeqCst);
+    ROWS.at_once.store(0, Ordering::SeqCst);
     t.ctx.agent.unattended().set_sources(TEST_SOURCES);
     use crate::services::auth_service::AuthService;
     AuthService::setup(&t.ctx, "trader", "t@example.com", "Str0ng!Passw0rd").unwrap();
@@ -439,14 +452,15 @@ async fn clocked(rows: usize, signed_in: bool) -> (TestCtx, Arc<Book>, impl Size
     (t, book, alone)
 }
 
-/// Two looks at the same moment (a tick and a bell) start a row once, and a
-/// source that cannot be read holds up no other.
+/// Two looks at the same moment (a tick and a bell) go one after the other,
+/// so a row starts once, and a source that cannot be read holds up no other.
 #[tokio::test]
 async fn two_looks_at_once_start_what_is_due_once() {
     let (t, book, _alone) = clocked(1, true).await;
     tokio::join!(look(&t.ctx), look(&t.ctx));
     assert_eq!(*book.started.lock(), [1]);
     assert!(ROWS.reads.load(Ordering::SeqCst) >= 2);
+    assert_eq!(ROWS.at_once.load(Ordering::SeqCst), 1);
 }
 
 /// Signed out, or with the keys locked, it does not even ask what is due,
