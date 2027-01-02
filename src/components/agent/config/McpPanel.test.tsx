@@ -700,6 +700,28 @@ describe('the Configuration tab', () => {
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
+  it("switches a connector's own views off and on again", async () => {
+    const user = userEvent.setup()
+    serve([customConnector({ has_views: true })])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    const views = await screen.findByRole('switch', { name: /^Show views from .* in chat$/ })
+    expect(views).toBeChecked()
+    await user.click(views)
+    expect(api.patchMcpConnector).toHaveBeenCalledWith('acme', { show_views: false })
+    await waitFor(() => expect(views).not.toBeChecked())
+    await user.click(views)
+    await waitFor(() => expect(views).toBeChecked())
+  })
+
+  it('offers no such switch for a connector that has no view', async () => {
+    serve([customConnector()])
+    renderAt(page('custom', 'acme', 'configuration'))
+
+    await screen.findByLabelText('Name')
+    expect(screen.queryByText('Show its views in chat')).not.toBeInTheDocument()
+  })
+
   it('has nothing to set up for a module that needs no key', async () => {
     renderAt(page('module', 'nse', 'configuration'))
 
@@ -725,6 +747,13 @@ describe('what the connector code may touch', () => {
     'components/agent/config/mcpHeaders.ts',
     'components/agent/config/mcpPaste.ts',
     'components/agent/config/ConnectorLogo.tsx',
+    'components/agent/config/McpViewsSwitch.tsx',
+    'api/agentApps.ts',
+    'components/agent/mcpApps/McpAppCard.tsx',
+    'components/agent/mcpApps/McpAppDialogs.tsx',
+    'components/agent/mcpApps/McpAppReport.tsx',
+    'lib/agent/mcpApps/bridge.ts',
+    'lib/agent/mcpApps/frameHost.ts',
   ])('%s never touches browser storage or the console', (file) => {
     const source = readFileSync(join(process.cwd(), 'src', file), 'utf8')
     expect(source).not.toMatch(/\b(?:localStorage|sessionStorage|indexedDB|document\.cookie)\b/)

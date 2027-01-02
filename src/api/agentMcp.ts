@@ -27,8 +27,8 @@
  * The global switch is `mcp_enabled` on the agent settings, written through
  * `updateSettings` in `./agent`.
  *
- * Desktop: a connector's own views and its reviewed vendor modules (with
- * their logos and keys) are not here yet. One set of sign-in routes serves a
+ * Desktop: a connector's reviewed vendor modules (with their logos and keys)
+ * are not here yet. One set of sign-in routes serves a
  * connector that is saved and one being added; the trader confirms a sign-in
  * here (`finishMcpSignIn`) and not on a page of the browser; OpenAlgo
  * publishes no client document of its own.
@@ -194,6 +194,10 @@ export interface McpConnector {
   default_permission: McpPermission
   /** Tools the last test listed that read as a trading or money action. */
   unavailable_tools: McpUnavailableTool[]
+  /** A tool its last test listed ships its own view (MCP Apps). */
+  has_views: boolean
+  /** "Show its views in chat": on unless the trader switched it off. */
+  show_views: boolean
   /** Null before the first test. */
   last_test_ok: boolean | null
   /** ISO 8601, or null before the first test. */
@@ -327,6 +331,8 @@ export interface McpConnectorPatch {
   /** Switching a custom row on is refused unless `test_current`. */
   enabled?: boolean
   default_permission?: McpPermission
+  /** "Show its views in chat". */
+  show_views?: boolean
   /** Tool name to a permission, or null to put it back on the default. Tools left out keep theirs. */
   permissions?: Record<string, McpPermission | null>
   /** Desktop: `last_tested_at` of the list the permissions were chosen from; refused once another test ran. */
@@ -552,6 +558,8 @@ export function normalizeConnector(value: unknown): McpConnector | null {
     tools: normalizeTools(raw.tools),
     default_permission: permissionOrNull(raw.default_permission) ?? 'ask',
     unavailable_tools: normalizeUnavailable(raw.unavailable_tools),
+    has_views: raw.has_views === true,
+    show_views: raw.show_views !== false,
     last_test_ok: booleanOrNull(raw.last_test_ok),
     last_tested_at: textOrNull(raw.last_tested_at),
     last_test_message: textOrNull(raw.last_test_message),

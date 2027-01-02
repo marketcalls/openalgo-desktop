@@ -125,6 +125,7 @@ export class FakeMcpServer {
     if (body.enabled && row.source === 'custom' && !row.test_current)
       throw serverRefusal(409, `Test ${row.title} and see it pass before switching it on.`)
     if (body.enabled !== undefined) row.enabled = body.enabled
+    if (body.show_views !== undefined) row.show_views = body.show_views
     this.setPermissions(row, body)
     return clone(row)
   }
