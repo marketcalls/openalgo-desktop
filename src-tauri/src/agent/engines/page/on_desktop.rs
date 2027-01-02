@@ -73,7 +73,7 @@ pub async fn list(app: &Arc<AppState>, from_here: bool) -> Result<Value, Refusal
     let engines = app.agent.engines();
     let specs = engines.setting(app).specs;
     if specs.iter().any(|s| engines.known.of(s.kind).is_none()) && !engines.known.is_looking() {
-        look(app);
+        look(app, false);
     }
     let mut all = Vec::new();
     for &spec in specs {
@@ -103,9 +103,9 @@ async fn snapshot_of(app: &Arc<AppState>, spec: &'static Spec) -> Result<Value, 
 }
 
 /// Look for every engine, and tell the pages when that is done.
-fn look(app: &Arc<AppState>) {
+fn look(app: &Arc<AppState>, at_once: bool) {
     let own = app.clone();
-    app.agent.engines().begin_look(async move {
+    app.agent.engines().begin_look(at_once, async move {
         if let Err(e) = own.agent.engines().look(&own).await {
             tracing::error!("The AI engines could not be looked for: {}", e);
         }
@@ -115,7 +115,7 @@ fn look(app: &Arc<AppState>) {
 
 /// `POST /agent/api/engines/refresh`: look again.
 pub async fn check_again(app: &Arc<AppState>) -> Result<Value, Refusal> {
-    look(app);
+    look(app, false);
     Ok(success(json!({"refreshing": true}), None))
 }
 
@@ -198,7 +198,7 @@ async fn give_path(
     });
     saved.await.map_err(unreadable)?;
     app.agent.engines().known.forget();
-    look(app);
+    look(app, true);
     Ok(message)
 }
 

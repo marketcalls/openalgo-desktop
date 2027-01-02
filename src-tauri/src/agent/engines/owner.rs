@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+use tokio::time::{sleep_until, Instant};
 use tokio_util::task::AbortOnDropHandle;
 
 /// What the engines are started in: this app's own, or a test's.
@@ -37,6 +39,9 @@ impl Setting {
     }
 }
 
+/// Between the end of one look and the next somebody presses for, whoever
+/// that is: each starts the trader's shell and every engine's program.
+const PAUSE: Duration = Duration::from_secs(5);
 /// How often one look is begun again when what it was for changes meanwhile.
 const LOOKS: u32 = 3;
 
@@ -93,6 +98,8 @@ pub struct Engines {
     pub(super) testing: Arc<parking_lot::Mutex<HashSet<&'static str>>>,
     /// The page's look and its safety tests, one of each engine.
     looking: parking_lot::Mutex<Option<AbortOnDropHandle<()>>>,
+    /// When the page's last look ended.
+    looked: Arc<parking_lot::Mutex<Option<Instant>>>,
     tests: parking_lot::Mutex<HashMap<&'static str, AbortOnDropHandle<()>>>,
 }
 
@@ -151,12 +158,26 @@ impl Engines {
     }
 
     /// Look for the page, unless a look for it is under way: then it gets
-    /// what that one finds.
-    pub(super) fn begin_look(&self, look: impl Future<Output = ()> + Send + 'static) {
+    /// what that one finds. Not `at_once`, it waits until [`PAUSE`] has passed
+    /// since the last one.
+    pub(super) fn begin_look(
+        &self,
+        at_once: bool,
+        look: impl Future<Output = ()> + Send + 'static,
+    ) {
         let mut looking = self.looking.lock();
-        if !runs(looking.as_ref()) {
-            *looking = Some(AbortOnDropHandle::new(tokio::spawn(look)));
+        if runs(looking.as_ref()) {
+            return;
         }
+        let looked = self.looked.clone();
+        let last = *looked.lock();
+        *looking = Some(AbortOnDropHandle::new(tokio::spawn(async move {
+            if let Some(last) = last.filter(|_| !at_once) {
+                sleep_until(last + PAUSE).await;
+            }
+            look.await;
+            *looked.lock() = Some(Instant::now());
+        })));
     }
 
     pub(super) fn is_looking(&self) -> bool {
@@ -198,3 +219,6 @@ impl Engines {
 pub async fn start(app: &AppState) {
     app.agent.engines().programs(app).tidy().await;
 }
+
+#[cfg(test)]
+mod tests;
