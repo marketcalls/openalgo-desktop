@@ -421,6 +421,7 @@ fn a_missing_or_malformed_skill_is_skipped_and_the_rest_still_load() {
         agent_notes: "",
         reference_dirs: DEFAULT_REFERENCE_DIRS,
         reference_suffixes: DEFAULT_REFERENCE_SUFFIXES,
+        toolkits: &[],
     };
     let library = Library::from_files(
         vec![
