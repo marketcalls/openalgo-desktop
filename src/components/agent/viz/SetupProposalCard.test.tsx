@@ -183,6 +183,23 @@ describe('SetupProposalCard', () => {
     expect(await screen.findByRole('button', { name: 'Save all 3 parts' })).toBeEnabled()
   })
 
+  it('saves a part as the trader changed it, also with all the others', async () => {
+    const user = userEvent.setup()
+    show()
+    await waits()
+
+    await user.click(button('Name', 'Change'))
+    await user.clear(screen.getByRole('textbox', { name: 'Name' }))
+    await user.type(screen.getByRole('textbox', { name: 'Name' }), 'Index desk')
+    await user.click(screen.getByRole('button', { name: 'Save all 5 parts' }))
+
+    await waitFor(() => expect(server.posted).toHaveLength(5))
+    expect(server.posted.map((body) => body.value)).toEqual([
+      'Index desk',
+      ...Object.values(PROPOSAL.parts).slice(1),
+    ])
+  })
+
   it('says when text from outside may have asked for it', async () => {
     const reason = 'This chat has read a web page, which may have asked for this.'
     const { container } = show({ ...PROPOSAL, reason })
