@@ -456,16 +456,19 @@ async fn the_card_of_an_archived_bot_saves_nothing() {
 }
 
 /// Its chats are the built-in bot's once the bot is deleted, which a card of
-/// it must not change; and a chat without a card has none.
+/// it must not change, and which sets nothing up in them; and a chat without a
+/// card has none.
 #[tokio::test]
 async fn a_card_goes_with_its_bot() {
-    let new = setting_up(vec![proposes(everything()), said()]).await;
+    let new = setting_up(vec![proposes(everything()), said(), said()]).await;
     let card = new.card().await;
     let path = format!("/agent/api/bots/{}", new.bot);
     let (s, _) = new.h.json("DELETE", &path, None).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(new.save(&card, "instructions").await.0, 404);
     assert_eq!(new.card().await, Value::Null);
+    ask(&new.h, json!({"conversation_id": new.chat})).await;
+    assert!(!offered(&new.h, 2));
     let gone = New { chat: 99, ..new };
     assert_eq!(gone.h.json("GET", &gone.path(), None).await.0, 404);
 }
