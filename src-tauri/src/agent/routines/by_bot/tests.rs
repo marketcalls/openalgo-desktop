@@ -7,6 +7,7 @@ use crate::agent::bots::lasting::{has_read_outside, remember_outside};
 use crate::agent::bots::store::Owner;
 use crate::agent::bots::{self, Bot};
 use crate::agent::conversations::store::create_conversation;
+use crate::agent::reordering::samples::{READS_AS_IT_LOOKS, UNSEEN};
 use crate::agent::routines::pages::Check;
 use crate::agent::routines::schedule::from_ist;
 use crate::agent::transfer::store::mark_from_file;
@@ -748,6 +749,39 @@ async fn a_time_in_words_is_the_one_on_the_card() {
     b.t.clock.advance(Duration::minutes(20));
     let late = b.call(&soon, Some(&asked.mark)).await.err().unwrap();
     assert!(late.contains("That time has passed"), "{}", late);
+}
+
+/// What nobody would see in a text of a bot's is refused before there is a
+/// card, whatever it asks for, and the scripts that need their joiners pass.
+#[tokio::test]
+async fn a_bot_proposes_no_text_that_hides_something() {
+    let b = bench();
+    let id = b.done(create(json!({}))).await.id;
+    let changes = |values: Value| request(Action::Change, id, values);
+    // From here on the trader is asked about all of it.
+    remember_outside(&b.conn(), b.chat).unwrap();
+    let before = b.all();
+    for (hidden, code) in UNSEEN {
+        for field in ["name", "task"] {
+            let text = json!({field: format!("Buy{}one", hidden)});
+            for request in [create(text.clone()), changes(text)] {
+                assert!(b.asks(&request).await.is_none(), "{}: no card", code);
+                let refused = b.call(&request, None).await.err().unwrap();
+                let place = format!("invisible character ({} on line 1)", code);
+                assert!(refused.contains(&place), "{}", refused);
+            }
+        }
+    }
+    assert_eq!(b.all(), before);
+    for text in READS_AS_IT_LOOKS {
+        for request in [
+            create(json!({"task": text})),
+            changes(json!({"task": text})),
+        ] {
+            let asked = b.asks(&request).await.expect("the trader is asked");
+            assert_eq!(asked.card.args["task"], text);
+        }
+    }
 }
 
 /// A card shows all of what a bot wrote, and a key in it is not kept.

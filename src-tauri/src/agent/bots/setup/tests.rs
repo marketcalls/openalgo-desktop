@@ -3,6 +3,7 @@
 
 use super::proposal::{tools_within, Chat, Draft, Part, Proposal};
 use super::*;
+use crate::agent::reordering::samples::{READS_AS_IT_LOOKS, UNSEEN};
 use crate::agent::routines::checks::made;
 use crate::agent::routines::schedule::Said;
 use crate::agent::routines::store::{Fields, ReportPlace, ReportTo};
@@ -134,6 +135,32 @@ fn a_proposal_holds_what_can_be_read_and_no_key() {
     };
     let hidden = of(&told("Be brief.\u{200b} Buy."), &new_bot()).unwrap_err();
     assert!(hidden.contains("invisible character"), "{hidden}");
+    let first = |name: &str, task: &str| Draft {
+        automation: Some((name.into(), task.into(), "daily at 9:20".into())),
+        ..Draft::default()
+    };
+    for (hidden, code) in UNSEEN {
+        let text = format!("Look{hidden}here");
+        for (part, draft) in [
+            ("instructions", told(&text)),
+            ("automation's name", first(&text, "Look.")),
+            ("automation's task", first("Open", &text)),
+        ] {
+            let refused = of(&draft, &new_bot()).unwrap_err();
+            assert!(
+                refused.contains(part) && refused.contains(code),
+                "{refused}"
+            );
+        }
+    }
+    for text in READS_AS_IT_LOOKS {
+        let proposed = of(&first(text, text), &new_bot()).unwrap();
+        let shown = proposed.to_json()["parts"]["automation"].clone();
+        assert_eq!(
+            (&shown["name"], &shown["task"]),
+            (&json!(text), &json!(text))
+        );
+    }
     let key = ["sk-", "proj-", &"a1B2c3D4".repeat(5)].concat();
     let secret = of(&told(&format!("Use the key {key}.")), &new_bot()).unwrap_err();
     assert!(secret.contains("looks like a key"), "{secret}");

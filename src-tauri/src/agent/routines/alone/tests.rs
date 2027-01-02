@@ -5,6 +5,7 @@
 use super::*;
 use crate::agent::bots::{self as agent_bots, store::Owner, Bot};
 use crate::agent::chat::tests::{harness, Harness};
+use crate::agent::reordering::samples::{READS_AS_IT_LOOKS, UNSEEN};
 use crate::agent::routines::checks::{self, asked, on_the_page};
 use crate::agent::routines::store::Fields;
 use crate::agent::routines::{changes, service};
@@ -270,6 +271,133 @@ async fn a_yes_holds_for_the_automation_the_trader_saw() {
     let (s, v) = sends(&h, "PATCH", &path, yes(&v["data"][0]["updated_at"])).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     assert!(on(&h, id));
+}
+
+/// The dialog's text and the save's judgement are one: whatever nobody would
+/// see is written out there and refused here, with the same words.
+#[tokio::test]
+async fn a_text_that_hides_something_does_not_get_it() {
+    let h = harness(vec![]).await;
+    let reads = |body: Value| sends(&h, "POST", "/agent/api/routines/texts", body);
+    let offers = json!({"trading_enabled": true});
+    for (hidden, code) in UNSEEN {
+        let text = format!("Buy\none{}now", hidden);
+        for (field, line) in [("name", 1), ("task", 2)] {
+            // A name is one line: a line end in it becomes a space.
+            if (field, code) == ("name", "U+2028") {
+                continue;
+            }
+            let place = format!("U+{} on line {}", &code[2..], line);
+            let (s, v) = sends(&h, "POST", PATH, whole(json!({field: text}))).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+            let why = v["message"].as_str().unwrap();
+            assert!(why.contains(&place) && why.contains(field), "{}", why);
+
+            // As one that was stored before, and runs on with its orders on a card.
+            let id = made(&h, whole(json!({field: text, "options": offers}))).await;
+            let mut body = json!({"id": id, "name": "Open", "task": "Buy one at the open."});
+            body[field] = json!(text);
+            let (_, read) = reads(body).await;
+            assert_eq!(read["data"]["refused"], why);
+            let shown = read["data"][field].as_str().unwrap();
+            assert!(shown.contains(&format!("<{}>now", code)), "{}", shown);
+            let path = format!("/agent/api/routines/{}", id);
+            let yes = json!({
+                "options": {"trading_enabled": true, "may_trade": true},
+                "confirms_trading_alone": true, "as_of": stored(&h, id).version(),
+            });
+            let (s, v) = sends(&h, "PATCH", &path, yes).await;
+            assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+            assert_eq!(v["message"], why);
+            assert!(!on(&h, id));
+            let (s, _) = sends(&h, "PATCH", &path, json!({"enabled": false})).await;
+            assert_eq!(s, StatusCode::OK, "it is changed as before");
+            let (s, _) = sends(&h, "DELETE", &path, json!({})).await;
+            assert_eq!(s, StatusCode::OK);
+        }
+    }
+}
+
+/// While it is on, a text of the page that hides something is not taken, and
+/// the words of its searches count as well.
+#[tokio::test]
+async fn one_that_trades_on_its_own_is_given_no_text_that_hides_something() {
+    let h = harness(vec![]).await;
+    let id = made(&h, whole(json!({}))).await;
+    let path = format!("/agent/api/routines/{}", id);
+    for field in ["name", "task"] {
+        let (s, v) = sends(&h, "PATCH", &path, json!({field: "Sell\u{202e} all"})).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+        assert!(v["message"].as_str().unwrap().contains("U+202E on line 1"));
+    }
+    assert!(on(&h, id));
+    assert_eq!(stored(&h, id).fields.task, "Buy one at the open.");
+
+    let id = made(&h, whole(json!({"options": {"trading_enabled": true}}))).await;
+    let path = format!("/agent/api/routines/{}", id);
+    let sql = "UPDATE ag_routine SET search_words = 'nifty' || char(8203) WHERE id = ?1";
+    let conn = h.ctx().sqlite.conn().unwrap();
+    conn.execute(sql, [id]).unwrap();
+    drop(conn);
+    let mut yes = json!({
+        "options": {"trading_enabled": true, "may_trade": true},
+        "confirms_trading_alone": true, "as_of": stored(&h, id).version(),
+    });
+    let (s, v) = sends(&h, "PATCH", &path, yes.clone()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+    let why = v["message"].as_str().unwrap();
+    assert!(
+        why.contains("search the web") && why.contains("U+200B on line 1"),
+        "{}",
+        why
+    );
+    let as_it_was = json!({"id": id, "name": "Open", "task": "Buy one at the open."});
+    let (_, v) = sends(&h, "POST", "/agent/api/routines/texts", as_it_was).await;
+    assert_eq!(v["data"]["refused"], why);
+    // As the sentence says: another task takes their place.
+    yes["task"] = json!("Buy one SBIN at the open.");
+    let (s, v) = sends(&h, "PATCH", &path, yes).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert!(on(&h, id));
+}
+
+/// A script that needs its joiners is no hidden text, and neither is an emoji.
+#[tokio::test]
+async fn a_text_in_any_script_gets_it_untouched() {
+    let h = harness(vec![]).await;
+    for text in READS_AS_IT_LOOKS {
+        let id = made(&h, whole(json!({"name": text, "task": text}))).await;
+        assert!(on(&h, id), "{}", text);
+        let fields = stored(&h, id).fields;
+        assert_eq!((fields.name.as_str(), fields.task.as_str()), (text, text));
+        let body = json!({"id": null, "name": text, "task": text});
+        let (_, v) = sends(&h, "POST", "/agent/api/routines/texts", body).await;
+        assert_eq!(
+            v["data"],
+            json!({"name": text, "task": text, "refused": null})
+        );
+    }
+}
+
+/// The dialog reads the texts of the trader's own automations, and says what
+/// a save would say of one that cannot be stored.
+#[tokio::test]
+async fn the_dialog_reads_no_text_that_a_save_would_not_take() {
+    let h = harness(vec![]).await;
+    let reads = |body: Value| sends(&h, "POST", "/agent/api/routines/texts", body);
+    for id in [json!(99), json!("1")] {
+        let (s, _) = reads(json!({"id": id, "name": "Open", "task": "Buy."})).await;
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    }
+    let long = json!({"id": null, "name": "Open", "task": "a".repeat(2001)});
+    for (body, says) in [
+        (long, "at most 2000 characters"),
+        (json!({"name": "Open", "task": "  "}), "needs a task"),
+    ] {
+        let (s, v) = reads(body).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+        assert!(v["message"].as_str().unwrap().contains(says), "{}", v);
+    }
 }
 
 /// A change of its bot by anyone but the page, a model that is deleted

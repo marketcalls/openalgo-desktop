@@ -5228,6 +5228,48 @@ Feature: The Agent and the chart Assistant
     Then the order is not sent again, and the run ends
     And the run and its report say that the order may be at the broker, and to check the order book
 
+  # Source: src-tauri/src/agent/routines/checks.rs
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "a_text_that_hides_something_does_not_get_it"
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "one_that_trades_on_its_own_is_given_no_text_that_hides_something"
+  # Test: src/components/agent/automations/TradesAlone.test.tsx "shows a text that hides something as the server writes it out, and takes no yes to it"
+  @FR-AI-345
+  Scenario: The task holds a character that nobody sees
+    Given an automation whose task holds U+202E on its second line
+    When the trader switches on "May trade on its own"
+    Then the dialog shows "<U+202E>" at its place in the task
+    And it says that the task holds an invisible character, U+202E on line 2, and how to take it out
+    And it takes no yes, and a save that asks for the switch is refused with the same words
+
+  # Source: src-tauri/src/agent/reordering.rs
+  # Test: src-tauri/src/agent/routines/alone/tests.rs "a_text_in_any_script_gets_it_untouched"
+  @FR-AI-345
+  Scenario Outline: The task is written in a script that needs its joiners
+    Given an automation with a task in <writing>
+    When the trader lets it trade on its own
+    Then it trades on its own, and its task is stored as it was written
+
+    Examples:
+      | writing         |
+      | Hindi           |
+      | Malayalam       |
+      | Urdu            |
+      | words and emojis |
+
+  # Source: src-tauri/src/agent/routines/by_bot/mod.rs
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "a_bot_proposes_no_text_that_hides_something"
+  # Test: src-tauri/src/agent/bots/setup/tests.rs "a_proposal_holds_what_can_be_read_and_no_key"
+  # Test: src-tauri/src/agent/transfer/tests/automations.rs "what_cannot_be_seen_is_in_no_task_of_a_file"
+  @FR-AI-345
+  Scenario Outline: Somebody else brings a text that hides something
+    When <source> brings an automation whose task holds a character nobody sees
+    Then <result>
+
+    Examples:
+      | source                | result                                                             |
+      | a bot in a chat       | there is no card, and the bot is told which character it has to leave out |
+      | a bot's setup card    | there is no card, and the bot is told which character it has to leave out |
+      | an imported file      | the character is taken out, and the review shows the task as it is stored |
+
   # Source: src-tauri/src/agent/routines/running.rs
   # Test: src-tauri/src/agent/routines/running/tests.rs "after_a_stop_the_newest_time_runs_once_and_one_too_late_is_missed"
   # Test: src-tauri/src/agent/chat/tests/routines.rs "nothing_runs_while_nobody_is_signed_in"

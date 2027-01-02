@@ -141,7 +141,7 @@ impl Alone {
     ) -> Option<Alone> {
         let late = now - due;
         let on_time = late >= Duration::zero() && late <= ON_TIME;
-        (is_on(routine) && source == Source::Schedule && on_time).then(|| Alone {
+        (is_on(routine) && source == Source::Schedule && on_time).then_some(Alone {
             run,
             routine: routine.id,
             bot: routine.owner.bot,

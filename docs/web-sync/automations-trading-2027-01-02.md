@@ -11,7 +11,7 @@ The one way an order of the Agent's is placed with nobody asked. Carried from
 ## The same as the web
 
 - Off as shipped. The trader turns it on for one automation, on the Automations
-  page, after a dialog.
+  page.
 - Only a run of the automation's own schedule, at most 5 minutes late. At most
   10 order calls, each with all its arguments, order tools only. The run has no
   skills.
@@ -37,8 +37,12 @@ The one way an order of the Agent's is placed with nobody asked. Carried from
   bot changed meanwhile is not switched on.
 - A setup card, an import into the bot, and the deletion of the bot's model turn
   the switch off, as a change of the task from a chat does.
-- The dialog shows the whole task, the most order calls in a day, and which
+- A dialog asks before the switch goes on. It shows the whole task, the most order calls in a day, and which
   order limits are set.
+- A name, a task or search words with a character nobody sees, or one that turns
+  the text around it, does not get the switch. The server judges, by the one
+  list the desktop has for scripts and flows (`src-tauri/src/agent/reordering.rs`),
+  and the dialog shows what it found.
 
 ## Different
 
@@ -49,6 +53,14 @@ The one way an order of the Agent's is placed with nobody asked. Carried from
 - The last run of a one-time automation, or of one with a number of runs, trades
   as the others do. On the web the clock has switched it off by then, which
   counts as a pause.
+
+## For the web
+
+The web looks for such characters in an automation's code only, and only for
+those that change the reading order (`routine_code.py`). Its cards to resume or
+delete a routine and the editor with the switch "May trade on its own" show the
+name and the task as they are stored, so a task a bot wrote can hold a part that
+the trader does not see and says yes to.
 
 ## Not there, as on the web
 

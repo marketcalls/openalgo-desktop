@@ -402,6 +402,38 @@ pub async fn preview(app: &Arc<AppState>, values: Map<String, Value>) -> Answer 
     )
 }
 
+/// `POST /agent/api/routines/texts` `{id, name, task}`, with `id` null for a
+/// new one: what the trader reads in the dialog that lets it trade on its own,
+/// and `refused`, why it cannot. One judgement: a save makes the same
+/// ([`checks::reading`]).
+pub async fn read_texts(app: &Arc<AppState>, user: &str, values: Map<String, Value>) -> Answer {
+    let user = user.to_string();
+    let read = app.blocking(move |ctx| {
+        let stored = match values.get("id").filter(|id| !id.is_null()) {
+            None => None,
+            Some(id) => {
+                let conn = ctx.sqlite.conn()?;
+                let routine = id.as_i64().map(|id| store::get(&conn, id, &user));
+                match routine.transpose()?.flatten() {
+                    Some(routine) => Some(routine),
+                    None => return Ok(Err(not_found())),
+                }
+            }
+        };
+        let asked = Asked {
+            values,
+            words: None,
+            to: None,
+            page: None,
+        };
+        Ok(checks::reading(stored.as_ref(), &asked).map_err(Refusal::bad_request))
+    });
+    let read = read
+        .await
+        .map_err(failed("Could not read the task. Try again."))??;
+    success(json!({"name": read.name, "task": read.task, "refused": read.refused}))
+}
+
 /// `GET /agent/api/bots/{ref}/routines/calendar?start&days`.
 pub async fn calendar(
     app: &Arc<AppState>,

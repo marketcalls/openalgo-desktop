@@ -182,6 +182,40 @@ pub fn refuse(field: &str, text: &str) -> Result<(), ToolOutcome> {
     }
 }
 
+/// What the tests of a text that a trader approves give it.
+#[cfg(test)]
+pub mod samples {
+    /// One of each kind of character that nobody sees (the tests below have
+    /// the whole list): a mark that turns text around, a
+    /// zero-width space, a line end that shows none, a tag, a selector of letter
+    /// forms, a second one after an emoji, the joiner of graphemes, the empty
+    /// letters of Korean, the empty Braille pattern, and a joiner with no work.
+    pub const UNSEEN: [(&str, &str); 14] = [
+        ("\u{202E}", "U+202E"),
+        ("\u{200B}", "U+200B"),
+        ("\u{2028}", "U+2028"),
+        ("\u{E0041}", "U+E0041"),
+        ("\u{E0100}", "U+E0100"),
+        ("\u{E01EF}", "U+E01EF"),
+        ("\u{26A0}\u{FE0F}\u{FE0F}", "U+FE0F"),
+        ("\u{34F}", "U+034F"),
+        ("\u{115F}", "U+115F"),
+        ("\u{1160}", "U+1160"),
+        ("\u{3164}", "U+3164"),
+        ("\u{FFA0}", "U+FFA0"),
+        ("\u{2800}", "U+2800"),
+        ("\u{200D}", "U+200D"),
+    ];
+
+    /// Hindi, Malayalam and Urdu with the joiners they need, and emojis.
+    pub const READS_AS_IT_LOOKS: [&str; 4] = [
+        "\u{0930}\u{094D}\u{200D}\u{092F} \u{0928}\u{093F}\u{092B}\u{094D}\u{091F}\u{0940}",
+        "\u{0D28}\u{0D4D}\u{200D} \u{0D35}\u{0D3E}\u{0D19}\u{0D4D}\u{0D19}\u{0D41}\u{0D15}",
+        "\u{06A9}\u{06CC}\u{200C}\u{06C1} \u{062E}\u{0631}\u{06CC}\u{062F}\u{06CC}\u{06BA}",
+        "\u{26A0}\u{FE0F} buy 1\u{FE0F}\u{20E3} \u{1F468}\u{200D}\u{1F4BB}",
+    ];
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

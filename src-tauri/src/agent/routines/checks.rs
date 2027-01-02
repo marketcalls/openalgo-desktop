@@ -9,7 +9,10 @@
 //! SECURITY: **trading on its own** ([`super::alone`]) is turned on by the
 //! trader, on the Automations page, and by nobody else: only what came through
 //! [`Asked::on_page`] may name it, with a word that the page's dialog was
-//! answered. Whoever else changes what the automation does turns it off.
+//! answered. Whoever else changes what the automation does turns it off. Nobody
+//! reads what such a one is about to do, so its texts have to read as they
+//! look ([`reads_as_it_looks`]), and the dialog shows them as this file judges
+//! them ([`reading`]).
 
 use super::limits;
 use super::pages::Check;
@@ -18,6 +21,7 @@ use super::store::{Fields, Options, ReportPlace, ReportTo, Routine, Trigger};
 use super::triggers::WaitsFor;
 use crate::agent::also_send::SendTo;
 use crate::agent::bots::memory::text::mask;
+use crate::agent::reordering::{first, visible};
 use crate::agent::tools::websearch::watched;
 use crate::error::Result;
 use crate::state::AppState;
@@ -272,8 +276,8 @@ fn put_trigger(
     Ok(())
 }
 
-/// Put what is asked for into `fields`.
-fn put(fields: &mut Fields, asked: &Asked, of: Made, now: DateTime<Utc>) -> Said<()> {
+/// Put the name and the task that are asked for into `fields`.
+fn put_texts(fields: &mut Fields, asked: &Asked) -> Said<()> {
     let values = &asked.values;
     if values.contains_key("name") {
         let name = text(values.get("name"), "name", NAME_CHARS)?;
@@ -288,6 +292,56 @@ fn put(fields: &mut Fields, asked: &Asked, of: Made, now: DateTime<Utc>) -> Said
             fields.task = task;
         }
     }
+    Ok(())
+}
+
+/// Refuse what holds a character nobody sees, for one that trades on its own:
+/// the trader says yes to what they read, once, for every run.
+fn reads_as_it_looks(fields: &Fields) -> Said<()> {
+    for (what, text) in [("name", &fields.name), ("task", &fields.task)] {
+        if let Some(place) = first(text) {
+            return Err(format!(
+                "The {} of this automation holds an invisible character ({}), so it may say something else than you read, and it cannot trade on its own. Delete that character, or type the {} again.",
+                what, place, what
+            ));
+        }
+    }
+    match first(&fields.search_words) {
+        None => Ok(()),
+        Some(place) => Err(format!(
+            "The words this automation may search the web with hold an invisible character ({}), so it cannot trade on its own. Write its task in other words: they then take the place of those.",
+            place
+        )),
+    }
+}
+
+/// The texts of an automation as the trader reads them before it may trade on
+/// its own.
+#[derive(Debug)]
+pub struct Reading {
+    /// As they would be stored, each character nobody sees written out.
+    pub name: String,
+    pub task: String,
+    /// Why it cannot trade on its own with them.
+    pub refused: Option<String>,
+}
+
+/// The texts on the page, read as a save would read them. `stored` is the
+/// automation they are of, unless it is a new one.
+pub fn reading(stored: Option<&Routine>, asked: &Asked) -> Said<Reading> {
+    let mut fields = stored.map_or_else(blank, |routine| routine.fields.clone());
+    put_texts(&mut fields, asked)?;
+    Ok(Reading {
+        name: visible(&fields.name),
+        task: visible(&fields.task),
+        refused: reads_as_it_looks(&fields).err(),
+    })
+}
+
+/// Put what is asked for into `fields`.
+fn put(fields: &mut Fields, asked: &Asked, of: Made, now: DateTime<Utc>) -> Said<()> {
+    let values = &asked.values;
+    put_texts(fields, asked)?;
     put_trigger(fields, of.trigger, values, now)?;
     if let Some(check) = values.get("check").filter(|raw| !raw.is_null()) {
         if !of.watches {
@@ -311,16 +365,10 @@ fn put(fields: &mut Fields, asked: &Asked, of: Made, now: DateTime<Utc>) -> Said
     Ok(())
 }
 
-/// A new automation as it is asked for. It may search the web and offers no
-/// orders unless the request says otherwise.
-pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
-    let values = &asked.values;
-    let trigger = trigger_of(values)?;
-    let watches = watches(values)?.unwrap_or(false);
-    if watches && trigger != Trigger::Schedule {
-        return Err(ON_A_SCHEDULE.into());
-    }
-    let mut fields = Fields {
+/// One of which nothing is said yet: it may search the web and offers no
+/// orders.
+fn blank() -> Fields {
+    Fields {
         name: String::new(),
         task: String::new(),
         search_words: String::new(),
@@ -336,7 +384,18 @@ pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
             to: SendTo::default(),
         },
         ai_runs_per_day: limits::USUAL,
-    };
+    }
+}
+
+/// A new automation as it is asked for.
+pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
+    let values = &asked.values;
+    let trigger = trigger_of(values)?;
+    let watches = watches(values)?.unwrap_or(false);
+    if watches && trigger != Trigger::Schedule {
+        return Err(ON_A_SCHEDULE.into());
+    }
+    let mut fields = blank();
     put(&mut fields, asked, Made { trigger, watches }, now)?;
     text(values.get("name"), "name", NAME_CHARS)?;
     text(values.get("task"), "task", TASK_CHARS)?;
@@ -351,6 +410,9 @@ pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
     }
     if watches && fields.check.is_none() {
         Check::checked(&Value::Null, None)?;
+    }
+    if fields.options.may_trade {
+        reads_as_it_looks(&fields)?;
     }
     Ok((trigger, fields))
 }
@@ -380,7 +442,17 @@ pub fn changed(stored: &Routine, asked: &Asked, now: DateTime<Utc>) -> Said<Fiel
     if asked.page.is_none() && does_another(&stored.fields, &fields) {
         fields.options.may_trade = false;
     }
+    // Only where the switch or a text is new: pausing one always works.
+    if fields.options.may_trade && !(stored.fields.options.may_trade && same_texts(stored, &fields))
+    {
+        reads_as_it_looks(&fields)?;
+    }
     Ok(fields)
+}
+
+fn same_texts(stored: &Routine, after: &Fields) -> bool {
+    let texts = |of: &Fields| (of.name.clone(), of.task.clone(), of.search_words.clone());
+    texts(&stored.fields) == texts(after)
 }
 
 /// Whether the dialog the trader said yes to showed the automation as it is

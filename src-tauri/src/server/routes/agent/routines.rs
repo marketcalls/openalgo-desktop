@@ -49,6 +49,9 @@ pub fn table() -> Vec<RouteSpec> {
         spec("/agent/api/routines/preview", Method::POST, || {
             post(preview).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
+        spec("/agent/api/routines/texts", Method::POST, || {
+            post(texts).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        }),
         spec("/agent/api/routines/{id}", Method::PATCH, || {
             patch(update).layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         }),
@@ -132,6 +135,12 @@ pub async fn preview(
     AgentBody(body): AgentBody,
 ) -> Response {
     answer(service::preview(&ctx, body).await, StatusCode::OK)
+}
+
+/// `POST routines/texts` `{id, name, task}`.
+pub async fn texts(State(ctx): Ctx, Caller(c): ApiCaller, AgentBody(body): AgentBody) -> Response {
+    let read = service::read_texts(&ctx, &c.user, body).await;
+    answer(read, StatusCode::OK)
 }
 
 /// `PATCH routines/{id}`.

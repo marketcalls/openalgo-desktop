@@ -4,6 +4,7 @@
 use super::*;
 use crate::agent::also_send::{SendTo, SetWith};
 use crate::agent::bots::lasting::{has_read_outside, Asker, Why};
+use crate::agent::reordering::{first, samples::UNSEEN};
 use crate::agent::routines::checks::asked;
 use crate::agent::routines::pages::Check;
 use crate::agent::routines::store::{self as routines, ReportPlace, ReportTo, Routine, Trigger};
@@ -216,6 +217,26 @@ async fn the_review_names_each_with_its_task_and_its_time() {
     assert_eq!(bot["counts"]["routines"], json!({"added": 3, "skipped": 0}));
     assert_eq!(bot["counts"]["watches"], json!({"added": 1, "skipped": 0}));
     assert_eq!(review["nothing_new"], false);
+}
+
+/// What nobody would see is taken out of a file's automation: its writer is
+/// not there to write it again, and the trader reads in the review what is
+/// stored.
+#[tokio::test]
+async fn what_cannot_be_seen_is_in_no_task_of_a_file() {
+    for (hidden, code) in UNSEEN {
+        let h = desk().await;
+        let text = format!("Look at{} NIFTY.", hidden);
+        let file = with(json!([one(json!({"name": text, "task": text}))]), json!([]));
+        let review = reviewed(&h, &file, &json!({})).await;
+        let shown = review["bots"][0]["automations"][0].clone();
+        imported(&h, &file, &json!({})).await;
+        let fields = routines_of(&h, &newest_bot(&h)).remove(0).fields;
+        assert_eq!(shown["name"], fields.name, "{}", code);
+        assert_eq!(shown["task"], fields.task, "{}", code);
+        assert_eq!((first(&fields.name), first(&fields.task)), (None, None));
+        assert!(fields.task.starts_with("Look at"), "{}", fields.task);
+    }
 }
 
 /// One whose time passed, or that runs code, is left out by name; the others
