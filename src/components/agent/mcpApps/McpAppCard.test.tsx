@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentMcpApp } from '@/api/agent'
 import type { ViewPage } from '@/api/agentApps'
+import { mcpQueryKeys } from '@/api/agentMcp'
 import { readAttachment } from '@/lib/agent/attachments'
 import { subscribeComposerFiles } from '@/lib/agent/composerFiles'
 import type { AppCall } from '@/lib/agent/mcpApps/bridge'
@@ -430,6 +431,27 @@ describe('a connector view card', () => {
     expect(screen.getByRole('button', { name: 'Full screen' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Open again' })).toBeNull()
     expect(api.getViewPage).not.toHaveBeenCalled()
+  })
+
+  it('waits with a page read before until it knows that its connector still shows views', async () => {
+    api.getViewPage.mockResolvedValue(viewPage)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const first = card(client)
+    await drawn()
+    first.unmount()
+
+    client.removeQueries({ queryKey: mcpQueryKeys.list() })
+    let answer = (_list: unknown) => {}
+    api.getMcpConnectors.mockReturnValue(
+      new Promise((done) => {
+        answer = done
+      })
+    )
+    const { container } = card(client)
+    expect(container.querySelector('iframe')).toBeNull()
+    answer({ servers: [] })
+    expect(await screen.findByText(/no longer set up/)).toBeInTheDocument()
+    expect(container.querySelector('iframe')).toBeNull()
   })
 
   it('never brings a button of the chat under a click that was meant for it', async () => {

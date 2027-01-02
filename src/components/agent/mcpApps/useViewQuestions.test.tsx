@@ -1,5 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { watchStrayPresses } from '@/lib/agent/mcpApps/strayPress'
 import { AskToolDialog, OpenLinkDialog, SETTLE_MS } from './McpAppDialogs'
 import { useViewQuestions } from './useViewQuestions'
 
@@ -63,6 +64,28 @@ describe("a view's questions", () => {
     ['a link after a link', link, 'Open link', link, 'Open link', 'Cancel'],
     ['a call after a link', link, 'Open link', ask, 'Allow once', 'Decline'],
   ] as const
+
+  it('leave nothing for the second click of an answer: it presses no button below', () => {
+    const stop = watchStrayPresses()
+    const approved = vi.fn()
+    render(
+      <>
+        <button type="button" onClick={approved}>
+          Approve
+        </button>
+        <View />
+      </>
+    )
+    const approve = screen.getByRole('button', { name: 'Approve' })
+    act(() => void ask('one'))
+    settle()
+    act(() => button('Allow once').click())
+    for (const name of ['pointerdown', 'click']) {
+      approve.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true, detail: 1 }))
+    }
+    expect(approved).not.toHaveBeenCalled()
+    stop()
+  })
 
   it.each(CASES)(
     'start anew for %s that comes in the same moment',

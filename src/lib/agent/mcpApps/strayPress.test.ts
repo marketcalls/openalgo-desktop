@@ -145,9 +145,27 @@ describe('a press meant for a view', () => {
     expect(counted).toBeGreaterThan(70)
   })
 
+  it('is seen in the view again after one was lost', () => {
+    pressInView()
+    moves()
+    press(approve)
+    vi.advanceTimersByTime(5_000)
+    press(approve)
+    expect(approved).toHaveBeenCalledOnce()
+    pressInView()
+    moves()
+    press(approve)
+    vi.advanceTimersByTime(5_000)
+    pressInView()
+    moves()
+    press(approve)
+    expect(approved).toHaveBeenCalledOnce()
+  })
+
   it('never stops the keyboard, and nothing once no view is shown', () => {
     pressInView()
     moves()
+    press(approve)
     approve.click()
     expect(approved).toHaveBeenCalledOnce()
     stop()
