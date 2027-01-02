@@ -59,9 +59,10 @@ pub const BUILTIN_STAYS: &str = "The built-in bot answers every chat without a b
 /// The toolkits no bot is set up with: `orders` follows its trading switch,
 /// `skills` and `skill_card` which skills are on for it and which are not,
 /// `show_data` draws only what the answer's own reads returned, `sdk_guide`
-/// reads a guide of OpenAlgo's own that every bot's prompt names, `usage` reads
-/// only the usage ledger's totals, `settings_card` names a switch that is off,
-/// and `bot_setup` is there only in the chat a new bot sets itself up in.
+/// reads a guide of OpenAlgo's own that every bot's prompt names (a prompt
+/// without the tool holds the whole guide), `usage` reads only the usage
+/// ledger's totals, `settings_card` names a switch that is off, and `bot_setup`
+/// is there only in the chat a new bot sets itself up in.
 const NOT_CHOSEN: &[&str] = &[
     "orders",
     "skills",
@@ -166,6 +167,7 @@ impl Bot {
                 all.extend(unlisted());
                 all
             }),
+            withheld: &[],
             connectors: self.connectors.as_ref().map(set),
             sandbox_only: sandbox_only || self.sandbox,
             skills: RunSkills::default(),

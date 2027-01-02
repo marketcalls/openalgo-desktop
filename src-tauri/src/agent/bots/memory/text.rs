@@ -1,6 +1,7 @@
 //! The text a memory and a learned skill are made of: secrets masked, one
 //! line kept one line, and a phrase found as whole words.
 
+use crate::agent::prompts::untrusted::ENTITIES;
 use crate::agent::redact::redact_secrets;
 use crate::agent::tools::service::py_repr;
 use regex::{Regex, RegexBuilder};
@@ -67,16 +68,6 @@ pub fn first_chars(text: &str, n: usize) -> &str {
         .nth(n)
         .map_or(text, |(at, _)| &text[..at])
 }
-
-/// How a result's `<tool_result>` block writes what would end an attribute
-/// (`prompts::untrusted::escape_attribute`).
-const ENTITIES: [(&str, char); 5] = [
-    ("&amp;", '&'),
-    ("&lt;", '<'),
-    ("&gt;", '>'),
-    ("&quot;", '"'),
-    ("&#39;", '\''),
-];
 
 /// `text` with every escape of a JSON text, and of a block's attributes,
 /// read once; none when it has none. No JSON is parsed, so it does not matter

@@ -39,7 +39,7 @@ impl Live {
     }
 }
 
-pub(super) fn sbin() -> Reply {
+pub(crate) fn sbin() -> Reply {
     Reply::Calls(vec![(
         "c9",
         "place_order",
@@ -64,7 +64,7 @@ pub(super) async fn change(h: &Harness, bot: impl std::fmt::Display, fields: Val
 }
 
 /// Ask, and read the whole answer; the chat and its frames.
-async fn ask(h: &Harness, mut body: Value) -> (i64, Vec<Value>) {
+pub(super) async fn ask(h: &Harness, mut body: Value) -> (i64, Vec<Value>) {
     body["message"] = json!("buy 1 SBIN");
     body["trading_enabled"] = json!(true);
     let (s, f, raw) = h.chat("/agent/api/chat/stream", body).await;

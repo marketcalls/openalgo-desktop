@@ -1,5 +1,5 @@
 {
-  "_comment": "Captured from the web's services/agent/prompts.py by scripts/agent/capture_web_prompts.py --ahead. Regenerate only from the web.",
+  "_comment": "Captured from the web's services/agent/prompts.py by scripts/agent/capture_web_prompts.py. Regenerate only from the web.",
   "web_commit": "59a10bb48",
   "now": "2026-11-19T15:30:00+05:30",
   "approval": "RIGHT NOW\n- Current date and time when the operator answered the approval: Thursday, 2026-11-19 15:30 IST.",

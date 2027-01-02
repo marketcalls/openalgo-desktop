@@ -184,6 +184,9 @@ psl = "2.1"
 # Secret-shaped text in Agent tool results and service messages
 # (agent::redact, agent::tools::service), as the web's patterns.
 regex = "1"
+# A tag written in full-width letters, read as the ASCII it stands for
+# (agent::prompts::untrusted). In the tree already, through rmcp.
+unicode-normalization = "0.1"
 urlencoding = "2.1"
 
 # UUID generation. `fast-rng` (v4 ids from `rand`) came through r2d2_sqlite

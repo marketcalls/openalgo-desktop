@@ -46,6 +46,7 @@ pub(crate) mod whatsapp;
 
 use crate::agent::also_send::deliver::Lanes;
 use crate::agent::prompts::PromptSection;
+use crate::agent::tools::openui;
 use crate::messaging::ReplyLimiter;
 
 /// The chat apps' state, owned by the Agent.
@@ -94,6 +95,10 @@ impl ChatApps {
         self.questions.forget();
     }
 }
+
+/// The toolkits an answer that is read in a chat app is not offered (the web's
+/// `NOT_IN_CHAT_APPS`): a view the model writes never reaches the app.
+pub(in crate::agent) const NOT_OFFERED: &[&str] = &[openui::GROUP.key];
 
 /// What a bot is told of an answer that is read in a chat app (the web's
 /// `CHAT_APP_SECTION`).

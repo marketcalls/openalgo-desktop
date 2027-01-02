@@ -203,6 +203,21 @@ Feature: The Agent and the chart Assistant
     And the answer runs on the bot's model
     And no other tool is offered
 
+  # Source: src-tauri/src/agent/prompts/toolkits.rs
+  # Test: src-tauri/src/agent/prompts/toolkits.rs "each_toolkit_alone_is_taught_what_the_web_teaches_it"
+  # Test: src-tauri/src/agent/prompts/toolkits.rs "every_toolkit_a_section_teaches_is_one_of_ours"
+  # Test: src-tauri/src/agent/prompts/mod.rs "every_web_prompt_is_reproduced"
+  # Test: src-tauri/src/agent/chat/tests/taught.rs "a_bot_with_one_toolkit_is_told_of_no_tool_it_does_not_have"
+  # Test: src-tauri/src/agent/chat/tests/taught.rs "an_approved_answer_is_told_what_its_question_was"
+  # Test: src-tauri/src/agent/chat/tests/taught.rs "the_quick_model_is_told_what_it_is_offered"
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "its_run_is_told_what_its_bot_is_offered"
+  @FR-AI-100
+  Scenario: A bot is told only how to use the tools it has
+    Given a bot that has the market data tools and no others
+    When the trader asks it a question
+    Then the model is not told how to draw a view, read the account or use a live card
+    And the same holds once an approval lets its answer go on, for the quick model and for an automation's run
+
   # Source: src-tauri/src/agent/tools/service.rs
   # Test: src-tauri/src/agent/tools/service.rs "the_account_is_read_only_by_a_bot_that_has_its_tools"
   # Test: src-tauri/src/agent/tools/option_viz/tests.rs "the_position_book_is_read_only_when_asked_for_and_allowed"
@@ -3634,7 +3649,7 @@ Feature: The Agent and the chart Assistant
     Then it can read the guide
     And a spoken question to it is told nothing of the guide
 
-  # Source: src-tauri/src/agent/prompts/sections_ahead.json
+  # Source: src-tauri/src/agent/prompts/sections.json
   # Test: src-tauri/src/agent/prompts/mod.rs "every_surface_is_told_to_use_a_tool_and_not_ask_for_a_script"
   @FR-AI-293
   Scenario: No tool does what the trader asks for
@@ -6041,6 +6056,18 @@ Feature: The Agent and the chart Assistant
     Given a bot drew what it read for a question from the phone
     When the answer goes to the phone
     Then the message holds the figures once, as the table that OpenAlgo makes of the view
+
+  # Source: src-tauri/src/agent/chat_apps/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/offered.rs "an_answer_in_a_chat_app_is_not_offered_the_view_it_cannot_show"
+  # Test: src-tauri/src/agent/chat_apps/tests/offered.rs "a_bot_with_a_list_of_tools_loses_that_one_alone"
+  # Test: src-tauri/src/agent/chat_apps/tests/offered.rs "an_answer_that_was_approved_on_a_phone_has_what_its_question_had"
+  # Test: src-tauri/src/agent/prompts/mod.rs "every_web_prompt_is_reproduced"
+  @FR-AI-288
+  Scenario: A view the bot would write itself
+    Given a bot that has every tool
+    When the trader asks it from a phone
+    Then the model is not offered the tool that draws a view it writes, and is told nothing of it
+    And asked in the same chat in OpenAlgo, it has that tool again
 
   # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
   # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_picture_a_connector_made_follows_the_words_in_telegram"

@@ -35,6 +35,13 @@
       "why": "The charting page is Charts, at /charts (openalgo#2962).",
       "from": "edit it in the /trading OpenScript editor",
       "to": "edit it in the /charts OpenScript editor"
+    },
+    {
+      "tool": "read_chart",
+      "web_commit": "cfe9d8d70",
+      "why": "The time and the chart go with each message, not in the instructions (openalgo#2592).",
+      "from": "already stated in your\nRIGHT NOW instructions.",
+      "to": "already stated in the\nRIGHT NOW block at the end of the operator's message."
     }
   ]
 }
