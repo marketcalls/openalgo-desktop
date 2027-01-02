@@ -149,18 +149,22 @@ fn answer(row: i64, text: &str) -> Outgoing {
     }
 }
 
+fn connected(account: &str) -> BrokerSession {
+    BrokerSession {
+        broker_id: "zerodha".into(),
+        auth_token: Secret::new("token"),
+        feed_token: None,
+        user_id: account.into(),
+        user_name: None,
+        authenticated_at: chrono::Utc::now(),
+    }
+}
+
 /// No key and no account of the broker's leaves, wherever the cut falls.
 #[tokio::test]
 async fn an_answer_leaves_without_keys_and_without_the_account() {
     let (t, provider) = with_slack();
-    t.ctx.set_broker_session(Some(BrokerSession {
-        broker_id: "zerodha".into(),
-        auth_token: Secret::new("token"),
-        feed_token: None,
-        user_id: "AB1234".into(),
-        user_name: None,
-        authenticated_at: t.ctx.now(),
-    }));
+    t.ctx.set_broker_session(Some(connected("AB1234")));
     let key = ["sk", "-", "abcdefghijklmnopqrstuvwx"].concat();
     let text = format!("**SBIN** is at 812.50 in ab1234, with {key}.");
     let mut out = answer(1, &text);
@@ -306,6 +310,45 @@ impl Subscriber for Alerts {
     }
 }
 
+fn asks(row: i64, question: &str) -> Outgoing {
+    let mut out = answer(row, &format!("NIFTY broke out. Question: {question}"));
+    out.question = Some(Asks {
+        item: format!("run-{row}"),
+        bot: None,
+        subject: "Gap scan".into(),
+        question: question.into(),
+    });
+    out
+}
+
+/// A question is masked when its report is: the account it names may be
+/// another one's by the time its channel has not taken it.
+#[tokio::test]
+async fn an_alert_names_no_account_that_was_connected_when_it_was_asked() {
+    let (t, provider) = with_slack();
+    let alerts = Arc::new(Alerts::default());
+    t.ctx.bus.subscribe(alerts.clone(), Lane::BestEffort);
+    let slow = Arc::new(Slow::default());
+    t.ctx.messaging.channels.http.set(slow.clone());
+    t.ctx.set_broker_session(Some(connected("AB1234")));
+    deliver(&t.ctx, answer(40, "First.")).await;
+    while slow.asked.lock().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    deliver(&t.ctx, asks(41, "Buy it in AB1234?")).await;
+    t.ctx.set_broker_session(Some(connected("CD5678")));
+    *provider.status.lock() = 404;
+    t.ctx.messaging.channels.http.set(provider);
+    slow.go_on.notify_one();
+    assert_ne!(wait_for(41).await, DELIVERED);
+    while alerts.0.lock().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let text = alerts.0.lock()[0].text.clone();
+    assert!(text.starts_with("Buy it in"), "{}", text);
+    assert!(!text.contains("AB1234"), "{}", text);
+}
+
 /// The web's `test_a_question_that_did_not_reach_a_channel_pings_it_as_needs_you`.
 /// Here the alert goes to that channel alone: every other one has the report,
 /// or the alert of the question's own item.
@@ -314,16 +357,7 @@ async fn a_question_its_channel_did_not_take_is_alerted_there() {
     let (t, provider) = with_slack();
     let alerts = Arc::new(Alerts::default());
     t.ctx.bus.subscribe(alerts.clone(), Lane::BestEffort);
-    let asks = |row: i64| {
-        let mut out = answer(row, "NIFTY broke out. Question: Buy it?");
-        out.question = Some(Asks {
-            item: format!("run-{row}"),
-            bot: None,
-            subject: "Gap scan".into(),
-            question: "Buy it?".into(),
-        });
-        out
-    };
+    let asks = |row: i64| asks(row, "Buy it?");
     deliver(&t.ctx, asks(30)).await;
     assert_eq!(wait_for(30).await, DELIVERED);
     *provider.status.lock() = 404;

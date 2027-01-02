@@ -81,6 +81,16 @@ pub struct Asks {
     pub question: String,
 }
 
+impl Asks {
+    fn masked(self, mask: impl Fn(&str) -> String) -> Asks {
+        Asks {
+            subject: mask(&self.subject),
+            question: mask(&self.question),
+            ..self
+        }
+    }
+}
+
 /// Each channel's queue, made on first use.
 #[derive(Default)]
 pub struct Lanes(Mutex<HashMap<ChannelName, Arc<Lane>>>);
@@ -109,10 +119,10 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
         return;
     }
     let session = app_session(app);
-    let asks = question.map(Arc::new);
-    let question = asks.clone().map(|asks| Question { asks, keeper, row });
     // Masked now, while the account it may name is the one connected.
     let laid = app.blocking(move |ctx| {
+        let asks = question.map(|asks| Arc::new(asks.masked(|text| masked(ctx, text))));
+        let question = asks.clone().map(|asks| Question { asks, keeper, row });
         let answer = Answer::new(&heading, &text).masked(|text| masked(ctx, text));
         let answered_there = answer.clone().ending(questions::ANSWER_HERE);
         let mut texts = Vec::new();
@@ -124,9 +134,9 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
             let answer = asked.as_ref().map_or(&answer, |_| &answered_there);
             texts.push((*channel, laid_out(*channel, answer), asked));
         }
-        Ok(texts)
+        Ok((texts, asks))
     });
-    let laid = match laid.await {
+    let (laid, asks) = match laid.await {
         Ok(laid) => laid,
         Err(e) => {
             tracing::error!("An agent's answer could not be laid out to be sent: {}", e);
