@@ -539,6 +539,7 @@ const CACHES: &[(&str, usize, &str)] = &[
         1,
         "families::xts::session::MarketSessions",
     ),
+    ("agent/bots/kept.rs", 1, "agent::bots::kept::Chats"),
     (
         "agent/chatgpt/models.rs",
         1,

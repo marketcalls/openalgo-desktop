@@ -102,20 +102,28 @@ pub fn rules_section() -> PromptSection {
     }
 }
 
-/// The bot's notes as the last of its prompt's steady sections; none when
-/// there are none to show. It brings its own budget, so a full memory never
+/// The lines of the notes an answer is told today.
+pub fn shown(state: &State, today: NaiveDate) -> Vec<String> {
+    let forgotten = notes::Forgotten::of(state);
+    notes::visible(&state.notes, today)
+        .lines()
+        .map(|line| notes::without_forgotten_name(line, &forgotten))
+        .collect()
+}
+
+/// The bot's notes, as [`shown`], as the last of its prompt's steady sections;
+/// none when there are none to show. It brings its own budget, so a full memory never
 /// takes the place of the platform's sections and is never trimmed away.
 ///
 /// SECURITY: the notes stand in a `<user_text>` block, which RULE 1 names as
 /// data, with every reserved tag in them defanged: a note can neither end the
 /// block nor pass for a section or a tool's answer (the web prints them bare).
-pub fn notes_section(state: &State, today: NaiveDate) -> Option<PromptSection> {
-    let forgotten = notes::Forgotten::of(state);
-    let (brought, own): (Vec<String>, Vec<String>) = notes::visible(&state.notes, today)
-        .lines()
-        .map(|line| notes::without_forgotten_name(line, &forgotten))
+pub fn notes_section(shown: &[String]) -> Option<PromptSection> {
+    let (brought, own): (Vec<&str>, Vec<&str>) = shown
+        .iter()
+        .map(String::as_str)
         .partition(|line| imported::is_imported(line));
-    let part = |lines: Vec<String>, lead: &str, source: &str| {
+    let part = |lines: Vec<&str>, lead: &str, source: &str| {
         let block = wrap_user_text(&lines.join("\n"), &[("source", Some(source))]);
         (!lines.is_empty()).then(|| format!("{}\n\n{}", lead, block))
     };

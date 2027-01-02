@@ -22,6 +22,7 @@
 //! up to [`MAX_ANSWER_BYTES`] and refused beyond it, so no provider can
 //! make the app hold an unbounded body (the web reads it whole).
 
+use super::page_reader::Reach;
 use super::{label, PERPLEXITY, TAVILY};
 use crate::security::Secret;
 use serde_json::{json, Value};
@@ -101,6 +102,8 @@ pub struct Net {
     pub firecrawl_scrape: String,
     pub tinyfish_search: String,
     pub tinyfish_fetch: String,
+    /// Where a page read from this computer may be.
+    pub pages: Reach,
     pub gate: Arc<Semaphore>,
     pub gate_wait: Duration,
 }
@@ -117,6 +120,7 @@ static DEFAULT_NET: LazyLock<Net> = LazyLock::new(|| Net {
     firecrawl_scrape: FIRECRAWL_SCRAPE_URL.into(),
     tinyfish_search: TINYFISH_SEARCH_URL.into(),
     tinyfish_fetch: TINYFISH_FETCH_URL.into(),
+    pages: Reach::internet(),
     gate: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
     gate_wait: GATE_WAIT,
 });

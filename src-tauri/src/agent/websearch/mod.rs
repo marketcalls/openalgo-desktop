@@ -19,6 +19,8 @@
 //! - `keyed`: Firecrawl and TinyFish, each a link search and a page read,
 //!   and which provider a link search or a page read goes to.
 //! - `exa`: Exa, on one key a link search, a page read and a cited answer.
+//! - `page_reader`, `page_text`: a page read from this computer, for a page no
+//!   provider with a key reads, and its words.
 //! - `duckduckgo`: the keyless provider through DuckDuckGo's html and lite
 //!   pages (decision 12; its results may differ from the web's scraper).
 //! - `probe`: one real query to test a provider from the panel.
@@ -34,6 +36,8 @@ pub mod duckduckgo;
 pub mod exa;
 pub mod fetch_url;
 pub mod keyed;
+pub mod page_reader;
+mod page_text;
 pub mod payloads;
 pub mod probe;
 pub mod prompt;
@@ -54,6 +58,8 @@ pub const FIRECRAWL: &str = "firecrawl";
 pub const PERPLEXITY: &str = "perplexity";
 pub const TAVILY: &str = "tavily";
 pub const TINYFISH: &str = "tinyfish";
+/// This computer, as who reads a page (`PROVIDER_DIRECT`).
+pub const DIRECT: &str = "direct";
 
 /// The keyed link providers, in the order one is tried when the
 /// configured provider cannot answer (`KEYED_LINK_PROVIDERS`): Tavily
@@ -72,6 +78,8 @@ pub const RESEARCH_PROVIDERS: &[&str] = &[PERPLEXITY, EXA];
 
 pub const KEY_PROVIDER: &str = "websearch_provider";
 pub const KEY_FETCH_PROVIDER: &str = "webfetch_provider";
+/// Whether a page no provider reads is read from this computer.
+pub const KEY_FETCH_DIRECT: &str = "webfetch_direct";
 pub const KEY_PREFERRED_SOURCES: &str = "websearch_preferred_sources";
 pub const KEY_PERPLEXITY_MODEL: &str = "websearch_perplexity_model";
 pub const KEY_MAX_CALLS_PER_TURN: &str = "websearch_max_calls_per_turn";
@@ -81,8 +89,9 @@ pub const KEY_USAGE: &str = "websearch_usage";
 pub const SECRET_PREFIX: &str = "websearch:";
 
 pub const DEFAULT_PROVIDER: &str = DUCKDUCKGO;
-/// Fetch has no keyless provider, so this only orders the keyed ones.
+/// This only orders the providers with a key.
 pub const DEFAULT_FETCH_PROVIDER: &str = FIRECRAWL;
+pub const DEFAULT_FETCH_DIRECT: bool = true;
 /// Where company figures are looked for first, best first.
 pub const DEFAULT_PREFERRED_SOURCES: &[&str] = &["screener.in", "scanx.trade", "tickertape.in"];
 pub const MAX_PREFERRED_SOURCES: usize = 5;
@@ -195,6 +204,9 @@ pub const PROVIDERS: &[ProviderSpec] = &[
 /// How a provider is written to a person (`PROVIDER_LABELS`): TinyFish,
 /// not Tinyfish. An unknown id reads as itself.
 pub fn label(provider: &str) -> &str {
+    if provider == DIRECT {
+        return "Reading it from this computer";
+    }
     PROVIDERS
         .iter()
         .find(|p| p.id == provider)

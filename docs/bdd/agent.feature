@@ -203,6 +203,36 @@ Feature: The Agent and the chart Assistant
     And the answer runs on the bot's model
     And no other tool is offered
 
+  # Source: src-tauri/src/agent/tools/service.rs
+  # Test: src-tauri/src/agent/tools/service.rs "the_account_is_read_only_by_a_bot_that_has_its_tools"
+  # Test: src-tauri/src/agent/tools/option_viz/tests.rs "the_position_book_is_read_only_when_asked_for_and_allowed"
+  # Test: src-tauri/src/agent/tools/instrument/tests.rs "a_bot_without_the_account_tools_draws_no_position"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_is_not_watched_without_the_account_tools"
+  # Test: src-tauri/src/agent/chat/tests/watches.rs "an_order_watched_before_the_account_tools_went_tells_no_outcome"
+  @FR-AI-290
+  Scenario Outline: A bot without the account tools uses a tool that could read the account
+    Given a bot whose account tools are off
+    When it <does>
+    Then <result>
+
+    Examples:
+      | does                                          | result                                              |
+      | asks for the payoff of the open positions     | it is refused, and no position is read              |
+      | shows the card of an instrument that is held  | the card has no position, and says why              |
+      | asks to watch an order                        | no watch is set                                     |
+      | watched an order before they were off         | it is told that the order has ended, and not how    |
+
+  # Source: src-tauri/src/agent/tools/orders/pipeline.rs
+  # Test: src-tauri/tests/it/agent_sandbox_bot.rs "an_order_of_a_bot_without_the_account_tools_tells_it_nothing_of_the_account"
+  # Test: src-tauri/tests/it/agent_sandbox_bot.rs "a_moved_position_is_told_without_its_quantities"
+  @FR-AI-290
+  Scenario: An order of a bot without the account tools
+    Given a bot that may trade and whose account tools are off
+    When the trader approves an order of it that the funds do not cover
+    Then the order is refused before it is sent
+    And the bot is told what the order needs, and not what the funds are
+    And the trader finds both in the order's record
+
   # Source: src-tauri/src/agent/bots/service.rs
   # Test: src-tauri/src/agent/bots/tests/routes.rs "fifty_bots_are_the_most_with_the_archived_among_them"
   # Test: src/pages/agent/AgentChat.bots.test.tsx "says inside the dialog why a bot could not be made, keeping what was picked"
@@ -399,6 +429,17 @@ Feature: The Agent and the chart Assistant
     Then it is called "Desk" and has its look
     And it cannot answer in the chat of another bot
 
+  # Source: src-tauri/src/agent/tools/mod.rs
+  # Test: src-tauri/src/agent/tools/chart/tests.rs "the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading"
+  # Test: src-tauri/src/agent/skills/tests.rs "the_skills_section_lists_both_skills_on_chat_and_beside_the_chart"
+  # Test: src-tauri/src/agent/skills/tests.rs "every_tool_a_skill_note_names_is_offered_where_the_skill_is"
+  @FR-AI-291
+  Scenario: A flow written beside the chart
+    Given the Flow skill is on for the built-in bot
+    When the trader asks the Assistant beside the chart for a flow
+    Then it reads the same guide and has the same tools as in a chat
+    And the flow waits for the trader's approval as in a chat, and is saved switched off
+
   # Source: src-tauri/src/agent/bots/memory/service.rs
   # Test: src-tauri/src/agent/bots/memory/tests/routes.rs "a_fact_it_is_asked_to_remember_is_in_its_next_chat_and_in_no_other_bots"
   # Test: src-tauri/src/agent/bots/memory/tests.rs "each_bot_and_each_trader_has_its_own"
@@ -420,6 +461,37 @@ Feature: The Agent and the chart Assistant
     When the bot saves a note while the trader edits the notes
     Then saving says that the memory changed meanwhile, and keeps what they typed
     And they can save over it or read the new notes first
+
+  # Source: src-tauri/src/agent/bots/kept.rs
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "what_the_bot_saves_reaches_its_open_chat_after_a_quiet_hour"
+  # Test: src-tauri/src/agent/bots/memory/tests/routes.rs "a_chat_goes_on_with_what_it_was_told_until_the_trader_changes_it"
+  @FR-AI-294
+  Scenario: A bot saves a note while it works
+    Given a chat whose bot has just saved a note
+    When the trader asks the next question there
+    Then the prompt is the same as before, and the bot knows the note from saving it
+    And a new chat is told the note at once
+    And this chat is told it after an hour without a question
+
+  # Source: src-tauri/src/agent/bots/kept.rs
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "a_note_that_is_taken_away_is_never_told_again"
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "a_skill_is_told_as_the_trader_has_it_now"
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "what_the_trader_adds_is_told_at_once"
+  # Test: src-tauri/src/agent/bots/kept/tests.rs "a_bot_that_loses_its_memory_is_told_nothing_of_it"
+  @FR-AI-294
+  Scenario Outline: What a bot keeps changes in the middle of a chat
+    Given a chat that was told a note and a learned skill a minute ago
+    When <change>
+    Then the chat's next answer is told <told>
+
+    Examples:
+      | change                                        | told                       |
+      | the trader deletes the note                   | nothing of the note        |
+      | the trader asks the bot to forget it          | nothing of the note        |
+      | the bot replaces it                           | the new note only          |
+      | the trader switches the skill off             | nothing of the skill       |
+      | the trader writes a note                      | that note too              |
+      | the trader takes the memory away from the bot | neither notes nor skills   |
 
   # Source: src-tauri/src/agent/bots/memory/notes.rs
   # Test: src-tauri/src/agent/bots/memory/tests.rs "forgetting_removes_whole_words_from_the_notes_and_the_archive"
@@ -3117,14 +3189,14 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/tools/flow_gen.rs
   # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "saving_pauses_for_approval_with_a_card_that_shows_the_whole_workflow"
-  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice"
+  # Test: src-tauri/src/agent/tools/flow_gen/tests.rs "offered_on_chat_and_the_chart_with_any_capabilities_never_on_voice"
   @FR-AI-23
   Scenario: The Agent writes a workflow
-    Given the trader asked on the Agent page for a workflow
+    Given the trader asked on the Agent page or beside the chart for a workflow
     When the Agent wants to save it
     Then a card shows the whole workflow, line by line, and nothing is saved yet
     And after the approval the workflow is in Flow, switched off
-    And the Assistant and voice cannot save a workflow at all
+    And a spoken answer cannot save a workflow at all
 
   # Source: src-tauri/src/agent/tools/openscript_gen.rs
   # Test: src-tauri/src/agent/tools/openscript_gen/tests.rs "an_approved_save_lands_in_the_store_and_nothing_before"
@@ -3140,6 +3212,35 @@ Feature: The Agent and the chart Assistant
       | fresh | without replacing        | the new file is saved                          |
       | taken | without replacing        | nothing is saved and the old file stays        |
       | taken | replacing the old one    | the new file is saved and the old one is kept as a copy |
+
+  # Source: src-tauri/src/agent/tools/sdk_guide.rs
+  # Test: src-tauri/src/agent/prompts/mod.rs "the_sdk_guide_is_read_with_a_tool_and_not_sent_with_every_message"
+  # Test: src-tauri/src/agent/tools/sdk_guide.rs "the_guide_is_whole_and_says_what_is_true_here"
+  @FR-AI-292
+  Scenario: The trader asks for a script
+    Given OpenAlgo listens on a port the trader chose
+    When they ask the Agent for a Python script
+    Then it reads the guide to the SDK before it writes the script
+    And the guide names OpenAlgo's own address with that port
+    And a question that asks for no script does not carry the guide
+
+  # Source: src-tauri/src/agent/tools/sdk_guide.rs
+  # Test: src-tauri/src/agent/tools/sdk_guide.rs "every_bot_has_it_where_its_prompt_names_it"
+  @FR-AI-292
+  Scenario: A bot with few tools is asked for a script
+    Given a bot that has only the market data tools
+    When the trader asks it for a script in a chat or beside the chart
+    Then it can read the guide
+    And a spoken question to it is told nothing of the guide
+
+  # Source: src-tauri/src/agent/prompts/sections_ahead.json
+  # Test: src-tauri/src/agent/prompts/mod.rs "every_surface_is_told_to_use_a_tool_and_not_ask_for_a_script"
+  @FR-AI-293
+  Scenario: No tool does what the trader asks for
+    Given the trader asks for something none of the Agent's tools does
+    When the Agent answers
+    Then it is told not to ask the trader to run a script, open a terminal or install anything
+    And to say what is missing and offer the closest thing
 
   # Source: src-tauri/src/agent/chart_contract.rs
   # Test: src/components/trading/AgentPanel.test.tsx "reads the chart at send time, not at mount"
@@ -3214,6 +3315,65 @@ Feature: The Agent and the chart Assistant
       | the web calls of this turn are used up                 |
       | the web calls of this day are used up                  |
       | the trader switched web search off for this question   |
+
+  # Source: src-tauri/src/agent/websearch/prompt.rs
+  # Test: src-tauri/src/agent/websearch/tests/prompt.rs "the_traders_sources_come_first_and_the_exchanges_before_the_rest"
+  # Test: src-tauri/src/agent/websearch/tests/preferred.rs "three_sources_failing_one_after_another_end_on_the_open_web"
+  @FR-AI-295
+  Scenario: Where a company's figures are looked for
+    Given a trader who prefers two sites for company figures
+    When they ask for a company's market cap and its last results
+    Then the Agent is told to open those two first, then the exchanges' pages, then the company's own
+    And when none of the preferred sites can be read, the answer of the tool names the exchanges next
+    And where two sources differ it is told to say so and to use the exchange's figure
+
+  # Source: src-tauri/src/agent/websearch/page_reader.rs
+  # Test: src-tauri/src/agent/websearch/tests/fetch.rs "with_no_key_the_page_is_read_from_this_computer"
+  # Test: src-tauri/src/agent/websearch/tests/fetch.rs "a_provider_with_a_key_is_tried_before_this_computer"
+  # Test: src-tauri/src/agent/websearch/tests/fetch.rs "fetch_without_any_key_says_how_to_fix_it_and_spends_nothing"
+  # Test: src/lib/agent/webSearchRouting.test.ts "names the provider with a key first and this computer after it"
+  @FR-AI-296
+  Scenario Outline: Who reads a page
+    Given <keys>, and reading pages from this computer is <switch>
+    When the Agent opens a page a search found
+    Then <result>, and the Web search page says the same
+
+    Examples:
+      | keys                                  | switch | result                                                |
+      | no key                                | on     | this computer reads it                                |
+      | a key for Firecrawl, which answers    | on     | Firecrawl reads it                                    |
+      | a key for Firecrawl, which is down    | on     | this computer reads it, and the Agent says Firecrawl failed |
+      | no key                                | off    | no page is read, and the Agent says what would read it |
+
+  # Source: src-tauri/src/agent/websearch/page_reader.rs
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "this_computer_and_its_network_are_never_read"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_redirect_out_of_the_internet_reaches_nothing"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_name_is_looked_up_once_for_each_request"
+  @FR-AI-296
+  Scenario Outline: A page that leads to the trader's own computer or network
+    Given a page a search found, which <trick>
+    When this computer reads it for the Agent
+    Then nothing is asked of that address, and the Agent says why the page was not read
+
+    Examples:
+      | trick                                                                      |
+      | has a name that leads to 127.0.0.1, 192.168.1.10 or 169.254.169.254        |
+      | has a name with one public address and one of the trader's network         |
+      | redirects to http://127.0.0.1:5000, also written as 2130706433 or ::1      |
+      | has a name that leads somewhere else when it is looked up a second time     |
+
+  # Source: src-tauri/src/agent/websearch/page_reader.rs
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_page_reads_as_text_with_its_structure_and_none_of_its_links"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_redirect_is_followed_and_carries_nothing"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_page_past_the_size_limit_is_cut_and_says_so"
+  # Test: src-tauri/src/agent/websearch/tests/page_reader.rs "a_page_that_takes_too_long_is_given_up"
+  @FR-AI-296
+  Scenario: What a page read from this computer gives and gets
+    Given a page with a script, a table and links, behind a redirect that sets a cookie
+    When this computer reads it for the Agent
+    Then the Agent gets its words and its table, and no address of a link
+    And no request carries a cookie, a key or the address of the page before
+    And a page that is too large is cut and says so, and one that takes too long is given up
 
   # Source: src-tauri/src/agent/tools/websearch/research.rs
   # Test: src-tauri/src/agent/websearch/tests/research.rs "the_chosen_provider_answers_first_when_it_can_answer_a_question"
@@ -3317,6 +3477,17 @@ Feature: The Agent and the chart Assistant
       | CRUDEOIL | MCX      | CRUDEOIL19OCT26FUT |
       | GOLD     | MCX      | GOLD04DEC26FUT     |
       | NIFTY    | NFO      | NIFTY27OCT26FUT    |
+
+  # Source: src-tauri/src/agent/tools/indicators/mod.rs
+  # Test: src-tauri/src/agent/tools/indicators/tests.rs "an_indicator_on_a_bare_underlying_is_computed_on_its_near_month"
+  # Test: src-tauri/src/agent/tools/indicators/tests.rs "a_comparison_with_a_bare_underlying_reads_its_near_month"
+  # Test: src-tauri/src/agent/tools/indicators/tests.rs "a_scan_of_bare_names_scans_their_near_months"
+  @FR-AI-130
+  Scenario: An indicator on a commodity asked for by its name alone
+    Given today is 9 October 2026
+    When the trader asks the Agent to scan CRUDEOIL and GOLD on MCX for an indicator
+    Then it is computed on CRUDEOIL19OCT26FUT and GOLD04DEC26FUT
+    And the answer names both contracts
 
   # Source: src-tauri/src/agent/tools/near_month.rs
   # Test: src-tauri/src/agent/tools/near_month/tests.rs "on_its_expiry_day_a_contract_is_near_until_it_stops_trading"
@@ -4077,6 +4248,16 @@ Feature: The Agent and the chart Assistant
     Then two are answered at once, three seconds apart, the earliest due first
     And the next one starts as one of them ends
     And the trader's own question is answered as at any other time
+
+  # Source: src-tauri/src/services/system_info.rs
+  # Test: src-tauri/src/agent/unattended/tests.rs "the_system_page_counts_the_runs_that_work_and_wait"
+  # Test: src/pages/admin/webServerSummary.test.ts "shows how many work and how many wait, and nothing when it is not told"
+  @FR-AI-201
+  Scenario: The system page counts the answers OpenAlgo started
+    Given an answer OpenAlgo started is being written and two more wait for their turn
+    When the trader opens Diagnostics
+    Then it says that one works and two wait
+    And the report for a support request says the same
 
   # Source: src-tauri/src/agent/unattended/line.rs
   # Test: src-tauri/src/agent/unattended/tests.rs "what_waited_ten_minutes_is_skipped_and_says_so_once"

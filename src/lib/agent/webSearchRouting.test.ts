@@ -27,6 +27,7 @@ function config(chosen: WebSearchProvider['id'], keys: WebSearchProvider['id'][]
   return {
     provider: chosen,
     fetch_provider: 'firecrawl',
+    fetch_direct: false,
     providers: ids.map((id) => ({
       id,
       label: LABELS[id],
@@ -93,10 +94,35 @@ describe('researchRoutingState', () => {
 })
 
 describe('fetchRoutingState', () => {
-  it('says plainly that no page can be opened without a key', () => {
+  it('reads from this computer when there is no key', () => {
+    expect(fetchRoutingState({ ...config('duckduckgo', ['tavily']), fetch_direct: true })).toEqual({
+      text:
+        'Pages are read from this computer. A page that needs a browser to show its text reads ' +
+        'better with an Exa, Firecrawl or TinyFish key, which is then tried first.',
+      warn: false,
+    })
+  })
+
+  it('says plainly that no page can be opened with no key and that off', () => {
     const state = fetchRoutingState(config('duckduckgo', ['tavily']))
     expect(state.warn).toBe(true)
-    expect(state.text).toMatch(/no Exa, Firecrawl or TinyFish key/)
+    expect(state.text).toMatch(
+      /no Exa, Firecrawl or TinyFish key and reading from this computer is off/
+    )
+  })
+
+  it('names the provider with a key first and this computer after it', () => {
+    const keys = (...ids: WebSearchProvider['id'][]) => ({
+      ...config('duckduckgo', ids),
+      fetch_direct: true,
+    })
+    expect(fetchRoutingState(keys('firecrawl')).text).toBe(
+      'Pages are opened with Firecrawl, then from this computer if that fails.'
+    )
+    expect(fetchRoutingState(keys('tinyfish')).text).toBe(
+      'Firecrawl is chosen for opening pages but has no key, so TinyFish is used instead, ' +
+        'then from this computer if that fails.'
+    )
   })
 
   it('names the chosen page provider, or who opens pages in its place', () => {

@@ -412,9 +412,27 @@ their text comes back wrapped as third-party content.
 Residual: which of the accepted addresses the model fetches, and in what
 order, can still carry a few bits a call; the per-turn budget (10 calls by
 default, at most 50) and the daily cap bound the number of calls. A host
-name is not resolved here, since the app never connects to it: a public
-name that resolves to a private address reaches the provider's own
+name is not resolved for a provider, since the app never connects to it: a
+public name that resolves to a private address reaches the provider's own
 network, not the trader's.
+
+A page no provider with a key reads is read from the trader's computer
+(`agent/websearch/page_reader.rs`), unless the trader switched that off; it is
+on by default, as on the web. There the connection is guarded too, and each
+redirect like the first: the host is looked up once, every address it has must
+be on the public internet (`agent/outbound/place.rs`, which a connector's
+sign-in and media use as well), and the request connects to those addresses, so
+a name cannot lead somewhere else between the check and the connection. Not
+reached: this computer under any address of its own, a private, link-local,
+metadata or carrier-grade NAT address, in IPv6's forms of them too. The request
+carries no cookie, key, login, proxy or referrer. At most 3 MB are read, as sent
+and as unpacked, within 20 seconds and 5 redirects, and only text. Tested in
+`agent::websearch::tests::page_reader`. Residual: the site sees the trader's own
+internet address, as it does for a browser, and a service on the public internet
+that trusts that address with no key would answer. The router's own public
+address is one of the internet's, so a site that redirects there can have the
+model read what the router shows to anyone inside the network with no sign-in;
+the site itself learns nothing of it, since a page's text leads to no request.
 
 The search query (`agent/websearch/taint.rs`) is built the same way from
 the trader's words. A word only their earlier messages hold goes out at

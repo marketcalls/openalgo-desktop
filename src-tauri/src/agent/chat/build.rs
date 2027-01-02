@@ -32,6 +32,7 @@ use crate::agent::run::history;
 use crate::agent::run::steering::Switches;
 use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
+use crate::agent::tools::account::account_allowed;
 use crate::agent::tools::build_tools;
 use crate::agent::unattended::store::Opened;
 use crate::agent::unattended::ties::{self, AskedUnder};
@@ -409,7 +410,7 @@ async fn reads(app: &Arc<AppState>, key: &Turnkey) -> Result<Reads, Refusal> {
         } else {
             (Vec::new(), String::new())
         };
-        let mut kept = bots::kept::sections(ctx, &conn, &key.caller.user, &scope, key.surface);
+        let mut kept = bots::kept::sections(ctx, &conn, &key.conversation, &scope, key.surface);
         kept.extend(coming_back(&conn, &key, &scope, before.started_for)?);
         Ok(Ok(Reads {
             bot,
@@ -465,7 +466,7 @@ fn switches_of(settings: &RunSettings, bot: &Bot, scope: &BotScope) -> Vec<Switc
     off.extend(
         [
             (Switch::BotTrading, !bot.may_trade),
-            (Switch::BotAccount, !scope.may_use("account")),
+            (Switch::BotAccount, !account_allowed(scope)),
             (
                 Switch::BotConnectors,
                 settings.has_connectors && !scope.may_use("mcp"),
@@ -616,7 +617,6 @@ fn system_prompt(
         extra_runtime_lines: lines,
         voice_agent_name: r.settings.voice_agent_name.as_deref(),
         max_chars: Some(prompts::max_prompt_chars()),
-        addresses: Some(addresses(app)),
     })
 }
 
@@ -770,16 +770,6 @@ fn extra_sections(
     extra.extend(r.kept.iter().cloned());
     extra.extend(web_sources_section(&r.web_sources));
     extra
-}
-
-/// The app's own addresses for generated code: the configured App and
-/// market data ports, on this computer.
-fn addresses(app: &AppState) -> (String, String) {
-    let c = app.server_config();
-    (
-        format!("http://127.0.0.1:{}", app.listening_port()),
-        format!("ws://127.0.0.1:{}", c.ws_port),
-    )
 }
 
 /// A chat deleted while its question was being checked (the web's

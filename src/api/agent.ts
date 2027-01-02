@@ -419,9 +419,11 @@ export interface WebSearchUsage {
 export interface WebSearchConfig {
   /** The provider asked first. One without a key, or without links, hands over to another. */
   provider: WebSearchProviderId
-  /** Which provider web_fetch tries first. It has no keyless provider. */
+  /** Which provider with a key web_fetch tries first. */
   fetch_provider: WebFetchProviderId
-  /** True when an Exa, Firecrawl or TinyFish key is stored, so web_fetch can run. */
+  /** Whether a page none of them reads is read from this computer. */
+  fetch_direct: boolean
+  /** True when web_fetch can run: with a key of theirs, or from this computer. */
   fetch_ready: boolean
   /**
    * Where company fundamentals are looked for first, best first. A search for
@@ -443,6 +445,7 @@ export interface WebSearchConfig {
 export interface WebSearchDefaults {
   provider: WebSearchProviderId
   fetch_provider: WebFetchProviderId
+  fetch_direct: boolean
   preferred_sources: string[]
   perplexity_model: string
   max_calls_per_turn: number

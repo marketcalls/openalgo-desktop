@@ -3,19 +3,31 @@
 //!
 //! `sections_ahead.json` is generated from the web at its own commit
 //! (`capture_web_prompts.py --ahead`), as `tools/specs_ahead.json` is for
-//! tools: when to draw something, what a data tool's card means for the
-//! answer, drawing a read with `show_data`, and the words around the guides
-//! to a view (`openui`).
+//! tools: how to use the tools, what a file of code looks like, when to draw
+//! something, what a data tool's card means for the answer, drawing a read
+//! with `show_data`, each surface's own section, the guide to writing Python
+//! that `read_sdk_guide` answers, and the words around the guides to a view
+//! (`openui`).
 
-use super::PromptSection;
+use super::{PromptSection, Recorded};
 use serde::Deserialize;
 use std::sync::LazyLock;
 
 #[derive(Debug, Deserialize)]
 struct Ahead {
     base: Vec<PromptSection>,
+    surfaces: SurfaceSections,
+    sdk_guide: String,
     view: PromptSection,
     guides: Vec<PromptSection>,
+}
+
+/// What each surface adds. A section with no text takes a base one out.
+#[derive(Debug, Deserialize)]
+struct SurfaceSections {
+    chat: Vec<PromptSection>,
+    chart: Vec<PromptSection>,
+    voice: Vec<PromptSection>,
 }
 
 static AHEAD: LazyLock<Option<Ahead>> = LazyLock::new(|| {
@@ -25,10 +37,6 @@ static AHEAD: LazyLock<Option<Ahead>> = LazyLock::new(|| {
         })
         .ok()
 });
-
-fn sections() -> &'static [PromptSection] {
-    AHEAD.as_ref().map_or(&[], |ahead| &ahead.base)
-}
 
 /// The section on views, `{core}` where the generated core goes.
 pub(super) fn view() -> Option<&'static PromptSection> {
@@ -40,11 +48,25 @@ pub(super) fn guides() -> &'static [PromptSection] {
     AHEAD.as_ref().map_or(&[], |ahead| &ahead.guides)
 }
 
+/// The guide to writing Python against OpenAlgo, in the web's words.
+pub(super) fn sdk_guide() -> Option<&'static str> {
+    AHEAD.as_ref().map(|ahead| ahead.sdk_guide.as_str())
+}
+
+/// The recorded sections with the newer ones in their place.
+pub(super) fn carry(recorded: &mut Recorded) {
+    let Some(ahead) = AHEAD.as_ref() else { return };
+    carry_base(&mut recorded.base, &ahead.base);
+    recorded.chat = ahead.surfaces.chat.clone();
+    recorded.chart = ahead.surfaces.chart.clone();
+    recorded.voice = ahead.surfaces.voice.clone();
+}
+
 /// `base` with the newer sections: one it has is replaced in its place, a
 /// new one follows the newer section before it, as the web lists them.
-pub(super) fn carry(base: &mut Vec<PromptSection>) {
+fn carry_base(base: &mut Vec<PromptSection>, newer: &[PromptSection]) {
     let mut next = base.len();
-    for section in sections() {
+    for section in newer {
         let at = match base.iter().position(|known| known.key == section.key) {
             Some(at) => {
                 base[at] = section.clone();
@@ -59,21 +81,50 @@ pub(super) fn carry(base: &mut Vec<PromptSection>) {
     }
 }
 
-/// A prompt the web rendered at the older commit, as it reads with the newer
-/// sections (test only). One that left the section out stays as it is.
+/// A prompt the web rendered for `surface` at the older commit, as it reads
+/// with the newer sections (test only). One that left a section out stays
+/// without it.
 #[cfg(test)]
-pub(super) fn carried_prompt(older: &str, recorded: &super::Recorded) -> String {
+pub(super) fn carried_prompt(
+    older: &str,
+    surface: crate::agent::contract::tool::Surface,
+    recorded: &Recorded,
+) -> String {
+    use crate::agent::contract::tool::Surface;
+    let ahead = AHEAD.as_ref().expect("the newer sections parse");
+    let named = |section: &PromptSection| {
+        let text = section.render();
+        text.replace("{agent_name}", &recorded.voice_agent_name)
+    };
     let rendered = |sections: &[PromptSection], key: &str| {
         let found = sections.iter().find(|section| section.key == key);
-        found.map(PromptSection::render).unwrap_or_default()
+        found.map(named).unwrap_or_default()
     };
-    let newer: Vec<String> = sections().iter().map(PromptSection::render).collect();
-    let first = sections()
-        .first()
-        .map_or("", |section| section.key.as_str());
-    let replaced = rendered(&recorded.base, first);
-    assert!(!replaced.is_empty(), "the capture has no section {first}");
-    let prompt = older.replace(&replaced, &newer.join("\n\n"));
+    // Each newer section with those that are new after it.
+    let mut newer: Vec<(String, Vec<String>)> = Vec::new();
+    for section in &ahead.base {
+        match rendered(&recorded.base, &section.key) {
+            new if new.is_empty() => {
+                let before = newer.last_mut().expect("a new section follows a known one");
+                before.1.push(section.render());
+            }
+            known => newer.push((known, vec![section.render()])),
+        }
+    }
+    let (was, now) = match surface {
+        Surface::Chat => (&recorded.chat, &ahead.surfaces.chat),
+        Surface::Chart => (&recorded.chart, &ahead.surfaces.chart),
+        Surface::Voice => (&recorded.voice, &ahead.surfaces.voice),
+    };
+    let own = now.iter().map(named).filter(|text| !text.is_empty());
+    newer.push((rendered(was, "surface"), own.collect()));
+    let mut prompt = newer.iter().fold(older.to_string(), |prompt, (was, now)| {
+        prompt.replace(was, &now.join("\n\n"))
+    });
+    for gone in now.iter().filter(|section| section.render().is_empty()) {
+        let was = rendered(&ahead.base, &gone.key);
+        prompt = prompt.replace(&format!("{was}\n\n"), "");
+    }
 
     let view = super::openui::section().map(|section| section.render());
     let view = view.unwrap_or_default();
@@ -119,18 +170,24 @@ mod tests {
     fn a_new_section_follows_the_one_before_it() {
         let named = |key: &str| PromptSection::new(key, "", "older", 55);
         let mut base = vec![named("identity"), named("visualization"), named("live")];
-        carry(&mut base);
-        let keys: Vec<&str> = base.iter().map(|s| s.key.as_str()).collect();
+        let newer = ["visualization", "data_cards", "show_data"].map(|key| PromptSection {
+            body: "newer".into(),
+            ..named(key)
+        });
+        carry_base(&mut base, &newer);
+        let kept: Vec<(&str, &str)> = base
+            .iter()
+            .map(|s| (s.key.as_str(), s.body.as_str()))
+            .collect();
         assert_eq!(
-            keys,
+            kept,
             [
-                "identity",
-                "visualization",
-                "data_cards",
-                "show_data",
-                "live"
+                ("identity", "older"),
+                ("visualization", "newer"),
+                ("data_cards", "newer"),
+                ("show_data", "newer"),
+                ("live", "older")
             ]
         );
-        assert!(!base[1].body.contains("older") && base[1].body.contains("show_data"));
     }
 }

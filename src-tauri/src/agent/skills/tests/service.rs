@@ -162,7 +162,7 @@ async fn the_page_shows_every_skill_what_it_costs_and_which_are_on() {
         (
             &json!("Flow"),
             &json!("builtin"),
-            &json!(["chat"]),
+            &json!(["chart", "chat"]),
             &json!([])
         )
     );

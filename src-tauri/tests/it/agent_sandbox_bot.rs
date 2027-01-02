@@ -1,14 +1,15 @@
 //! A bot that trades in the sandbox while OpenAlgo is Live: each order tool
 //! and each account read reaches the sandbox, in Auto and in Semi-Auto, and
-//! the account's own safety rules still hold.
+//! the account's own safety rules still hold. And a bot whose account tools
+//! are off, which its order tools tell nothing of the account.
 
 use crate::agent_orders::{
-    buy, call, held, modify, ran_in_the_sandbox, run, sbin_ltp, settings, target,
+    buy, call, held, modify, ran_in_the_sandbox, run, sbin_ltp, settings, target, trail,
 };
 use crate::api_v1_support::H;
 use openalgo_desktop_lib::agent::contract::tool::ToolCtx;
 use openalgo_desktop_lib::agent::safety::kill_switch;
-use openalgo_desktop_lib::agent::tools::account;
+use openalgo_desktop_lib::agent::tools::{account, orders};
 use openalgo_desktop_lib::brokers::mock::MockCall;
 use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
 use serde_json::{json, Map, Value};
@@ -173,5 +174,79 @@ async fn the_kill_switch_the_limits_and_the_trading_switch_hold_for_it() {
     kill_switch::set(&h.ctx.data_dir.join(kill_switch::FILE_NAME), true).unwrap();
     refused("kill_switch", call(&ctx, "place_order", buy("SBIN")).await);
     assert_eq!(account_calls(&h), []);
+    h.shutdown().await;
+}
+
+/// A bot whose account tools are off: its orders are checked against the
+/// account as any other's, and their answers name neither the position nor
+/// the funds. The audit keeps both for the trader.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_of_a_bot_without_the_account_tools_tells_it_nothing_of_the_account() {
+    let h = H::new().await;
+    settings(
+        &h,
+        &[
+            ("trading_enabled", "true"),
+            ("max_order_quantity", "100000"),
+            ("max_order_value", "100000000"),
+        ],
+    );
+    h.analyze(false);
+    held(&h, 100);
+    let mut ctx = run(&h, "no-account");
+    ctx.scope.toolkits = Some(["market".to_string()].into());
+
+    let smart = call(&ctx, "place_smart_order", target(150)).await;
+    assert_eq!(smart["ok"], true, "{}", smart);
+    assert_eq!(smart["order"]["quantity"], 50, "still sized from it");
+    for left_out in ["held_quantity", "sends"] {
+        assert!(smart.get(left_out).is_none(), "{}: {}", left_out, smart);
+    }
+
+    let dear = json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY",
+        "quantity": 50_000, "product": "MIS"});
+    let refused = call(&ctx, "place_order", dear.clone()).await;
+    assert_eq!(refused["code"], "insufficient_funds", "{}", refused);
+    let required = refused["risk"]["details"]["required"].clone();
+    assert_eq!(refused["risk"]["details"], json!({"required": required}));
+    for told in [&refused["message"], &refused["risk"]["reason"]] {
+        let told = told.as_str().unwrap();
+        assert!(
+            told.contains("the funds are not told here") && !told.contains("available"),
+            "{}",
+            told
+        );
+    }
+    let text = refused.to_string();
+    assert!(
+        !text.contains("125000") && !text.contains("125,000"),
+        "{}",
+        text
+    );
+    let kept = trail(&h).await[0].to_string();
+    assert!(kept.contains("125000.50"), "{}", kept);
+    let own = call(&run(&h, "own"), "place_order", dear).await;
+    assert_eq!(own["risk"]["details"]["available"], "125000.50", "{}", own);
+    h.shutdown().await;
+}
+
+/// The card showed the trader one position and the account holds another:
+/// nothing is sent, and the bot is not told the quantities.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_moved_position_is_told_without_its_quantities() {
+    let h = H::new().await;
+    settings(&h, &[("trading_enabled", "true")]);
+    h.analyze(false);
+    held(&h, 100);
+    let args = target(150).as_object().cloned().unwrap();
+    orders::smart_order_preview(&h.ctx, "trader", Some("run-moved"), args).await;
+    held(&h, 130);
+    let mut ctx = run(&h, "moved");
+    ctx.scope.toolkits = Some(["market".to_string()].into());
+    let out = call(&ctx, "place_smart_order", target(150)).await;
+    assert_eq!(
+        out["message"],
+        "Your position in SBIN changed since this was checked. Nothing was sent; ask again."
+    );
     h.shutdown().await;
 }

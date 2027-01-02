@@ -252,6 +252,39 @@ async fn work_that_is_held_keeps_its_place_and_lets_the_next_one_by() {
     );
 }
 
+/// The system page counts what answers and what waits for its turn (the web's
+/// `test_the_system_report_counts_background_runs_by_kind`); work that waits
+/// for its own chat is not in that line.
+#[tokio::test]
+async fn the_system_page_counts_the_runs_that_work_and_wait() {
+    let b = bench();
+    let app = &b.t.ctx;
+    let line = app.agent.unattended().line();
+    let held = Work {
+        held: true,
+        ..b.work(1, ten())
+    };
+    let due = vec![held, b.work(2, ten()), b.work(3, ten()), b.work(4, ten())];
+    line.offer(app, due, &[], ten()).await;
+    assert_eq!(b.started(), [2]);
+    let shown = || {
+        let payload = crate::services::system_info::system_payload(app, None, true);
+        let report = crate::services::system_info::render_report(app, &payload, false).unwrap();
+        (payload["runtime"]["agent_background_runs"].clone(), report)
+    };
+    let (runs, report) = shown();
+    assert_eq!(
+        runs,
+        serde_json::json!({"running": {"ai": 1}, "queued": {"ai": 2}, "caps": {"ai": 2}})
+    );
+    assert!(report.contains("Agent background runs: 1 working, 2 waiting"));
+    b.book.slots.lock().clear();
+    line.forget();
+    assert!(shown()
+        .1
+        .contains("Agent background runs: 0 working, 0 waiting"));
+}
+
 /// "Run now" is the trader's: ahead of the line, and not past the limit.
 #[tokio::test]
 async fn a_run_the_trader_asks_for_goes_ahead_and_never_past_the_limit() {

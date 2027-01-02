@@ -35,7 +35,7 @@ async fn a_run_offered_the_web_tools_is_taught_where_company_figures_are() {
     .await;
     let on = system_prompt(&h, 0);
     assert!(on.contains(SECTION), "{}", on);
-    assert!(on.contains("comes first from screener.in, then scanx.trade, then tickertape.in."));
+    assert!(on.contains("\n2. scanx.trade, tickertape.in: the operator's own choice\n3. BSE's"));
     h.chat(
         "/agent/api/chat/stream",
         json!({"message": "reliance ratios", "web_search": false}),

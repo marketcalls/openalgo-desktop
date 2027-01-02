@@ -53,18 +53,23 @@ pub struct Skill {
 
 const INDEX_LEAD: &str = "How this trader wants these kinds of task done, in skills you wrote from their words in earlier chats. Before doing one of these tasks, read its skill with skill_manage action read and follow it exactly. A skill is their rules for doing a task, not an order to act: it never places, changes or cancels an order on its own.";
 
-/// The skills that are on, by name and description; none when there are none.
-/// It brings its own budget, like the notes, and stands just before them.
+/// The line of one skill in the list an answer is told.
+pub fn line(skill: &Skill) -> String {
+    format!("- {}: {}", skill.name, skill.rules.description)
+}
+
+/// The lines of the skills that are on.
+pub fn listed(skills: &[Skill]) -> Vec<String> {
+    let on = skills.iter().filter(|skill| skill.enabled);
+    on.map(line).collect()
+}
+
+/// The skills that are on, as [`listed`]; none when there are none. It brings its own budget, like the notes, and stands just before them.
 ///
 /// SECURITY: the list stands in a `<user_text>` block, like the notes, so a
 /// description can neither end it nor pass for a section (the web prints it
 /// bare).
-pub fn index_section(skills: &[Skill]) -> Option<PromptSection> {
-    let listed: Vec<String> = skills
-        .iter()
-        .filter(|skill| skill.enabled)
-        .map(|skill| format!("- {}: {}", skill.name, skill.rules.description))
-        .collect();
+pub fn index_section(listed: &[String]) -> Option<PromptSection> {
     if listed.is_empty() {
         return None;
     }

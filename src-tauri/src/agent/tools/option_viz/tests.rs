@@ -499,3 +499,45 @@ async fn premium_indicators_accept_a_single_object_and_json_text() {
         1
     );
 }
+
+/// Web `plot_payoff` of #2746: naming nothing is a mistake, not a request for
+/// the open positions, and a bot whose account tools are off is not given
+/// them when it asks, legs or no legs.
+#[tokio::test]
+async fn the_position_book_is_read_only_when_asked_for_and_allowed() {
+    use crate::agent::tools::testkit::Kit;
+    let kit = Kit::new();
+    let own = kit.ctx(crate::agent::contract::tool::Surface::Chat);
+    let off = kit.ctx_without_account();
+    for (ctx, args) in [
+        (&own, json!({})),
+        (&own, json!({"legs": [], "include_open_positions": false})),
+        (&off, json!({})),
+    ] {
+        let out = kit.call_in(&GROUP, ctx, "plot_payoff", args).await;
+        assert_eq!(
+            out.text(),
+            "The 'legs' argument is invalid: it names no contracts and include_open_positions is false. Name the contracts in legs, or set include_open_positions to true for the open positions."
+        );
+    }
+    for args in [
+        json!({"include_open_positions": true}),
+        json!({"legs": [{"symbol": "NIFTY27OCT2624500CE"}], "include_open_positions": true}),
+    ] {
+        let out = kit.call_in(&GROUP, &off, "plot_payoff", args).await;
+        assert_eq!(
+            out.text(),
+            "The 'legs' argument is invalid: this bot has its account tools off, so its position book is not read. Name the contracts of the structure in legs and leave include_open_positions out."
+        );
+    }
+    assert!(kit.account_calls().is_empty(), "nothing was read");
+    let args = json!({"include_open_positions": true});
+    let out = kit.call_in(&GROUP, &own, "plot_payoff", args).await;
+    assert!(
+        out.text()
+            .contains("the position book holds no open futures or options"),
+        "{}",
+        out.text()
+    );
+    assert_eq!(kit.account_calls().len(), 1);
+}

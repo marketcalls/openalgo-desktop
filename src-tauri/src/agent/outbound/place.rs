@@ -1,8 +1,9 @@
 //! Where an address named from outside leads, for the requests that follow
-//! one: a connector's sign-in (`mcp::oauth::reach`) and its media
-//! (`agent::media::fetch`). A name is looked up once, every address it has is
-//! judged, and the request connects to those same addresses ([`pinned`]), so
-//! it cannot change in between. TLS still checks the name.
+//! one: a connector's sign-in (`mcp::oauth::reach`), its media
+//! (`agent::media::fetch`) and a web page (`websearch::page_reader`). A name
+//! is looked up once, every address it has is judged, and the request connects
+//! to those same addresses ([`pinned`]), so it cannot change in between. TLS
+//! still checks the name.
 
 use crate::agent::mcp::address::never_dialled;
 use crate::agent::providers::egress::{unwrap_v4, GuardedResolver, Lookup};
@@ -65,6 +66,34 @@ pub fn pinned(url: &Url, addresses: &[SocketAddr]) -> Result<reqwest_agent::Clie
     )
 }
 
+/// Why no request goes to an address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotDialled {
+    /// Its host has no address.
+    Unknown,
+    /// Its host has an address that is somewhere else.
+    Elsewhere,
+    NoClient,
+}
+
+/// A client for one request to `url` ([`pinned`]), whose host has its every
+/// address at `wanted`.
+pub async fn dialled(
+    lookup: &dyn Lookup,
+    url: &Url,
+    wanted: Place,
+) -> Result<reqwest_agent::ClientBuilder, NotDialled> {
+    let found = resolve(lookup, url).await.ok_or(NotDialled::Unknown)?;
+    if !found.iter().all(|address| place(address.ip()) == wanted) {
+        return Err(NotDialled::Elsewhere);
+    }
+    // The model client's crate turns gzip on for every client here. It would
+    // be decoded without a bound, and its header gone before it is read.
+    pinned(url, &found)
+        .map(|rules| rules.no_gzip().no_deflate().no_brotli().no_zstd())
+        .map_err(|_| NotDialled::NoClient)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +110,10 @@ mod tests {
             ("10.1.2.3", Place::Network),
             ("100.64.0.9", Place::Network),
             ("fd12::1", Place::Network),
+            ("::ffff:10.1.2.3", Place::Network),
+            ("64:ff9b::10.1.2.3", Place::Network),
+            ("2002:a01:203::1", Place::Network),
+            ("168.63.129.16", Place::Network),
             ("169.254.169.254", Place::Never),
             ("::ffff:169.254.169.254", Place::Never),
             ("fd00:ec2::254", Place::Never),

@@ -186,6 +186,25 @@ async fn a_missing_section_is_named_not_drawn() {
     );
 }
 
+/// The card of a bot whose account tools are off has every part but the
+/// position, which is neither drawn nor told to the model.
+#[tokio::test]
+async fn a_bot_without_the_account_tools_draws_no_position() {
+    let kit = Kit::new();
+    kit.mock.set_quote(infy_quote(1520.5));
+    let ctx = kit.ctx_without_account();
+    let asked = json!({"symbol": "INFY", "exchange": "NSE"});
+    let out = kit.call_in(&GROUP, &ctx, "show_instrument", asked).await;
+    let spec = drawn(&ctx.viz);
+    assert!(spec.get("position").is_none());
+    assert_eq!(
+        spec["unavailable"]["position"],
+        "This bot has its account tools off, so the account is not read."
+    );
+    assert!(!out.text().contains("The operator is"), "{}", out.text());
+    assert!(kit.account_calls().is_empty());
+}
+
 #[tokio::test]
 async fn no_price_no_card_and_no_sink_no_claim() {
     let kit = Kit::new();

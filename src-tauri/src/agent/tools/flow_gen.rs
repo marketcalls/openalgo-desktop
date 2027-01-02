@@ -81,11 +81,12 @@ pub const IMPORT_SUFFIX: &str = " (imported)";
 /// of errors has one root cause, and the first few carry it.
 pub const MAX_REPORTED_ERRORS: usize = 50;
 
-/// The toolkit (web `ToolkitSpec` `flow_gen`): chat only, never the chart
-/// panel or voice; offered with trading off, since it places nothing.
+/// The toolkit (web `ToolkitSpec` `flow_gen`): the conversation page and the
+/// chart panel (openalgo#2750), never voice; offered with trading off, since
+/// it places nothing.
 pub const GROUP: ToolGroup = ToolGroup {
     key: "flow_gen",
-    surfaces: Surfaces::CHAT_ONLY,
+    surfaces: Surfaces::CHAT_AND_CHART,
     requires: &[],
     order: 70,
     description: "Validate Flow workflow JSON, and import a valid one as an inactive workflow.",

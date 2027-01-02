@@ -114,7 +114,7 @@ impl Target {
 pub struct Watch {
     pub id: i64,
     user: String,
-    bot: Option<i64>,
+    pub bot: Option<i64>,
     pub conversation: i64,
     pub symbol: String,
     pub exchange: String,

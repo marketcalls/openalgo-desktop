@@ -158,11 +158,11 @@ async fn the_chart_toolkit_stays_chart_only() {
     }
 }
 
-/// Q-114 (the web's `test_the_chart_panel_is_unchanged_by_the_new_surface`):
-/// orders reach the chart panel through the trading capability alone, the
-/// same gate as chat and voice; the chat-only authoring tools never do.
+/// Q-114: orders reach the chart panel through the trading capability alone,
+/// the same gate as chat and voice. Every toolkit of the conversation page is
+/// beside the chart (the web's `tools.NOT_ON_CHART` is empty, openalgo#2750).
 #[tokio::test]
-async fn the_chart_panel_has_orders_only_with_trading_and_no_chat_only_tools() {
+async fn the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading() {
     let kit = Kit::new();
     let keys = |trading_enabled: bool| -> Vec<&'static str> {
         let mut ctx = kit.ctx(Surface::Chart);
@@ -175,8 +175,14 @@ async fn the_chart_panel_has_orders_only_with_trading_and_no_chat_only_tools() {
     let chart = keys(true);
     assert!(chart.contains(&"orders"), "{:?}", chart);
     assert!(!keys(false).contains(&"orders"));
-    for chat_only in ["strategy_gen", "flow_gen"] {
-        assert!(!chart.contains(&chat_only), "{} on the chart", chat_only);
+    for group in TOOLKITS {
+        let on_the_page = group.surfaces.contains(Surface::Chat);
+        let beside_the_chart = group.surfaces.contains(Surface::Chart);
+        assert!(
+            beside_the_chart || !on_the_page,
+            "{} is not beside the chart",
+            group.key
+        );
     }
 }
 

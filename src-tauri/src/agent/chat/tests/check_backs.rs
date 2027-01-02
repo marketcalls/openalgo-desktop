@@ -259,8 +259,12 @@ async fn what_was_due_while_nobody_was_there_is_started_late_or_missed() {
         "{}",
         opening
     );
+    // Nobody is there when it comes due either, so no look finds it in time.
+    h.ctx().sessions.clear();
     let late = add(&h, conv);
     later(&h, Duration::hours(13)).await;
+    super::unattended::sign_in_again(&mut h);
+    later(&h, Duration::minutes(1)).await;
     let row = one(&h, conv).await;
     assert_eq!(
         (&row["id"], &row["status"]),

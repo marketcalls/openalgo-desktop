@@ -35,7 +35,11 @@ async fn the_configuration_describes_every_key_and_shows_none() {
         (json!(10), json!(200))
     );
     assert_eq!(c["fetch_provider"], "firecrawl");
-    assert_eq!(c["fetch_ready"], json!(false), "a Tavily key reads no page");
+    assert_eq!(
+        (c["fetch_direct"].clone(), c["fetch_ready"].clone()),
+        (json!(true), json!(true)),
+        "a page is read from this computer"
+    );
     assert_eq!(
         c["preferred_sources"],
         json!(["screener.in", "scanx.trade", "tickertape.in"])

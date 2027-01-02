@@ -275,6 +275,18 @@ pub fn undo(
     Ok(outcome)
 }
 
+/// Whether every write between the revisions `since` and `until` was the
+/// bot's own. Not when the history no longer tells of each of them.
+pub fn only_by_bot(conn: &Connection, owner: &Owner, since: i64, until: i64) -> Result<bool> {
+    let by_bot: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM ag_memory_change WHERE user_id = ?1 AND bot_id = ?2
+             AND revision > ?3 AND revision <= ?4 AND actor = ?5",
+        params![owner.user, owner.key(), since, until, Actor::Bot.as_str()],
+        |r| r.get(0),
+    )?;
+    Ok(by_bot == until - since)
+}
+
 /// The bot's memory writes, newest first, as the page reads them.
 pub fn changes(conn: &Connection, owner: &Owner) -> Result<Vec<Value>> {
     let mut rows = conn.prepare(

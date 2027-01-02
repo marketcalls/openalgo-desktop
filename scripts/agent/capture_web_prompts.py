@@ -23,11 +23,13 @@ next full capture, is recorded on its own from that web commit:
     ... capture_web_prompts.py /path/to/openalgo --ahead 59a10bb48 visualization show_data
 
 It writes only `src-tauri/src/agent/prompts/sections_ahead.json`, with exactly
-the base sections named, and what a prompt says about drawing a view: the
-section every surface carries and the guides `read_ui_guide` answers. The
-documents generated from the component libraries stand in those as `{core}` and
-`{guide}`, because the desktop generates its own. A full capture has the
-sections: delete that file's sections after one.
+the base sections named, each surface's own sections, the SDK guide
+`read_sdk_guide` answers (less its part on a routine's code, which the desktop
+does not run), and what a prompt says about drawing a view: the section every
+surface carries and the guides `read_ui_guide` answers. The documents generated
+from the component libraries stand in those as `{core}` and `{guide}`, because
+the desktop generates its own. A full capture has the sections: delete that
+file's sections after one.
 """
 
 from __future__ import annotations
@@ -84,19 +86,49 @@ def _views(prompts) -> dict:
     }
 
 
+def _spoken(prompts) -> dict:
+    """The spoken surface's section as a template with `{agent_name}`."""
+    voice = prompts.voice_surface_section(SENTINEL)
+    return {**_section(voice), "body": voice.body.replace(SENTINEL, "{agent_name}")}
+
+
+def _surfaces(prompts) -> dict:
+    """Each surface's own sections, without the one on views (`_views`)."""
+    view = prompts.OPENUI_POINTER_SECTION.key
+    return {
+        surface: [
+            _spoken(prompts) if surface == "voice" and s.key == "surface" else _section(s)
+            for s in prompts.SURFACE_SECTIONS[surface]
+            if s.key != view
+        ]
+        for surface in ("chat", "chart", "voice")
+    }
+
+
+def _sdk_guide(prompts) -> str:
+    """What `read_sdk_guide` answers, without the part on a routine's code."""
+    routines = "\n\n" + prompts._SDK_ROUTINE_CODE.strip()
+    if not prompts.SDK_GUIDE.endswith(routines):
+        raise SystemExit("the SDK guide no longer ends with its part on a routine's code")
+    return prompts.SDK_GUIDE.removesuffix(routines)
+
+
 def ahead(web_root: str, commit: str, keys: list[str]) -> None:
-    """Record the base sections `keys` of a later web commit, and its words on views."""
+    """Record the base sections `keys` of a later web commit, its surfaces' and its guides."""
     prompts = _prompts(web_root)
     known = {s.key: s for s in prompts.BASE_SECTIONS}
     out = ROOT / "src-tauri/src/agent/prompts/sections_ahead.json"
     record = {
         "_comment": (
             "Generated from the web's services/agent/prompts.py by "
-            "scripts/agent/capture_web_prompts.py --ahead: base sections of a later "
-            "web commit than sections.json. Never edit by hand."
+            "scripts/agent/capture_web_prompts.py --ahead: base sections, surfaces' "
+            "sections and guides of a later web commit than sections.json. Never edit "
+            "by hand."
         ),
         "web_commit": commit,
         "base": [_section(known[key]) for key in keys],
+        "surfaces": _surfaces(prompts),
+        "sdk_guide": _sdk_guide(prompts),
         **_views(prompts),
     }
     out.write_text(json.dumps(record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -108,7 +140,6 @@ def main(web_root: str) -> None:
     builder_src = Path(web_root, "services/agent/builder.py").read_text(encoding="utf-8")
     max_chars = int(re.search(r"^DEFAULT_MAX_PROMPT_CHARS = (\d+)", builder_src, re.M).group(1))
 
-    voice = prompts.voice_surface_section(SENTINEL)
     shipped_name = prompts._shipped_voice_agent_name()
     sections = {
         "_comment": (
@@ -122,8 +153,7 @@ def main(web_root: str) -> None:
         "chat": [_section(s) for s in prompts.SURFACE_SECTIONS["chat"]],
         "chart": [_section(s) for s in prompts.SURFACE_SECTIONS["chart"]],
         "voice": [
-            _section(s) if s.key != "surface" else
-            {**_section(voice), "body": voice.body.replace(SENTINEL, "{agent_name}")}
+            _section(s) if s.key != "surface" else _spoken(prompts)
             for s in prompts.SURFACE_SECTIONS["voice"]
         ],
     }

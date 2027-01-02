@@ -79,6 +79,7 @@ import {
 } from '@/lib/agent/webSearchRouting'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
+import { DirectFetchSwitch } from './DirectFetchSwitch'
 import { PASSED_DOT } from './SettingsList'
 
 /** The bounds the settings module enforces, mirrored only as input hints. */
@@ -462,6 +463,7 @@ export function WebSearchPanel() {
           <RoutingNotice state={searchRoutingState(config)} />
           <RoutingNotice state={researchRoutingState(config)} />
           <RoutingNotice state={fetchRoutingState(config)} />
+          <DirectFetchSwitch enabled={config.fetch_direct} onSaved={applyConfig} />
 
           <UsageMeter config={config} />
 

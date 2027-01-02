@@ -87,28 +87,37 @@ export function researchRoutingState(config: WebSearchConfig): RoutingState {
 }
 
 /**
- * What the saved configuration does when the agent opens a page. Without a
- * key the trader is told plainly that pages cannot be read, and what to do
- * about it, before a chat answer says so.
+ * What the saved configuration does when the agent opens a page. With no key
+ * and reading from this computer off, the trader is told plainly that pages
+ * cannot be read, and what to do about it, before a chat answer says so.
  */
 export function fetchRoutingState(config: WebSearchConfig): RoutingState {
   const chosen = providerOf(config, config.fetch_provider)
   const first = firstReady(config, FETCH_ORDER, config.fetch_provider)
   if (!first) {
-    return {
-      text:
-        'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key. Until one is ' +
-        'stored it can search but only read the short extracts.',
-      warn: true,
-    }
+    return config.fetch_direct
+      ? {
+          text:
+            'Pages are read from this computer. A page that needs a browser to show its text ' +
+            'reads better with an Exa, Firecrawl or TinyFish key, which is then tried first.',
+          warn: false,
+        }
+      : {
+          text:
+            'The agent cannot open pages: there is no Exa, Firecrawl or TinyFish key and reading ' +
+            'from this computer is off. Until one is set it can search but only read the short ' +
+            'extracts.',
+          warn: true,
+        }
   }
+  const behind = config.fetch_direct ? ', then from this computer if that fails' : ''
   if (chosen && !chosen.ready) {
     return {
-      text: `${chosen.label} is chosen for opening pages but has no key, so ${first.label} is used instead.`,
+      text: `${chosen.label} is chosen for opening pages but has no key, so ${first.label} is used instead${behind}.`,
       warn: false,
     }
   }
-  return { text: `Pages are opened with ${first.label}.`, warn: false }
+  return { text: `Pages are opened with ${first.label}${behind}.`, warn: false }
 }
 
 /** Who takes over each job of a provider once its key is removed. */

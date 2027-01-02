@@ -92,8 +92,8 @@ pub const FLOW_BUILDER: SkillSpec = SkillSpec {
     name: "flow-builder",
     title: "Flow",
     folder: ".claude/skills/flow-builder",
-    // Chat only, matching the Flow toolkit it hands off to.
-    surfaces: Surfaces::CHAT_ONLY,
+    // Where the Flow toolkit it hands off to is.
+    surfaces: Surfaces::CHAT_AND_CHART,
     agent_notes: "You cannot run validate.py, curl or SQL. Validate with validate_flow instead \
 of validate.py, and save with save_flow instead of the import route; it \
 imports the workflow inactive and the operator activates it in /flow. \

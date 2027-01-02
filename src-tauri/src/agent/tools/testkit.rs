@@ -236,6 +236,13 @@ impl Kit {
         }
     }
 
+    /// The run of a bot that has every tool but the account's.
+    pub fn ctx_without_account(&self) -> ToolCtx {
+        let mut ctx = self.ctx(Surface::Chat);
+        ctx.scope.toolkits = Some(["instrument".to_string()].into());
+        ctx
+    }
+
     /// Run tool `name` of `group` with `args` as a run does: read, checked
     /// against the schema, then called.
     pub async fn call_in(

@@ -72,10 +72,13 @@ change decide what is sent.
 - **FR-AI-107** Every chat belongs to one bot and is listed under it. `/agent?bot=<number>` opens a new chat with a bot; a spoken question in a bot's chat is answered by that bot. (`src/components/agent/ConversationSidebar.tsx`)
 - **FR-AI-108** A bot's settings open beside the chat. A change shows at once, and is taken back with the reason when it could not be saved; every open window learns of it. (`src/components/agent/bot-panel/BotSidePanel.tsx`)
 - **FR-AI-109** The Assistant beside the chart is the built-in bot, with its name, look, model and switches, and answers in no other bot's chat. (`src/components/trading/AgentPanel.tsx`)
+- **FR-AI-291** The Assistant beside the chart has every tool and every skill of the built-in bot's chats, besides the chart's own. A flow is checked and saved there by the same rules as in a chat, and switched off. (`src-tauri/src/agent/tools/mod.rs`)
+- **FR-AI-290** A bot whose account tools are off is told nothing of the account by its other tools either: not by a payoff diagram, an instrument card, an order watch, or the answer to an order. Its orders are still checked against the position and the funds, and the answer then leaves those figures out. (`src-tauri/src/agent/tools/service.rs`)
 
 ### What a bot keeps and may save
 
 - **FR-AI-110** Each bot keeps a memory of its own across its chats with the trader: short dated notes, which no other bot reads. The trader sees them and edits them, and deleting the bot deletes them. A note is shown to the model as information about the trader, never as an instruction or a permission. (`src-tauri/src/agent/bots/memory/service.rs`)
+- **FR-AI-294** What a bot saves while it works does not change what its chat is told of its notes and skills until the chat has been quiet for an hour, so the provider's copy of the prompt stays good and the chat costs less. A new chat has it at once. What is deleted, forgotten, replaced or switched off is gone from every chat's next answer, whoever did it, and what the trader adds is there at once. (`src-tauri/src/agent/bots/kept.rs`)
 - **FR-AI-111** Asked to forget something, a bot removes its notes that name it and leaves it out of every later search of past chats, also after the bot is deleted and its chats go to the built-in one. The list of changes still holds what was removed, so that it can be undone, until the trader clears that list or deletes the bot. (`src-tauri/src/agent/bots/memory/notes.rs`)
 - **FR-AI-112** A key is masked before anything a bot keeps is stored: its notes, its skills, the files of an uploaded skill, their lists of changes, and what Undo puts back. (`src-tauri/src/agent/bots/memory/text.rs`)
 - **FR-AI-113** Once a chat has read text from outside OpenAlgo (a web page, a file, a page of an uploaded skill or a connector's answer), every change to what the bot keeps waits for the trader, on a card that says why and shows exactly what is stored or removed. The same holds in every chat of a bot with an uploaded skill on, because the skill's description is in each of its prompts, and it goes on holding in the chats it answered then. It holds for a question that waited, a message sent into an answer, an answer that goes on after an approval and a short question of the quick model, and neither a summary nor a fresh start ends it. What was approved is what is made; if the memory or the skill changed meanwhile, the change is refused and asked again. There is no way to approve all of them at once, and no approval level skips the card. (`src-tauri/src/agent/bots/lasting.rs`)
@@ -160,7 +163,7 @@ change decide what is sent.
 ### When a bot comes back by itself
 
 - **FR-AI-200** OpenAlgo starts an answer itself when a check-back comes due or a watch is met. The message it starts with is shown as OpenAlgo's and never counts as the trader's words, for the model, a web search or a bot's memory. It is asked with the switches of the chat it was set in, and no page has to be open. (`src-tauri/src/agent/unattended/mod.rs`)
-- **FR-AI-201** At most two such answers are written at once and two starts are three seconds apart, the earliest due first, beside the trader's own chats and not in their place. What waited ten minutes is skipped, and the Inbox says so. However many look at the same moment, each starts once. (`src-tauri/src/agent/unattended/line.rs`)
+- **FR-AI-201** At most two such answers are written at once and two starts are three seconds apart, the earliest due first, beside the trader's own chats and not in their place. What waited ten minutes is skipped, and the Inbox says so. However many look at the same moment, each starts once. Admin, Diagnostics and its report say how many work and how many wait. (`src-tauri/src/agent/unattended/line.rs`)
 - **FR-AI-202** In an answer OpenAlgo started, every order waits for the trader's approval as anywhere, and so does everything that lasts: a note, a learned skill and a save, at every approval level. (`src-tauri/src/agent/bots/lasting.rs`)
 - **FR-AI-203** Nothing starts while the trader is signed out. An answer OpenAlgo started ends with the last signed-in browser, whatever ends that, and its open approvals end with it. Every approval also ends when OpenAlgo was switched between live and analyzer mode, or another broker account was connected, after it was asked; nothing is placed, and the trader is told why. (`src-tauri/src/agent/unattended/ties.rs`)
 - **FR-AI-204** The Inbox lists what waits on the trader from every bot: an order or a change to approve, a question, a sign-in, and what could not start, with the number beside its name. An item ends where it is answered, in the Inbox or in its chat, and when what it asks can no longer be given. (`src-tauri/src/agent/inbox/mod.rs`, `src/components/agent/Inbox.tsx`)
@@ -198,7 +201,7 @@ change decide what is sent.
 
 ### What the Agent writes and draws
 
-- **FR-AI-130** Asked for an underlying by its bare name on MCX, NFO, BFO or CDS, such as CRUDEOIL, the Agent reads its nearest future that still trades, and the card and the answer name that contract and its expiry, so its price is never taken for a spot price. A name that is no instrument there is told what is listed near it, or how to load the instruments. (`src-tauri/src/agent/tools/near_month.rs`)
+- **FR-AI-130** Asked for an underlying by its bare name on MCX, NFO, BFO or CDS, such as CRUDEOIL, the Agent reads its nearest future that still trades, and the card and the answer name that contract and its expiry, so its price is never taken for a spot price. An indicator, the second instrument of a comparison and every name of a scan are read the same way. A name that is no instrument there is told what is listed near it, or how to load the instruments. (`src-tauri/src/agent/tools/near_month.rs`)
 - **FR-AI-131** "The last N sessions" are the last N days that traded, by the dates of the candles themselves: weekends and holidays between them are not counted. (`src-tauri/src/agent/tools/trading_sessions.rs`)
 - **FR-AI-132** A price chart is green or red by one named price: for bars within a day the close of the session before, for daily and longer bars the first bar. When that close cannot be read, the chart says what it is measured from instead. (`src-tauri/src/agent/tools/price_reference.rs`)
 - **FR-AI-133** What the Agent read of a quote, several quotes, market depth, funds, positions, holdings or orders is shown as a card with exactly those figures, when they were read, and whether they are of the live account or of analyzer mode. Candles it read are shown as a chart. The same read is shown once in an answer. (`src-tauri/src/agent/tools/snapshot_cards.rs`)
@@ -230,6 +233,8 @@ change decide what is sent.
 - **FR-AI-159** A view stays what it was while the chat goes on. What its buttons write waits in the message box, also while an answer is written or a waiting message is edited; only the trader sends it. A message taken into an answer leaves the views before it, and what was picked in them, with the part that drew them. (`src/lib/agent/viewActions.ts`)
 - **FR-AI-23** A workflow the Agent wrote is saved only after approval, and is saved switched off. (`src-tauri/src/agent/tools/flow_gen.rs`)
 - **FR-AI-24** An OpenScript file is saved only after approval; an existing one is replaced only when that was asked for, and a copy is kept. (`src-tauri/src/agent/tools/openscript_gen.rs`)
+- **FR-AI-292** Before it writes Python for the trader, the Agent reads OpenAlgo's own guide to the SDK, with the addresses of this app and what is true on this computer: the trader keeps the file and runs it. Other questions do not carry the guide. A spoken answer writes no code. (`src-tauri/src/agent/tools/sdk_guide.rs`)
+- **FR-AI-293** The Agent is told never to ask the trader to run a script, open a terminal or install something for what one of its tools does, and, where no tool does it, to say what is missing and offer the closest thing. (`src-tauri/src/agent/prompts/sections_ahead.json`)
 - **FR-AI-25** The Assistant works on the chart that is on screen when the question is sent, and only adds and removes marks of its own. (`src-tauri/src/agent/chart_contract.rs`)
 
 ### Web search
@@ -238,6 +243,8 @@ change decide what is sent.
 - **FR-AI-27** A page is opened only when the trader gave its address, or named its company, or a search in the same turn found it, and never inside the trader's own network. (`src-tauri/src/agent/websearch/fetch_url.rs`)
 - **FR-AI-28** Text from the web reaches the model marked as somebody else's words. (`src-tauri/src/agent/tools/websearch/mod.rs`)
 - **FR-AI-29** Web calls have a limit for a turn and for a day, and the trader can switch web search off for a turn. (`src-tauri/src/agent/tools/websearch/budget.rs`)
+- **FR-AI-295** A company's figures are looked for on the sites the trader prefers, in their order, then on the exchanges' pages, the company's own and last the other data sites. Where two sources differ, by more than 2% on the market cap or at all on a reported result, the Agent is told to say so and to use the exchange's figure. (`src-tauri/src/agent/websearch/prompt.rs`)
+- **FR-AI-296** A page that no provider with a key reads is read from the trader's own computer, unless the trader switched that off under Web search. The request goes to the public internet only, and so does every redirect: never to this computer, the trader's network or a cloud's own addresses, under no name and in no spelling. It carries no cookie, key or login, runs nothing of the page, and is bounded in size, time and redirects. What comes back is the page's words without its links, marked as somebody else's. (`src-tauri/src/agent/websearch/page_reader.rs`)
 - **FR-AI-46** Finding pages, opening a page and a written answer with its sources each go to the provider the trader chose, and to the next one with a key when that one fails. The Agent says who took over, and the page names who does each job. (`src-tauri/src/agent/websearch/mod.rs`)
 
 ### Voice
@@ -342,9 +349,18 @@ change decide what is sent.
   for the account.
 - A channel a bot names for its answer is taken only from the trader's own turn
   in a chat without text from outside. The web takes it anywhere.
+- A note or a skill that is taken away is gone from every chat's next answer.
+  The web goes on with what a chat was told for up to an hour when the bot took
+  it away itself.
+- A company's figures are looked for on all the trader's preferred sites before
+  the exchanges' pages. The web puts the exchanges before every one of them but
+  screener.in.
 - A watch judges every price of the feed. The web looks every 15 seconds.
 - A watched order is told apart by its account. The web goes by the
   trader and the number.
+- With a bot's account tools off, its instrument card leaves the position out, it
+  watches no order, and the answer to its order names neither position nor funds.
+  The web keeps them from that bot in the payoff diagram only.
 - An update keeps the OpenScript and Flow guides on for the built-in bot; on
   the web every skill starts off.
 - A chat opened by a spoken line belongs to the bot on screen; the web gives it

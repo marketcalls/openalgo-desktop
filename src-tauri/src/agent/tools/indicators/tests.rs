@@ -10,7 +10,7 @@ use crate::agent::contract::tool::{Surface, ToolOutcome};
 use crate::agent::indicators::tests::support::{json as fixture, shape, COMPUTE};
 use crate::agent::tools::market::normalise::{lookback_range, today};
 use crate::agent::tools::spec_contract;
-use crate::agent::tools::testkit::{body, call_checked, tag, Kit};
+use crate::agent::tools::testkit::{body, call_checked, future_rows, tag, Kit};
 use crate::brokers::mock::MockCall;
 use crate::brokers::types::Candle;
 use serde_json::{json, Map, Value};
@@ -43,6 +43,27 @@ fn history_calls(kit: &Kit) -> usize {
         .iter()
         .filter(|c| matches!(c, MockCall::History(_)))
         .count()
+}
+
+/// The instruments whose candles were asked of the broker, each once.
+fn read_from_broker(kit: &Kit) -> Vec<String> {
+    let mut read: Vec<String> = Vec::new();
+    for call in kit.mock.calls() {
+        if let MockCall::History(asked) = call {
+            let name = format!("{}:{}", asked.key.exchange, asked.key.symbol);
+            if !read.contains(&name) {
+                read.push(name);
+            }
+        }
+    }
+    read
+}
+
+/// What the answer says a bare name was read as.
+fn corrections(out: &ToolOutcome) -> Vec<String> {
+    let notices = body(out)["notices"].as_array().cloned().unwrap_or_default();
+    let text = |n: &Value| n.as_str().map(str::to_string);
+    notices.iter().filter_map(text).collect()
 }
 
 /// The web's `compute()` result for `name` with its defaults on the trend.
@@ -222,6 +243,68 @@ async fn beta_needs_a_benchmark_and_fetches_it() {
     assert_eq!(b["bars_fetched"], 600, "{b}");
     assert_eq!(b["bars_computed_over"], 284);
     assert!(b["values"]["beta"][1].as_f64().is_some(), "{b}");
+}
+
+/// A bare underlying on a derivatives exchange has no candles of its own: it
+/// is computed on its near-month future and the answer says which (the web's
+/// `test_an_indicator_on_crudeoil_is_computed_on_the_near_month`).
+#[tokio::test]
+async fn an_indicator_on_a_bare_underlying_is_computed_on_its_near_month() {
+    let bare = [
+        ("compute_indicator", json!({"indicator": "sma"})),
+        ("compute_indicators_batch", json!({"indicators": ["sma"]})),
+    ];
+    for (tool, mut args) in bare {
+        let kit = kit_with_trend();
+        kit.app().symbols.load(future_rows());
+        args["symbol"] = json!("CRUDEOIL");
+        args["exchange"] = json!("MCX");
+        let out = kit.call(&GROUP, tool, args).await;
+        assert!(out.is_ok(), "{tool}: {out:?}");
+        assert_eq!(read_from_broker(&kit), ["MCX:CRUDEOIL19OCT26FUT"], "{tool}");
+        assert_eq!(body(&out)["symbol"], "CRUDEOIL19OCT26FUT", "{tool}");
+        let said = corrections(&out);
+        assert!(
+            said.iter()
+                .any(|n| n.contains("its near-month future CRUDEOIL19OCT26FUT")),
+            "{tool}: {said:?}"
+        );
+    }
+}
+
+/// The second instrument of a comparison is placed the same way, and a name
+/// that is listed is never moved.
+#[tokio::test]
+async fn a_comparison_with_a_bare_underlying_reads_its_near_month() {
+    let kit = kit_with_trend();
+    kit.app().symbols.load(future_rows());
+    let args = json!({"symbol": "GOLDM05NOV26FUT", "exchange": "MCX", "indicator": "beta", "compare_symbol": "GOLD", "last_n": 2});
+    let out = kit.call(&GROUP, "compute_indicator", args).await;
+    assert!(out.is_ok(), "{out:?}");
+    assert_eq!(
+        read_from_broker(&kit),
+        ["MCX:GOLDM05NOV26FUT", "MCX:GOLD04DEC26FUT"]
+    );
+    let said = corrections(&out);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].contains("its near-month future GOLD04DEC26FUT"));
+}
+
+/// The web's `test_a_scan_of_bare_names_scans_their_near_months`.
+#[tokio::test]
+async fn a_scan_of_bare_names_scans_their_near_months() {
+    let kit = kit_with_trend();
+    kit.app().symbols.load(future_rows());
+    let args = json!({"symbols": ["CRUDEOIL", "GOLD"], "exchange": "MCX", "indicator": "sma", "condition": "sma > 0"});
+    let out = kit.call(&GROUP, "scan_symbols", args).await;
+    let b = body(&out);
+    assert_eq!(b["scanned"], 2, "{b}");
+    assert_eq!(b["matches"][0]["symbol"], "CRUDEOIL19OCT26FUT");
+    assert_eq!(
+        read_from_broker(&kit),
+        ["MCX:CRUDEOIL19OCT26FUT", "MCX:GOLD04DEC26FUT"]
+    );
+    assert_eq!(corrections(&out).len(), 2, "{b}");
 }
 
 #[tokio::test]

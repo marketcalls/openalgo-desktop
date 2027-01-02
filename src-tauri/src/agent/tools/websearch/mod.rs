@@ -2,7 +2,7 @@
 //! for links from DuckDuckGo, Exa, Firecrawl, Tavily or TinyFish,
 //! `web_research` for a cited answer from Exa or Perplexity, and
 //! `web_fetch` for the text of one page through Exa, Firecrawl or
-//! TinyFish. Offered on every surface, only when the turn's Web search
+//! TinyFish, or from this computer. Offered on every surface, only when the turn's Web search
 //! switch is on (the composer's per-turn switch; absent means on).
 //!
 //! The safety envelope is the web's: the outgoing query is built from the

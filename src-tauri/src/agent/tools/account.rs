@@ -15,13 +15,15 @@ mod tests;
 
 use crate::agent::contract::json::json_safe;
 use crate::agent::contract::tool::{
-    AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, BotScope, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
 use crate::agent::prompts::untrusted::wrap_tool_result;
 use crate::agent::redact::redact;
 use crate::agent::tools::answer::{json_result, label};
 use crate::agent::tools::market::{data_of, VALID_EXCHANGES};
-use crate::agent::tools::service::{busy_message, failure_message, ServiceReply, SERVICE_TIMEOUT};
+use crate::agent::tools::service::{
+    busy_message, failure_message, ServiceReply, ACCOUNT_OFF, SERVICE_TIMEOUT,
+};
 use crate::agent::tools::snapshot_cards::{self, Asked};
 use crate::agent::tools::specs;
 use crate::agent::tools::values::{py_str, quote, type_name};
@@ -92,6 +94,12 @@ fn mode_of(note: Option<&str>) -> &'static str {
     } else {
         LIVE
     }
+}
+
+/// Whether the run's bot has its account tools on: the switch that governs
+/// every read of the account, whichever tool makes it.
+pub fn account_allowed(scope: &BotScope) -> bool {
+    scope.may_use(GROUP.key)
 }
 
 /// Whether a position quantity means "no position": true only when it
@@ -526,6 +534,7 @@ async fn get_order_status(
     // today's book answers 404, and that is an answer here, not a failure.
     let body = match ctx.api_post("orderstatus", request, SERVICE_TIMEOUT).await {
         ServiceReply::NoAnswer(_) => return Err(ToolOutcome::Retry(busy_message(label_name))),
+        ServiceReply::AccountOff => return Err(ToolOutcome::Retry(ACCOUNT_OFF.into())),
         ServiceReply::Answered { status: 404, .. } => {
             let note = format!(
                 "No order with id {} is in today's order book. That is an answer, not a failure: the id may belong to an earlier session, or the order was never accepted. Call get_orderbook to see today's orders.",

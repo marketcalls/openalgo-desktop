@@ -116,6 +116,51 @@ async fn a_fact_it_is_asked_to_remember_is_in_its_next_chat_and_in_no_other_bots
     );
 }
 
+/// What the bot saves while it works leaves the prompt of its chat as it was,
+/// so the provider's copy of it stays good; a new chat has it, and what the
+/// trader changes in the bot's memory is in the chat's next answer (the web's
+/// `test_agent_turn_context.py::TestATurn`).
+#[tokio::test]
+async fn a_chat_goes_on_with_what_it_was_told_until_the_trader_changes_it() {
+    let h = harness(vec![
+        calls(
+            "memory_update",
+            json!({"action": "append", "text": "Likes SILVER"}),
+        ),
+        said("Saved."),
+        said("Hi."),
+        said("Hi."),
+        said("Hi."),
+    ])
+    .await;
+    let by_hand = json!({"notes": "Likes NIFTY", "revision": 0});
+    let path = "/agent/api/bots/builtin/memory";
+    assert_eq!(h.json("PUT", path, Some(by_hand)).await.0, StatusCode::OK);
+    let chat = ask(&h, None, "chat").await;
+    let again = || async {
+        let body = json!({"message": "And now?", "conversation_id": chat});
+        let (s, _, raw) = h.chat("/agent/api/chat/stream", body).await;
+        assert_eq!(s, StatusCode::OK, "{}", raw);
+        idle(&h).await;
+    };
+    again().await;
+    ask(&h, None, "chat").await;
+    let has = |n: usize| {
+        let (prompt, _) = told(&h, n);
+        (
+            prompt.contains("Likes NIFTY"),
+            prompt.contains("Likes SILVER"),
+        )
+    };
+    assert_eq!(has(2), (true, false), "the same chat");
+    assert_eq!(has(3), (true, true), "a new chat");
+    let gone = json!({"notes": "Likes GOLD", "revision": 2});
+    assert_eq!(h.json("PUT", path, Some(gone)).await.0, StatusCode::OK);
+    again().await;
+    assert_eq!(has(4), (false, false), "what the trader took out");
+    assert!(told(&h, 4).0.contains("Likes GOLD"));
+}
+
 /// A bot not given the memory is told none of it and offered none of its
 /// tools; nor is a spoken question, whose answer has no such tool.
 #[tokio::test]

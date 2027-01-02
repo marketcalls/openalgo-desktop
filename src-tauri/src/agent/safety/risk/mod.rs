@@ -191,6 +191,21 @@ impl Verdict {
         })
     }
 
+    /// The verdict as a bot is told it that does not read the account: what
+    /// the order needs, and no figure of the funds.
+    pub fn without_funds(&self) -> Verdict {
+        if self.code != RiskCode::InsufficientFunds {
+            return self.clone();
+        }
+        let required = self.details.get("required");
+        let required = required.and_then(Value::as_str).unwrap_or_default();
+        blocked(
+            self.code,
+            format!("The order needs about {}, which is more than the funds that may be used for it. This bot has its account tools off, so the funds are not told here; the trader sees them on the Dashboard.", required),
+            json!({"required": required}),
+        )
+    }
+
     /// The claim this verdict holds, to give back or to settle.
     pub fn claim_token(&self) -> Option<&str> {
         self.details.get("claim_token").and_then(Value::as_str)
