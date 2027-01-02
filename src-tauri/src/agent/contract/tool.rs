@@ -148,7 +148,8 @@ pub struct BotScope {
 }
 
 impl BotScope {
-    /// Whether the bot may use the toolkit `key`.
+    /// Whether the run may use the toolkit `key`: what decides which tools it
+    /// is offered, and what it is told of them.
     pub fn may_use(&self, key: &str) -> bool {
         self.toolkits.as_ref().is_none_or(|t| t.contains(key))
     }

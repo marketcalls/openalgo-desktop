@@ -619,6 +619,7 @@ fn system_prompt(
     extra.extend(key.chat_app.then(chat_apps::told));
     prompts::build_system_prompt(&SystemPrompt {
         surface: Some(key.surface),
+        scope: Some(&r.scope),
         trading_enabled: caps.trading_enabled,
         analyzer_mode: r.analyzer || r.scope.sandbox_only,
         sandbox_bot: r.scope.sandbox_only,

@@ -1,8 +1,10 @@
 //! A run of an automation, through the clock and a whole answer: the web's
 //! `TestClock` and `TestRunNow`, and what holds for its orders.
 
+use super::bots::change;
 use super::live::{chat_of, held, idle, order};
 use super::session_end::{sent, ORDERS};
+use super::taught::{of_a_bot, right};
 use super::unattended::{approve, sign_in_again};
 use super::*;
 use crate::agent::bots::levels::{store as level_store, Level};
@@ -463,6 +465,23 @@ async fn its_report_also_goes_where_the_trader_chose() {
     assert!(system.contains("THIS TURN: ALSO SENT AS TEXT"));
     assert_eq!(runs(&h, id).await[0]["report"], "posted");
     assert_eq!(card(&h).await["delivery_error"], Value::Null);
+}
+
+/// It is told what its bot is offered. Its report is sent on as text, and it is
+/// read in its chat too, so it may draw there what it wrote itself (the web's
+/// `offered_toolkits` takes that from a chat app's own answers alone).
+#[tokio::test]
+async fn its_run_is_told_what_its_bot_is_offered() {
+    let (h, id, _provider) = with_slack(vec![Reply::Text(vec!["Up 40."])]).await;
+    h.ctx().agent.set_toolkits(crate::agent::tools::TOOLKITS);
+    change(&h, "builtin", json!({"toolkits": ["market", "openui"]})).await;
+    look_after(&h, 5).await;
+    assert_eq!(runs(&h, id).await.len(), 1);
+    let scope = of_a_bot(&["market", "openui"]);
+    let (prompt, offered) = right(&h.fake.sent()[0], Surface::Chat, &scope);
+    assert!(prompt.contains("THIS TURN: ALSO SENT AS TEXT"));
+    assert!(offered.contains("render_ui") && offered.contains("get_quote"));
+    assert!(!offered.contains("get_funds"));
 }
 
 /// Reads the trader's positions, in sandbox mode, and draws the card.

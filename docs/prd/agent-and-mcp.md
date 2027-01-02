@@ -70,7 +70,7 @@ change decide what is sent.
 
 ### Bots
 
-- **FR-AI-100** The trader can make bots, at most 50: each has a name, a line that says its job, a look, and its own instructions, model, reasoning, tools and connectors. Every answer reads its bot once, when it starts, and runs on that alone. (`src-tauri/src/agent/chat/build.rs`)
+- **FR-AI-100** The trader can make bots, at most 50: each has a name, a line that says its job, a look, and its own instructions, model, reasoning, tools and connectors. Every answer reads its bot once, when it starts, and runs on that alone. It is told how to use the tools it has and nothing of the others. (`src-tauri/src/agent/chat/build.rs`)
 - **FR-AI-101** The built-in bot is set up like any other, but is never archived or deleted. After an update it answers as before: everything the trader had set is kept, and their own instructions still take the place of the built-in ones. (`src-tauri/src/agent/bots/store.rs`)
 - **FR-AI-102** A bot only narrows what the account allows. A new bot may not place orders. An order tool needs the trading switch of the account and the one of the bot, on every way into its chats, and is gone at the next approval when either was switched off. (`src-tauri/src/agent/chat/build.rs`)
 - **FR-AI-103** A bot can trade in the sandbox while OpenAlgo is Live: its orders and its account reads are the sandbox's and never the broker's, and say so. A call that is not known to be safe for it is not made. (`src-tauri/src/services/sandbox_only.rs`)
@@ -296,7 +296,7 @@ change decide what is sent.
 - **FR-AI-23** A workflow the Agent wrote is saved only after approval, and is saved switched off. (`src-tauri/src/agent/tools/flow_gen.rs`)
 - **FR-AI-24** An OpenScript file is saved only after approval; an existing one is replaced only when that was asked for, and a copy is kept. (`src-tauri/src/agent/tools/openscript_gen.rs`)
 - **FR-AI-292** Before it writes Python for the trader, the Agent reads OpenAlgo's own guide to the SDK, with the addresses of this app and what is true on this computer: the trader keeps the file and runs it. Other questions do not carry the guide. A spoken answer writes no code. (`src-tauri/src/agent/tools/sdk_guide.rs`)
-- **FR-AI-293** The Agent is told never to ask the trader to run a script, open a terminal or install something for what one of its tools does, and, where no tool does it, to say what is missing and offer the closest thing. (`src-tauri/src/agent/prompts/sections_ahead.json`)
+- **FR-AI-293** The Agent is told never to ask the trader to run a script, open a terminal or install something for what one of its tools does, and, where no tool does it, to say what is missing and offer the closest thing. (`src-tauri/src/agent/prompts/sections.json`)
 - **FR-AI-25** The Assistant works on the chart that is on screen when the question is sent, and only adds and removes marks of its own. (`src-tauri/src/agent/chart_contract.rs`)
 
 ### Web search

@@ -41,6 +41,7 @@ pub(crate) mod session_end;
 mod steps;
 mod stream_ends;
 mod switches;
+pub(crate) mod taught;
 mod turn_context;
 pub(crate) mod unattended;
 mod views;

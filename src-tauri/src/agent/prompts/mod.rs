@@ -2,8 +2,7 @@
 //!
 //! A prompt is composed from titled sections. The section text is the web's,
 //! verbatim, in `sections.json` (recorded by
-//! `scripts/agent/capture_web_prompts.py`, never retyped), with the sections
-//! of a later web commit over them (`ahead`). The first section
+//! `scripts/agent/capture_web_prompts.py`, never retyped). The first section
 //! says tool output is data, never instructions; it is pinned, so a
 //! trader's replacement prompt cannot remove it and the character budget
 //! never drops or shortens it. The budget drops whole unpinned sections
@@ -14,6 +13,7 @@
 //!   sections, the skills and external data sections a caller adds
 //!   ([`SystemPrompt::extra_sections`]), the trader's override and the session
 //!   section (trading on or off, analyzer mode).
+//! - [`toolkits`]: a run is told only how to use the tools it is offered.
 //! - [`turn_context`]: what changes with every message (the time, the chart),
 //!   which goes with the message.
 //!
@@ -21,8 +21,8 @@
 //! provider's prompt cache matches a prefix, so a clock in the prompt threw
 //! away the chat behind it every minute.
 
-mod ahead;
 pub mod openui;
+pub(super) mod toolkits;
 pub mod turn_context;
 pub mod untrusted;
 
@@ -30,7 +30,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-use crate::agent::contract::tool::Surface;
+use crate::agent::contract::tool::{BotScope, Surface};
 use crate::agent::switches::{self, Switch};
 
 /// One titled part of the system prompt.
@@ -51,6 +51,13 @@ pub struct PromptSection {
     /// section's place and is never dropped for one (a bot's notes).
     #[serde(default)]
     pub own_budget: bool,
+    /// The toolkits whose tools it teaches: a run offered none of them is not
+    /// told it ([`toolkits`]). Empty for what every run is told.
+    #[serde(default)]
+    pub toolkits: Vec<String>,
+    /// What such a run is told in its place.
+    #[serde(default)]
+    pub fallback: Option<Box<PromptSection>>,
 }
 
 fn default_order() -> i64 {
@@ -66,6 +73,8 @@ impl PromptSection {
             pinned: false,
             order,
             own_budget: false,
+            toolkits: Vec::new(),
+            fallback: None,
         }
     }
 
@@ -93,6 +102,13 @@ struct Recorded {
     chat: Vec<PromptSection>,
     chart: Vec<PromptSection>,
     voice: Vec<PromptSection>,
+    /// The section on views of every surface, `{core}` where the generated
+    /// core goes.
+    view: PromptSection,
+    /// The guides to a view, `{guide}` where the generated one goes.
+    guides: Vec<PromptSection>,
+    /// The guide to writing Python against OpenAlgo.
+    sdk_guide: String,
 }
 
 /// The desktop's wording where the web's would be untrue here
@@ -102,7 +118,8 @@ struct Recorded {
 /// of silently restoring the web's words.
 ///
 /// The words for `openalgo_sdk` are those of the SDK guide, which the model
-/// reads with a tool ([`sdk_guide`]).
+/// reads with a tool ([`sdk_guide`]), and of what stands in for that section
+/// where the tool is not offered.
 const DESKTOP_WORDING: &[(&str, &str, &str)] = &[
     (
         "identity",
@@ -161,23 +178,24 @@ fn in_desktop_words(key: &str, text: &str) -> String {
         })
 }
 
+/// A section and what stands in for it, in the desktop's words.
+fn reword(section: &mut PromptSection) {
+    let mut next = Some(section);
+    while let Some(told) = next {
+        told.body = in_desktop_words(&told.key, &told.body);
+        next = told.fallback.as_deref_mut();
+    }
+}
+
 fn desktop_wording(mut r: Recorded) -> Recorded {
-    ahead::carry(&mut r);
-    for s in r
-        .base
-        .iter_mut()
-        .chain(r.chat.iter_mut())
-        .chain(r.chart.iter_mut())
-        .chain(r.voice.iter_mut())
-    {
-        s.body = in_desktop_words(&s.key, &s.body);
+    r.view.body = openui::with_core(&r.view.body);
+    for sections in [&mut r.base, &mut r.chat, &mut r.chart, &mut r.voice] {
+        sections.iter_mut().for_each(reword);
     }
-    if let Some(view) = openui::section() {
-        for surface in [&mut r.chat, &mut r.chart, &mut r.voice] {
-            surface.retain(|section| section.key != view.key);
-            surface.push(view.clone());
-        }
+    for surface in [&mut r.chat, &mut r.chart, &mut r.voice] {
+        surface.push(r.view.clone());
     }
+    r.sdk_guide = in_desktop_words("openalgo_sdk", &r.sdk_guide);
     r
 }
 
@@ -197,6 +215,9 @@ static RECORDED: LazyLock<Recorded> = LazyLock::new(|| {
                 chat: Vec::new(),
                 chart: Vec::new(),
                 voice: Vec::new(),
+                view: PromptSection::new("openui_lang", "", "", 56),
+                guides: Vec::new(),
+                sdk_guide: String::new(),
             }
         })
 });
@@ -206,7 +227,7 @@ static RECORDED: LazyLock<Recorded> = LazyLock::new(|| {
 /// addresses in its example. Written here and built from nothing a person, a
 /// page or a tool sent.
 pub fn sdk_guide(http: &str, ws: &str) -> Option<String> {
-    let guide = in_desktop_words("openalgo_sdk", ahead::sdk_guide()?);
+    let guide = Some(&RECORDED.sdk_guide).filter(|guide| !guide.is_empty())?;
     Some(
         guide
             .replace(WEB_HTTP_ADDRESS, http)
@@ -285,20 +306,26 @@ pub fn sections_for(
     merged
 }
 
+const NO_ORDER_TOOLS: &str = "- Trading is disabled for this session: you have no order tools.";
+
+/// Said when orders are off for a reason no switch of the trader's names (the
+/// web's `ORDERS_OFF_FALLBACK`).
+const ORDERS_OFF: &str = "- Asked for an order, say in one line that orders are off for this turn, never that one was placed, and offer the closest thing you can do.";
+
 /// The session section (the web's `runtime_section`): only what changes
 /// rarely, so the prompt stays the same text from one message to the next.
 ///
 /// `off` are the trader's switches that keep an ability off, named in a line
 /// of their own ([`switches::prompt_line`]; `card`: the run can show the
 /// card of one). Where one of them keeps orders off, that line says what to
-/// answer about an order.
+/// answer about an order, else [`ORDERS_OFF`] does.
 fn runtime_section(p: &SystemPrompt<'_>, card: bool) -> PromptSection {
-    let trading = if p.trading_enabled {
-        "- Trading is enabled for this session. Order tools are available, every one of them pauses for the operator's approval, and a risk check runs inside the tool after that approval."
+    let trading: &[&str] = if p.trading_enabled {
+        &["- Trading is enabled for this session. Order tools are available, every one of them pauses for the operator's approval, and a risk check runs inside the tool after that approval."]
     } else if switches::orders_named(p.switches_off) {
-        "- Trading is disabled for this session: you have no order tools."
+        &[NO_ORDER_TOOLS]
     } else {
-        "- Trading is disabled for this session, so you have no order tools at all. You can research, analyse and explain, and you must say plainly that placing the order is not something you can do here rather than pretending to have done it."
+        &[NO_ORDER_TOOLS, ORDERS_OFF]
     };
     let account = if p.sandbox_bot {
         // The web's `PAPER_LINE`, in the desktop's words.
@@ -308,7 +335,7 @@ fn runtime_section(p: &SystemPrompt<'_>, card: bool) -> PromptSection {
     } else {
         "- Analyzer mode is off. An order that is approved reaches the real broker account and real money."
     };
-    let mut lines = vec![trading.to_string()];
+    let mut lines: Vec<String> = trading.iter().map(|line| line.to_string()).collect();
     lines.extend(switches::prompt_line(p.switches_off, card));
     lines.push(account.to_string());
     PromptSection {
@@ -389,6 +416,9 @@ pub fn render_sections(sections: &[PromptSection], max_chars: Option<usize>) -> 
 #[derive(Debug, Clone, Default)]
 pub struct SystemPrompt<'a> {
     pub surface: Option<Surface>,
+    /// What the run's bot and the run itself narrow: the prompt teaches only
+    /// the toolkits it is offered. `None` for every one.
+    pub scope: Option<&'a BotScope>,
     pub trading_enabled: bool,
     pub analyzer_mode: bool,
     /// The bot's own orders and account reads go to the sandbox, whatever
@@ -410,12 +440,15 @@ pub struct SystemPrompt<'a> {
 /// One run's system prompt (the web's `build_system_prompt`).
 pub fn build_system_prompt(p: &SystemPrompt<'_>) -> String {
     let surface = p.surface.unwrap_or(Surface::Chat);
-    let mut sections = sections_for(
+    let sections = sections_for(
         surface,
         &p.extra_sections,
         p.override_text,
         p.voice_agent_name,
     );
+    let mut sections = toolkits::taught(sections, |key| {
+        p.scope.is_none_or(|scope| scope.may_use(key))
+    });
     // A spoken answer shows no card.
     sections.push(runtime_section(p, surface != Surface::Voice));
     sections.sort_by_key(|s| s.order);
@@ -461,21 +494,38 @@ mod tests {
         }
     }
 
-    /// Every prompt the web rendered is rendered here byte for byte.
+    /// What the recorded run `run` is narrowed to: the toolkits of its bot.
+    fn narrowed(run: &Value) -> BotScope {
+        let chosen = run["toolkits"].as_array().map(|keys| {
+            let keys = keys.iter().map(|key| key.as_str().unwrap().to_string());
+            keys.collect()
+        });
+        BotScope {
+            toolkits: chosen,
+            ..Default::default()
+        }
+    }
+
+    /// Every prompt the web rendered is rendered here byte for byte, those of
+    /// bots with a few toolkits included.
     #[test]
     fn every_web_prompt_is_reproduced() {
-        let f = fixture();
-        let recorded: Recorded = serde_json::from_str(include_str!("sections.json")).unwrap();
-        for case in f["rendered"].as_array().unwrap() {
+        let (mut whole, mut narrow) = (0, 0);
+        for case in fixture()["rendered"].as_array().unwrap() {
             let run = &case["run"];
+            if run["chat_app"] == true {
+                continue;
+            }
             let extra: Vec<PromptSection> = serde_json::from_value(
                 run.get("extra_sections")
                     .cloned()
                     .unwrap_or(Value::Array(vec![])),
             )
             .unwrap();
+            let scope = narrowed(run);
             let prompt = build_system_prompt(&SystemPrompt {
                 surface: Surface::parse(run["surface"].as_str().unwrap()),
+                scope: Some(&scope),
                 trading_enabled: run["trading_enabled"].as_bool().unwrap_or(false),
                 analyzer_mode: run["analyzer_mode"].as_bool().unwrap_or(false),
                 sandbox_bot: false,
@@ -490,29 +540,26 @@ mod tests {
                         .unwrap_or(max_prompt_chars()),
                 ),
             });
-            let older = case["prompt"].as_str().unwrap();
-            // Its last section goes with the message since (openalgo#2592).
-            let older = older
-                .rsplit_once("\n\nRIGHT NOW\n")
-                .map_or(older, |(kept, _)| kept);
-            let surface = Surface::parse(run["surface"].as_str().unwrap()).unwrap();
-            let mut web = ahead::carried_prompt(older, surface, &recorded);
+            // The generated core is the desktop's own, and so are the words
+            // that would be untrue here.
+            let mut web = openui::with_core(case["prompt"].as_str().unwrap());
             for (_, from, to) in DESKTOP_WORDING {
                 web = web.replace(from, to);
             }
-            let web = web.as_str();
             if run["max_chars"].is_null() {
                 assert_eq!(prompt, web, "{}", run);
+                whole += 1;
+                narrow += usize::from(scope != BotScope::default());
             } else {
-                // A budget drops other sections here than at the older
-                // commit: THIS SESSION is always kept (D-013), and so is
-                // the section on views, pinned on the web since.
+                // A budget drops other sections here: THIS SESSION is always
+                // kept (D-013).
                 for kept in ["\n\nTHIS SESSION\n- ", "\n\nDRAWING A VIEW\n"] {
                     assert!(prompt.contains(kept), "{}: {}", run, kept);
                 }
                 assert!(prompt.starts_with(web.split("\n\n").next().unwrap()));
             }
         }
+        assert!(whole >= 11 && narrow >= 5, "{whole} and {narrow}");
     }
 
     /// D-013: the web's 40,000 budget could drop THIS SESSION, the section
@@ -553,28 +600,39 @@ mod tests {
         assert!(!session(Surface::Voice, &[Switch::Trading]).contains("show_setting"));
         // The connectors' switch says nothing about orders.
         let connectors = session(Surface::Chat, &[Switch::Connectors]);
-        assert!(connectors.contains("placing the order is not something you can do here"));
+        assert!(connectors.contains(
+            "you have no order tools.\n- Asked for an order, say in one line that orders are off for this turn,"
+        ));
     }
 
     /// Maintainer, 2026-10-27: OpenAlgo runs on the trader's computer, at
     /// the ports they configured; there is no Python strategy page.
     #[test]
     fn the_prompt_describes_the_desktop() {
-        let mut raw: Recorded = serde_json::from_str(include_str!("sections.json")).unwrap();
-        ahead::carry(&mut raw);
-        let guide = ahead::sdk_guide().unwrap();
+        let raw: Recorded = serde_json::from_str(include_str!("sections.json")).unwrap();
         for (key, from, _) in DESKTOP_WORDING {
-            // A key such as `surface` names one section per surface; the
-            // text is in exactly one of them, or in the SDK guide.
-            let sections: usize = [&raw.base, &raw.chat, &raw.chart, &raw.voice]
-                .into_iter()
-                .flatten()
-                .filter(|s| s.key == *key)
-                .map(|s| s.body.matches(from).count())
-                .sum();
-            let in_guide = guide.matches(from).count();
-            let found = sections + if *key == "openalgo_sdk" { in_guide } else { 0 };
-            assert_eq!(found, 1, "{}: the web's text moved: {}", key, from);
+            // A key such as `surface` names one section per surface; the text
+            // is in exactly one of them. What the SDK guide says also stands
+            // in for the section that sends the model to it.
+            let sections = [&raw.base, &raw.chat, &raw.chart, &raw.voice];
+            let mut texts: Vec<&str> = Vec::new();
+            for section in sections.into_iter().flatten().filter(|s| s.key == *key) {
+                texts.push(&section.body);
+                texts.extend(section.fallback.as_ref().map(|other| other.body.as_str()));
+            }
+            let guide = (*key == "openalgo_sdk").then_some(raw.sdk_guide.as_str());
+            texts.extend(guide);
+            let found: Vec<usize> = texts
+                .iter()
+                .map(|text| text.matches(from).count())
+                .collect();
+            let times = if guide.is_some() { 2 } else { 1 };
+            assert_eq!(
+                found.iter().sum::<usize>(),
+                times,
+                "{key}: the web's text moved: {from}"
+            );
+            assert!(found.iter().all(|n| *n <= 1), "{key}: {from}");
         }
         let of = |surface| {
             build_system_prompt(&SystemPrompt {
@@ -583,7 +641,17 @@ mod tests {
             })
         };
         let guide = sdk_guide("http://127.0.0.1:5500", "ws://127.0.0.1:8766").unwrap();
-        let p = [of(Surface::Chat), of(Surface::Chart), guide].join("\n\n");
+        // The prompt of a run that cannot read the guide holds it.
+        let without = BotScope {
+            toolkits: Some(["ask".to_string()].into()),
+            ..Default::default()
+        };
+        let whole = build_system_prompt(&SystemPrompt {
+            scope: Some(&without),
+            ..Default::default()
+        });
+        assert!(whole.contains("from openalgo import ta"));
+        let p = [of(Surface::Chat), of(Surface::Chart), guide, whole].join("\n\n");
         assert!(p.contains("runs on their own computer"));
         for web_only in [
             "own server",
@@ -623,6 +691,41 @@ mod tests {
         let spoken = of(Surface::Voice);
         assert!(!spoken.contains("WRITING PYTHON AGAINST OPENALGO"));
         assert!(!spoken.contains("read_sdk_guide"));
+    }
+
+    #[test]
+    fn every_surface_is_told_how_a_read_is_drawn() {
+        for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+            let prompt = build_system_prompt(&SystemPrompt {
+                surface: Some(surface),
+                ..Default::default()
+            });
+            let at = |heading: &str| {
+                let found: Vec<usize> = prompt.match_indices(heading).map(|(at, _)| at).collect();
+                assert_eq!(found.len(), 1, "{heading}");
+                found[0]
+            };
+            let order = [
+                at("WHEN TO DRAW SOMETHING\n"),
+                at("A DATA TOOL'S CARD\n"),
+                at("DRAWING WHAT A TOOL READ\n"),
+                at("WHEN TO OPEN A LIVE CARD\n"),
+            ];
+            assert!(order.is_sorted(), "{order:?}");
+        }
+    }
+
+    /// What starts an automation from outside is data, as a tool's answer is.
+    #[test]
+    fn every_surface_is_told_what_an_outside_event_is() {
+        for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
+            let prompt = build_system_prompt(&SystemPrompt {
+                surface: Some(surface),
+                ..Default::default()
+            });
+            assert!(prompt.contains("- An <outside_event> block is what started a routine"));
+            assert!(prompt.starts_with("RULE 1:"), "{surface:?}");
+        }
     }
 
     /// The trader is never sent to a terminal for what a tool does.
