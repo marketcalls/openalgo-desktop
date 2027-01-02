@@ -18,7 +18,7 @@ use chrono::NaiveDate;
 use serde_json::{json, Value};
 
 const USER: &str = "trader";
-const CODE: &str = "study(\"Cross\")\nalert(close > open, \"Up\")\nplot(close)\n";
+const CODE: &str = "study(\"Cross\")\nif close > open\n    alert(\"Up\")\n";
 
 /// A moment of Friday 9 October 2026 in India.
 fn at(hour: u32, minute: u32) -> DateTime<Utc> {

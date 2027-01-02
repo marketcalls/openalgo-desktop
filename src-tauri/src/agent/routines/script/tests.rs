@@ -14,8 +14,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde_json::{json, Value};
 
 const USER: &str = "trader";
-const CODE: &str =
-    "study(\"Cross\")\nalert(crossover(close, sma(close, 20)), \"Above\")\nplot(close)\n";
+const CODE: &str = "study(\"Cross\")\nif crossUp(close, sma(close, 20))\n    alert(\"Above\")\n";
 
 /// A moment of Friday 9 October 2026 in India.
 fn at(hour: u32, minute: u32) -> DateTime<Utc> {
@@ -79,7 +78,11 @@ fn what_cannot_be_a_script_says_why() {
         ),
         (
             json!({"chart": {"symbol": "INFY", "exchange": "NSE", "interval": "7m"}}),
-            "interval is one of 1s",
+            "interval is one of 1m, 2m",
+        ),
+        (
+            json!({"chart": {"symbol": "INFY", "exchange": "NSE", "interval": "30s"}}),
+            "3h, 4h, D, W, M.",
         ),
         (json!({"time_limit": 4}), "5 to 300 seconds"),
         (json!({"time_limit": 301}), "5 to 300 seconds"),

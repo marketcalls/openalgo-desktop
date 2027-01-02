@@ -125,7 +125,7 @@ async fn a_delete_is_a_card_the_trader_approves() {
     }
 }
 
-const CODE: &str = "study(\"Cross\")\nalert(close > open, \"Up\")\n";
+const CODE: &str = "study(\"Cross\")\nif close > open\n    alert(\"Up\")\n";
 
 fn save_code(more: Value) -> Reply {
     let mut args = json!({

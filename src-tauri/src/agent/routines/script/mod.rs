@@ -204,17 +204,22 @@ fn chart(raw: &Value) -> Said<Chart> {
             VALID_EXCHANGES.join(", ")
         ));
     }
-    if !SUPPORTED_INTERVALS.contains(&interval.as_str()) {
-        return Err(format!(
-            "The interval is one of {}.",
-            SUPPORTED_INTERVALS.join(", ")
-        ));
+    let known: Vec<&str> = intervals().collect();
+    if !known.contains(&interval.as_str()) {
+        return Err(format!("The interval is one of {}.", known.join(", ")));
     }
     Ok(Chart {
         symbol,
         exchange,
         interval,
     })
+}
+
+/// The bars a script runs on: OpenAlgo's intervals that the language has a word
+/// for, which are whole minutes, hours, days, weeks and months.
+fn intervals() -> impl Iterator<Item = &'static str> {
+    let all = SUPPORTED_INTERVALS.iter().copied();
+    all.filter(|interval| !interval.ends_with(['s', 'Q', 'Y']))
 }
 
 fn seconds(raw: &Value) -> Said<i64> {
