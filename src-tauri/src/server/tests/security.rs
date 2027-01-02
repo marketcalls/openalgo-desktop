@@ -1895,7 +1895,7 @@ async fn s02_totp_guessing_waits_on_the_same_budget() {
 
 // ------------------------------------- bans: one address, one check
 
-fn ban(h: &H, ip: &str) {
+pub(super) fn ban(h: &H, ip: &str) {
     let c = h.ctx().logs.conn().unwrap();
     assert!(crate::db::sqlite::monitor::ban_ip(
         &c,
@@ -1914,7 +1914,7 @@ fn ban(h: &H, ip: &str) {
     h.ctx().monitor.reload_bans(h.ctx());
 }
 
-fn is_ban_refusal(s: StatusCode, b: &[u8]) -> bool {
+pub(super) fn is_ban_refusal(s: StatusCode, b: &[u8]) -> bool {
     s == StatusCode::FORBIDDEN && b.starts_with(b"Access Denied")
 }
 

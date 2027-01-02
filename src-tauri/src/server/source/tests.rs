@@ -421,3 +421,57 @@ fn only_the_trusted_proxy_says_the_browser_used_https() {
     ]);
     assert!(!proxied_https(Some(ip("127.0.0.1")), proxy, &twice));
 }
+
+/// Web `test/test_client_address_headers.py` (openalgo#3040,
+/// GHSA-c33p-3pm9-m7pm): the web read a visitor's own `CF-Connecting-IP`
+/// before the address its proxy wrote, so anyone picked the address their
+/// bans counted against. Here one header is read, the one the proxy writes;
+/// whatever else a visitor sends names nobody, for a request and for a device
+/// that signs in.
+#[test]
+fn a_visitor_cannot_claim_another_address() {
+    const VISITOR: &str = "203.0.113.66";
+    const CLAIMED: &str = "192.0.2.10";
+    let through_nginx = |connected: &str, header: &str| {
+        let mut sent = headers(&[("host", "algo.example.com"), (header, CLAIMED)]);
+        // What the installed site writes, over what the visitor sent
+        // (server/nginx/openalgo-proxy.conf).
+        for name in ["x-real-ip", "x-forwarded-for"] {
+            sent.insert(name, HeaderValue::from_str(connected).unwrap());
+        }
+        sent.insert(PROXY_SECRET_HEADER, HeaderValue::from_static(SECRET));
+        sent
+    };
+    for header in [
+        "cf-connecting-ip",
+        "true-client-ip",
+        "x-client-ip",
+        "x-real-ip",
+        "x-forwarded-for",
+        "forwarded",
+    ] {
+        for read in [ClientIpHeader::RealIp, ClientIpHeader::ForwardedFor] {
+            let seen = |connected: &str| {
+                let own = |p: Option<u16>| p == Some(APP_PORT);
+                let listener = listener_behind(&own, Some("127.0.0.1"), read);
+                let sent = through_nginx(connected, header);
+                classify(Some(ip("127.0.0.1")), &sent, None, &listener)
+            };
+            let visitor = seen(VISITOR);
+            assert_eq!(visitor, Source::Proxied(ip(VISITOR)), "{header}");
+            let device = crate::device_auth::network::Peer::new(visitor, true);
+            assert_eq!(device.address, VISITOR, "{header}");
+            // Cloudflare's own address is a visitor like any other: where a
+            // site is behind Cloudflare, nginx reads the visitor's from it
+            // (`openalgo-ctl cloudflare on`), so nobody inside Cloudflare's
+            // network is believed by the app.
+            let cloudflare = "172.68.10.20";
+            assert_eq!(seen(cloudflare), Source::Proxied(ip(cloudflare)));
+            // A tunnel on the server connects from loopback: one shared
+            // caller, never an address it says.
+            let tunnel = seen("127.0.0.1");
+            assert_eq!(tunnel.network_address(), None, "{header}");
+            assert_eq!(tunnel.ip(), PROXIED_CALLER, "{header}");
+        }
+    }
+}

@@ -3,8 +3,8 @@
 //! and the security headers on every answer.
 
 use super::security::{
-    advance, app_port, failures, from_page, from_peer, right_login, start_the_wait, wrong_login,
-    MINUTE,
+    advance, app_port, ban, failures, from_page, from_peer, is_ban_refusal, right_login,
+    start_the_wait, wrong_login, MINUTE,
 };
 use super::*;
 use crate::server::ratelimit::{Bucket, SignInSource, BACKOFF_FREE_FAILURES};
@@ -640,4 +640,61 @@ async fn a_connector_sign_in_from_elsewhere_comes_back_with_its_session() {
         let (s, _, _) = h.send(over_https(proxied(r, VISITOR))).await;
         assert_eq!(s, status, "{:?}", cookie);
     }
+}
+
+/// Web `test_a_banned_visitor_stays_banned` and
+/// `test_the_webhook_allowlist_holds` (openalgo#3040): through nginx, a
+/// visitor who writes another address into any header leaves no ban behind
+/// and passes no webhook's list of allowed addresses.
+#[tokio::test]
+async fn a_claimed_address_leaves_no_ban_and_passes_no_webhook_list() {
+    const CLAIMED: &str = "192.0.2.10";
+    let h = H::new();
+    h.setup();
+    behind_proxy(&h);
+    let token = crate::strategy::store::generate_webhook_token();
+    h.ctx()
+        .sqlite
+        .conn()
+        .unwrap()
+        .execute(
+            "INSERT INTO sm_strategy (user_id, name, universe_tab, underlying,
+                 underlying_exchange, webhook_token_hash, webhook_ip_allowlist,
+                 created_at, updated_at)
+             VALUES ('trader', 's1', 'index', 'NIFTY', 'NSE_INDEX', ?1,
+                 '[\"192.0.2.10/32\"]', 'x', 'x')",
+            [crate::strategy::store::hash_webhook_token(&token)],
+        )
+        .unwrap();
+    let webhook = || post_json(&format!("/strategy/webhook/{token}"), json!({}));
+    let claiming = |mut r: Request<Body>, header: &str, visitor: &str| {
+        let name = axum::http::HeaderName::from_bytes(header.as_bytes()).unwrap();
+        r.headers_mut().insert(name, CLAIMED.parse().unwrap());
+        // nginx writes its two headers over the visitor's.
+        proxied(r, visitor)
+    };
+    let headers = [
+        "cf-connecting-ip",
+        "true-client-ip",
+        "x-client-ip",
+        "x-real-ip",
+        "x-forwarded-for",
+    ];
+    for header in headers {
+        let (_, v) = h.json(claiming(webhook(), header, VISITOR)).await;
+        assert_eq!(v["result"], "rejected_ip", "{header}: {v}");
+    }
+    let (_, v) = h.json(proxied(webhook(), CLAIMED)).await;
+    assert_ne!(v["result"], "rejected_ip", "the listed address: {v}");
+
+    ban(&h, VISITOR);
+    for header in headers {
+        let asked = claiming(get("/auth/check-setup"), header, VISITOR);
+        let (s, _, b) = h.send(asked).await;
+        assert!(is_ban_refusal(s, &b), "{header}: {s} {b:?}");
+    }
+    let (s, _, _) = h
+        .send(proxied(get("/auth/check-setup"), OTHER_VISITOR))
+        .await;
+    assert_eq!(s, StatusCode::OK, "another visitor");
 }
