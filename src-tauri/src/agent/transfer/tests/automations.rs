@@ -8,6 +8,7 @@ use crate::agent::routines::checks::asked;
 use crate::agent::routines::pages::Check;
 use crate::agent::routines::store::{self as routines, ReportPlace, ReportTo, Routine, Trigger};
 use crate::agent::routines::{limits, service as routine, webhooks};
+use crate::agent::transfer::store;
 use crate::agent::watches::level::{longest, Level};
 use crate::agent::watches::store::{self as watches, NewWatch, Target, Watch};
 use chrono::{DateTime, Duration, Utc};
@@ -370,6 +371,36 @@ async fn what_a_bot_has_already_is_skipped() {
         routines_of(&h, &of(None))[0].fields.enabled,
         "the trader's own stays on"
     );
+}
+
+/// An automation or a price watch alone makes a bot one that holds what a
+/// file says, also a bot that was here.
+#[tokio::test]
+async fn a_bot_that_gets_nothing_else_still_holds_a_files_words() {
+    for (name, brings) in [("routines", one(json!({}))), ("watches", Value::Null)] {
+        let h = desk().await;
+        let brings = match brings {
+            Value::Null => watch(24_500.0, in_days(&h, 2)),
+            automation => automation,
+        };
+        let part = format!("bots/bot-1/{}.json", name);
+        let bare = bot_part(
+            json!({"description": null, "instructions": null}),
+            json!({}),
+        );
+        let file = agent_file(&[
+            ("bots/bot-1/bot.json", bare),
+            (part.as_str(), json!([brings])),
+        ]);
+        let marked = || {
+            let conn = h.ctx().sqlite.conn().unwrap();
+            store::is_from_file(&conn, &of(None)).unwrap()
+        };
+        assert!(!marked());
+        let told = imported(&h, &file, &json!({"bots": {"bot-1": "builtin"}})).await;
+        assert_eq!(told["bots"][0]["counts"][name], 1, "{}", told);
+        assert!(marked(), "{}", name);
+    }
 }
 
 /// A bot keeps the limits it has here, and so does the trader over all bots.

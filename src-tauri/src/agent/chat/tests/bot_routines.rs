@@ -108,6 +108,20 @@ async fn a_delete_is_a_card_the_trader_approves() {
         let (s, v) = approve(&h, card["run_id"].as_str().unwrap(), conv).await;
         assert_eq!(s, StatusCode::OK, "{}", v);
         assert!(listed(&h).await.is_empty());
+        // The trail outlives the automation: it has the decision, not the task.
+        let trail: Vec<String> = h
+            .ctx()
+            .logs
+            .conn()
+            .unwrap()
+            .prepare("SELECT COALESCE(args, '') FROM ag_audit WHERE phase = 'decision'")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(trail.len(), 1);
+        assert!(!trail[0].contains("NIFTY"), "{}", trail[0]);
     }
 }
 
