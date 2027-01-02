@@ -179,6 +179,8 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - **A new bot may not place orders** until you switch on May place orders for
   it, and only if trading is on in the Agent settings too. Every order still
   waits for your approval. All bots share your order limits.
+- **A new bot helps you set it up.** Pick a job, and it proposes its name,
+  instructions, tools and a first automation. Nothing is saved until you save it.
 - **Trade in the sandbox** lets one bot practise while OpenAlgo is Live. Its
   orders never reach your broker, and the approval card says so. In Semi-Auto
   they are filled in the sandbox as soon as you approve them and do not go to
@@ -235,6 +237,37 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - **An approval now also ends** when you switch between live and analyzer mode or
   connect another broker account after it was asked. Ask the bot again.
 
+### Automations
+
+- **Give a bot a task and it does it by itself**: at set times ("every weekday at
+  9:20"), when an order of yours fills or is rejected, when TradingView or another
+  service calls its address, or when a page you chose changes. Ask for one in the
+  chat, or make it on the new Automations page.
+- **Every order an automation wants waits for your approval.**
+- Each run is a conversation of its own. Its result comes into the bot's
+  conversation and, if you like, to Telegram, WhatsApp, Slack or Discord.
+- The Automations page lists them by bot or as a week, with Pause all, a switch for
+  each bot, Undo and Run now. What a bot set itself to look at again stands there
+  too.
+- An order you place in your broker's own app starts no automation.
+- Like everything a bot does by itself, an automation runs only while OpenAlgo is
+  open and you are signed in. When you quit, OpenAlgo names the automations that
+  stop.
+- A watched page needs no key of a search service: your own computer reads it.
+
+### Talk to your bots from a chat app
+
+- **Write to a bot from Telegram, WhatsApp, Slack or Discord.** Pair an app under
+  System, Admin, Agent Config, Chat apps. Only the account you paired is answered,
+  and a new OpenAlgo password or a reset of your account ends the pairing.
+- **Approve an order from your phone, if you switch that on for the app.** It is
+  one exact order, shown in full, once. It is off at first.
+- Answer a bot's question there too. In Telegram and WhatsApp you can also answer
+  what an automation's report asks.
+- A picture, video or sound that a connector made for an answer arrives as a file.
+- Ask for the week's tokens and spend with `/usage`.
+- Do not type a password or a PIN into any chat.
+
 ### Move the Agent to another computer
 
 - **Save your Agent as one file and import it on another computer**, in the
@@ -249,7 +282,9 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - Save one bot as a file from its menu, and bring one in from Create a new bot.
 - Bring in skills from a zip file or a folder, and what another assistant knows
   about you: OpenAlgo gives you a question to ask it, and you paste its reply.
-- Automations in a file from OpenAlgo web are not imported. The review says so.
+- Automations and price watches come along. They arrive switched off, without a
+  webhook address and without orders, and you read each one, with its task and its
+  time, before you import.
 
 ### The Agent's cards and charts
 
@@ -319,7 +354,13 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - Each question sends less text, so it costs less.
 - Copy a table from an answer, or save it as a CSV file.
 - Each conversation has its own address: reload, Back and a link open it.
-- Search all your conversations (Ctrl+K, on a Mac Cmd+K).
+- Search all your conversations (Ctrl+K, on a Mac Cmd+K). Search, Inbox,
+  Automations and New chat stand in one row above them.
+- A conversation you begin beside the chart is in the Agent page's list too, marked
+  Charts, and goes on there.
+- The Agent page fits a phone and a narrow window.
+- Your own messages wear the bot's colour. You can switch that off in the Agent
+  settings.
 - Each conversation keeps its own model. Before, a pick in the model menu held
   everywhere; now a new conversation starts on the default model. If you want
   another one, make it the default in Agent settings.
@@ -348,6 +389,10 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - **Sign in to a connector in your browser**, or with a client ID and secret.
   OpenAlgo names the host that gets the access before you press Connect. From
   another computer this needs OpenAlgo Server at its https address.
+- **A connector can show a page of its own in the chat**, such as a diagram it
+  draws. The page is kept apart from OpenAlgo and reaches only its own connector,
+  with each tool as you allowed it. To turn it off: Show its views in chat, on the
+  connector's page.
 - **Images, video and sound from a connector** show in the chat and can be
   downloaded. They are kept with the chat and removed with it.
 - The Agent reads a long list from a connector whole, and can filter, sort and add
