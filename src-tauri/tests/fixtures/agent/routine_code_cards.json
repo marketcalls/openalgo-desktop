@@ -1,0 +1,110 @@
+{
+  "about": "What the trader's card is given for a call of routine_code, written by hand. routines/by_bot/tests.rs makes each call (asked) and holds the card the server draws to it (shown); AutomationRequest.test.tsx draws the same cards on the page. A field renamed on one side fails on the other.",
+  "new": {
+    "asked": {
+      "name": "Above its average",
+      "kind": "code",
+      "task": "Tells me when NIFTY closes above its average.",
+      "schedule": "daily at 15:35",
+      "chart": {
+        "symbol": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "interval": "D"
+      },
+      "code": "version 1\n\n// Tells me when NIFTY closes above its 20 bar average.\nmean = sma(close, 20)\n\nstudy(\"Above its average\", overlay = true)\nplot(mean, \"SMA\")\n\n// One alert for each bar that closes above it after one that did not.\nif crossUp(close, mean)\n    alert(\"NIFTY closed above its 20 bar average. Look at the open positions, the day's high and low and the volume before you do anything about it.\", id = \"above\")\n"
+    },
+    "shown": {
+      "action": "code",
+      "bot": "OpenAlgo",
+      "ai_runs_per_day": 24,
+      "offers_orders": false,
+      "web_search": false,
+      "paused": false,
+      "routine": 0,
+      "kind": "code",
+      "name": "Above its average",
+      "when": "Every day at 15:35 IST",
+      "task": "Tells me when NIFTY closes above its average.",
+      "code": "version 1\n\n// Tells me when NIFTY closes above its 20 bar average.\nmean = sma(close, 20)\n\nstudy(\"Above its average\", overlay = true)\nplot(mean, \"SMA\")\n\n// One alert for each bar that closes above it after one that did not.\nif crossUp(close, mean)\n    alert(\"NIFTY closed above its 20 bar average. Look at the open positions, the day's high and low and the volume before you do anything about it.\", id = \"above\")\n",
+      "chart": {
+        "symbol": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "interval": "D"
+      },
+      "time_limit": 60
+    }
+  },
+  "replaces": {
+    "asked": {
+      "code": "version 1\n\nstudy(\"Above its average\", overlay = true)\nmean = sma(close, 50)\nplot(mean, \"SMA\")\nif crossUp(close, mean)\n    alert(\"NIFTY closed above its 50 bar average.\", id = \"above\")\n",
+      "time_limit": 90
+    },
+    "shown": {
+      "action": "code",
+      "bot": "OpenAlgo",
+      "ai_runs_per_day": 24,
+      "offers_orders": false,
+      "web_search": false,
+      "paused": false,
+      "routine": 1,
+      "kind": "code",
+      "name": "Above its average",
+      "when": "Every day at 15:35 IST",
+      "task": "Tells me when NIFTY closes above its average.",
+      "code": "version 1\n\nstudy(\"Above its average\", overlay = true)\nmean = sma(close, 50)\nplot(mean, \"SMA\")\nif crossUp(close, mean)\n    alert(\"NIFTY closed above its 50 bar average.\", id = \"above\")\n",
+      "chart": {
+        "symbol": "NIFTY",
+        "exchange": "NSE_INDEX",
+        "interval": "D"
+      },
+      "time_limit": 90,
+      "before": {
+        "code": "version 1\n\n// Tells me when NIFTY closes above its 20 bar average.\nmean = sma(close, 20)\n\nstudy(\"Above its average\", overlay = true)\nplot(mean, \"SMA\")\n\n// One alert for each bar that closes above it after one that did not.\nif crossUp(close, mean)\n    alert(\"NIFTY closed above its 20 bar average. Look at the open positions, the day's high and low and the volume before you do anything about it.\", id = \"above\")\n",
+        "chart": {
+          "symbol": "NIFTY",
+          "exchange": "NSE_INDEX",
+          "interval": "D"
+        },
+        "time_limit": 60
+      }
+    }
+  },
+  "check": {
+    "asked": {
+      "name": "Ask about INFY",
+      "kind": "check",
+      "check": {
+        "type": "code"
+      },
+      "task": "Say what this means for my positions.",
+      "schedule": "0 15 * * MON-FRI",
+      "chart": {
+        "symbol": "INFY",
+        "exchange": "NSE",
+        "interval": "15m"
+      },
+      "time_limit": 120,
+      "code": "version 1\n\nstudy(\"Above its average\", overlay = true)\nmean = sma(close, 50)\nplot(mean, \"SMA\")\nif crossUp(close, mean)\n    alert(\"NIFTY closed above its 50 bar average.\", id = \"above\")\n"
+    },
+    "shown": {
+      "action": "code",
+      "bot": "OpenAlgo",
+      "ai_runs_per_day": 24,
+      "offers_orders": false,
+      "web_search": false,
+      "paused": false,
+      "routine": 0,
+      "kind": "check",
+      "name": "Ask about INFY",
+      "when": "Weekdays at 15:00 IST",
+      "task": "Say what this means for my positions.",
+      "code": "version 1\n\nstudy(\"Above its average\", overlay = true)\nmean = sma(close, 50)\nplot(mean, \"SMA\")\nif crossUp(close, mean)\n    alert(\"NIFTY closed above its 50 bar average.\", id = \"above\")\n",
+      "chart": {
+        "symbol": "INFY",
+        "exchange": "NSE",
+        "interval": "15m"
+      },
+      "time_limit": 120
+    }
+  }
+}

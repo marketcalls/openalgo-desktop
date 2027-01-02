@@ -1,13 +1,15 @@
 import type { ReportChannel } from '@/api/agent'
 import type {
   Routine,
+  RoutineCheck,
   RoutineEventName,
   RoutineSchedule,
-  RoutineScheduleWords,
   RoutineTrigger,
   RoutineValues,
 } from '@/api/agentRoutines'
-import { AI_RUNS_PER_DAY, istToday, WEEKDAYS } from './routines'
+import { codeIsUnread, scriptShown } from './automationCode'
+import { waitsFor } from './automations'
+import { AI_RUNS_PER_DAY, istToday, type ScheduleAsked, WEEKDAYS } from './routines'
 
 /** How the editor asks when: a preset by its fields, or `custom` in words or cron. */
 export type Preset = 'interval' | 'daily' | 'weekly' | 'monthly' | 'yearly' | 'once' | 'custom'
@@ -22,10 +24,15 @@ export const PRESETS: ReadonlyArray<{ preset: Preset; label: string }> = [
   { preset: 'custom', label: 'Custom' },
 ]
 
-/** What each run does: a turn of its bot, or a check that wakes the bot. */
+/** What each run does: a turn of its bot, its own code, or a check that wakes the bot. */
 export type RunKind = Routine['kind']
 
 export const RUN_KINDS: ReadonlyArray<{ kind: RunKind; label: string; hint: string }> = [
+  {
+    kind: 'code',
+    label: 'Code',
+    hint: 'An OpenScript of yours runs on its own, no AI. What it finds is sent to you.',
+  },
   {
     kind: 'ai',
     label: 'AI',
@@ -34,9 +41,12 @@ export const RUN_KINDS: ReadonlyArray<{ kind: RunKind; label: string; hint: stri
   {
     kind: 'check',
     label: 'Check then AI',
-    hint: 'It reads a page first; the bot wakes only when the page changed.',
+    hint: 'A page or a script is looked at first; the bot wakes only when there is something new.',
   },
 ]
+
+/** What a check looks at: a page whose words it watches, or its own code. */
+export type CheckType = RoutineCheck['type']
 
 export const EVERY_DAY = '1234567'
 /** A cron line's day of the month for the month's last day, whatever its length. */
@@ -89,8 +99,16 @@ export interface AutomationDraft {
   trading: boolean
   /** Turned on by the answer of its dialog and by nothing else. */
   tradesAlone: boolean
+  checkType: CheckType
   /** The page a check watches. */
   url: string
+  /** The OpenScript of its code, or of a check that runs code, and the chart that runs on. */
+  code: string
+  chartSymbol: string
+  chartExchange: string
+  chartInterval: string
+  /** Seconds a run of its code may take; 0 for the usual. */
+  timeLimit: number
   /** The chat its results report into: the bot's, its own results chat, or a chat's id. */
   reportTo: 'main' | 'results' | number
   /** The channels its results also go to. */
@@ -120,7 +138,13 @@ export function newDraft(now: Date = new Date()): AutomationDraft {
     webSearch: true,
     trading: false,
     tradesAlone: false,
+    checkType: 'url',
     url: '',
+    code: '',
+    chartSymbol: '',
+    chartExchange: 'NSE',
+    chartInterval: '5m',
+    timeLimit: 0,
     reportTo: 'main',
     sendTo: [],
   }
@@ -180,7 +204,7 @@ function scheduleDraft(schedule: RoutineSchedule, now: Date): Partial<Automation
 /** A stored automation in the editor's fields; a schedule no preset wrote opens as custom. */
 export function draftOf(routine: Routine, now: Date = new Date()): AutomationDraft {
   const fresh = newDraft(now)
-  const { event, options, schedule } = routine
+  const { chart, event, options, schedule } = routine
   return {
     ...fresh,
     name: routine.name,
@@ -193,7 +217,13 @@ export function draftOf(routine: Routine, now: Date = new Date()): AutomationDra
     trading: options.trading_enabled,
     tradesAlone: options.may_trade === true,
     aiRunsPerDay: routine.ai_runs_per_day,
-    url: routine.check?.url ?? '',
+    checkType: routine.check?.type ?? fresh.checkType,
+    url: routine.check?.type === 'url' ? routine.check.url : '',
+    code: routine.code ?? '',
+    chartSymbol: chart?.symbol ?? '',
+    chartExchange: chart?.exchange || fresh.chartExchange,
+    chartInterval: chart?.interval || fresh.chartInterval,
+    timeLimit: routine.time_limit ?? 0,
     reportTo: options.report_to ?? 'main',
     sendTo: options.send_to ?? [],
     ...(schedule ? scheduleDraft(schedule, now) : {}),
@@ -203,6 +233,20 @@ export function draftOf(routine: Routine, now: Date = new Date()): AutomationDra
 /** When the draft's runs start: a check runs on a schedule only. */
 export function triggerOf(draft: AutomationDraft): RoutineTrigger {
   return draft.runKind === 'check' ? 'schedule' : draft.trigger
+}
+
+/** Whether the draft has code of its own: one made of code, or a check that runs code. */
+export function runsCode(draft: AutomationDraft): boolean {
+  return draft.runKind === 'code' || (draft.runKind === 'check' && draft.checkType === 'code')
+}
+
+/** The draft's script as the trader is shown it before it may run. */
+export function shownOf(draft: AutomationDraft) {
+  return scriptShown(draft.code, {
+    symbol: draft.chartSymbol,
+    exchange: draft.chartExchange,
+    interval: draft.chartInterval,
+  })
 }
 
 /** Whether its runs could trade on their own: the bot's, on a schedule, that may offer orders. */
@@ -221,9 +265,7 @@ function cronOf(draft: AutomationDraft, month: string): string {
 }
 
 /** The schedule the draft would save: its preset's fields, or its words. */
-export function scheduleOf(
-  draft: AutomationDraft
-): Partial<RoutineSchedule> | RoutineScheduleWords {
+export function scheduleOf(draft: AutomationDraft): ScheduleAsked {
   const repeat = draft.repeat > 0 ? { repeat: draft.repeat } : {}
   const trading_days = draft.tradingDays
   switch (draft.preset) {
@@ -256,13 +298,43 @@ export function scheduleOf(
   }
 }
 
+/** What starts it, for the trader to read: a schedule the server puts in words, or those words. */
+export function startOf(draft: AutomationDraft): ScheduleAsked | string {
+  const trigger = triggerOf(draft)
+  const event = { on: draft.eventOn, symbol: draft.symbol.trim().toUpperCase() }
+  return waitsFor({ trigger, event }) ?? scheduleOf(draft)
+}
+
 function optionsOf(draft: AutomationDraft): RoutineValues['options'] {
+  if (draft.runKind === 'code') {
+    return {
+      web_search: false,
+      trading_enabled: false,
+      report_to: draft.reportTo,
+      send_to: draft.sendTo,
+    }
+  }
   return {
     web_search: draft.webSearch,
     trading_enabled: draft.trading,
     ...(tradesAlone(draft) ? { may_trade: true } : {}),
     report_to: draft.reportTo,
     send_to: draft.sendTo,
+  }
+}
+
+/** What a run looks at or runs, as the draft has it. */
+function lookOf(
+  draft: AutomationDraft
+): Pick<RoutineValues, 'check' | 'code' | 'chart' | 'time_limit'> {
+  const check =
+    draft.checkType === 'url'
+      ? { type: 'url' as const, url: draft.url.trim() }
+      : { type: 'code' as const }
+  const { code, ...chart } = shownOf(draft)
+  return {
+    ...(draft.runKind === 'check' ? { check } : {}),
+    ...(runsCode(draft) ? { code, chart, time_limit: draft.timeLimit || null } : {}),
   }
 }
 
@@ -273,7 +345,7 @@ export function valuesOf(draft: AutomationDraft): RoutineValues {
     task: draft.task.trim(),
     trigger: triggerOf(draft),
     kind: draft.runKind,
-    ...(draft.runKind === 'check' ? { check: { type: 'url', url: draft.url.trim() } } : {}),
+    ...lookOf(draft),
     options: optionsOf(draft),
     ...(tradesAlone(draft) ? { confirms_trading_alone: true } : {}),
     ai_runs_per_day: draft.aiRunsPerDay,
@@ -308,11 +380,29 @@ export function changesOf(routine: Routine, draft: AutomationDraft): RoutineValu
     changes.as_of = routine.updated_at
   }
   if (!same(after.check, before.check)) changes.check = after.check
+  if (after.code !== before.code) changes.code = after.code
+  if (!same(after.chart, before.chart)) changes.chart = after.chart
+  if (after.time_limit !== before.time_limit) changes.time_limit = after.time_limit
   if (after.ai_runs_per_day !== routine.ai_runs_per_day) {
     changes.ai_runs_per_day = after.ai_runs_per_day
   }
   if (changes.schedule && routine.done) changes.enabled = true
   return changes
+}
+
+/** What saving the draft does: close with nothing to save, have its code read first, or save. */
+export type SaveStep =
+  | { step: 'nothing' }
+  | { step: 'read'; values: RoutineValues }
+  | { step: 'save'; values: RoutineValues }
+
+export function saveStep(routine: Routine | null, draft: AutomationDraft): SaveStep {
+  const values = routine ? changesOf(routine, draft) : valuesOf(draft)
+  if (Object.keys(values).length === 0) return { step: 'nothing' }
+  const another = values.code !== undefined || values.chart !== undefined
+  // Its time limit is no part of what was approved, unless nothing was.
+  const unread = routine !== null && codeIsUnread(routine) && values.time_limit !== undefined
+  return { step: another || unread ? 'read' : 'save', values }
 }
 
 /** Turns weekday `day` (`1` Monday to `7` Sunday) on or off in `days`, kept in order. */

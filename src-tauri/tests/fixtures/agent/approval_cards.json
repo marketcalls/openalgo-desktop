@@ -1,0 +1,30 @@
+{
+  "about": "Every tool of the Agent that can stop for the trader's yes, under the card that shows what they say yes to, written by hand. tools/spec_contract.rs holds it to the tools the Agent is given; approvalCards.test.ts holds the page to it. A new tool that asks fails the first until it is here, and the second until it has a card.",
+  "order": [
+    "place_order",
+    "place_smart_order",
+    "modify_order",
+    "cancel_order",
+    "cancel_all_orders",
+    "close_position",
+    "close_all_positions"
+  ],
+  "save": [
+    "save_flow",
+    "save_openscript"
+  ],
+  "keep": [
+    "memory_update",
+    "skill_manage"
+  ],
+  "automation": [
+    "routine_manage",
+    "routine_code",
+    "routine_resume",
+    "routine_delete"
+  ],
+  "connector": [
+    "call_mcp_tool",
+    "request_mcp_action"
+  ]
+}

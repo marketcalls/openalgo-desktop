@@ -161,13 +161,22 @@ export type RoutineRunStatus =
   | 'missed'
   | 'skipped'
 
-/** What an automation's run does: a turn of its bot, or a check that wakes the bot. */
-export type RoutineRunKind = 'ai' | 'check'
+/** What an automation's run does: a turn of its bot, its own code, or a check that wakes the bot. */
+export type RoutineRunKind = 'ai' | 'code' | 'check'
 
-/** A check automation's check: a page whose words it watches. */
-export interface RoutineCheck {
-  type: 'url'
-  url: string
+/** A check automation's check: a page whose words it watches, or its own code. */
+export type RoutineCheck = { type: 'url'; url: string } | { type: 'code' }
+
+/** The chart an automation's code runs on. */
+export interface RoutineChart {
+  symbol: string
+  exchange: string
+  interval: string
+}
+
+/** A script as the trader was shown it when they said yes to it. */
+export interface ScriptShown extends RoutineChart {
+  code: string
 }
 
 /** What brought a run: its schedule, Run now, a webhook call or an event. */
@@ -218,6 +227,10 @@ export interface RoutineRun {
   sent: Partial<Record<ReportChannel, string>>
   /** The order calls it made on its own, in order. */
   orders: RoutineOrderCall[]
+  /** What its code found; null for a run without code, or one that found nothing new. */
+  output: string | null
+  /** How long its code took; null when none ran. */
+  duration_ms: number | null
   created_at: string
 }
 
@@ -249,6 +262,13 @@ export interface Routine {
   kind: RoutineRunKind
   /** Null unless the kind is `check`. */
   check: RoutineCheck | null
+  /** Its code, in OpenScript, and the chart that runs on; null unless it has code. */
+  code: string | null
+  chart: RoutineChart | null
+  /** Seconds a run of its code may take; null for the usual 60. */
+  time_limit: number | null
+  /** Whether the trader has read and approved its code as it is now: it runs only then. */
+  code_approved: boolean
   /** UTC ISO of when a watched page was last kept; null before its first read. */
   check_read_at: string | null
   /** The most AI runs it starts in an IST day; Run now is not counted. */
@@ -323,6 +343,11 @@ export interface RoutineValues {
   ai_runs_per_day?: number
   kind?: RoutineRunKind
   check?: RoutineCheck
+  code?: string
+  chart?: RoutineChart
+  time_limit?: number | null
+  /** The code and chart the trader read and said yes to: what is not this script does not run. */
+  confirm_script?: ScriptShown
   /** The trader read what trading on its own does, and said yes: turning it on needs this. */
   confirms_trading_alone?: true
   /** The `updated_at` of the routine whose task they read then; a stored one needs it. */

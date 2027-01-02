@@ -33,6 +33,7 @@ const STEP_WORDS: Record<string, string> = {
   skill_manage: 'Update its skills',
   show_skill_setting: 'Show a skill that is off',
   routine_manage: 'Update automations',
+  routine_code: "Write an automation's code",
   routine_resume: 'Resume an automation',
   routine_delete: 'Delete an automation',
 }

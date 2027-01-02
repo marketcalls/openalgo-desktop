@@ -1,15 +1,26 @@
-import { type LucideIcon, Radar, Sparkles } from 'lucide-react'
+import { FileCode, type LucideIcon, Radar, Sparkles } from 'lucide-react'
 import { useId } from 'react'
 import { Input } from '@/components/ui/input'
-import { type AutomationDraft, RUN_KINDS, type RunKind } from '@/lib/agent/automationDraft'
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  type AutomationDraft,
+  type CheckType,
+  RUN_KINDS,
+  type RunKind,
+} from '@/lib/agent/automationDraft'
 import { cn } from '@/lib/utils'
+import { CodeFields } from './CodeFields'
 import { Field } from './parts'
 
 const URL_CHARS = 2000
-const KIND_ICON: Record<RunKind, LucideIcon> = { ai: Sparkles, check: Radar }
+const KIND_ICON: Record<RunKind, LucideIcon> = { code: FileCode, ai: Sparkles, check: Radar }
+const CHECK_TYPES: { type: CheckType; label: string }[] = [
+  { type: 'url', label: 'Watch a page' },
+  { type: 'code', label: 'Run code' },
+]
 type SetDraft = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]) => void
 
-/** AI, or Check then AI: one bordered row each. */
+/** Code, AI, or Check then AI: one bordered row each. */
 export function KindChoice({
   value,
   onChange,
@@ -62,26 +73,66 @@ export function KindChoice({
   )
 }
 
-/** The page a check reads before the bot wakes. */
-export function CheckFields({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+/** What a check looks at before the bot wakes: a page, or its own code. */
+export function CheckFields({
+  draft,
+  set,
+  fixed,
+}: {
+  draft: AutomationDraft
+  set: SetDraft
+  /** A stored check keeps its type; its address or its code can change. */
+  fixed: boolean
+}) {
   return (
     <section aria-label="The check" className="space-y-4">
-      <Field
-        label="Page to watch"
-        hint="It reads the page's words each run and wakes the bot only when they change, with what changed. The first read is kept quietly. Public pages only. Each read is one of today's web calls, with your Exa, Firecrawl or TinyFish key, or from this computer when there is none."
-      >
-        {(id) => (
-          <Input
-            id={id}
-            type="url"
-            value={draft.url}
-            maxLength={URL_CHARS}
-            required
-            placeholder="https://www.nseindia.com/companies-listing/corporate-filings-announcements"
-            onChange={(event) => set('url', event.target.value)}
-          />
-        )}
-      </Field>
+      {fixed ? null : (
+        <div className="space-y-2">
+          <p className="text-sm font-medium">The check</p>
+          <Tabs
+            value={draft.checkType}
+            onValueChange={(value) => {
+              const chosen = CHECK_TYPES.find(({ type }) => type === value)
+              if (chosen) set('checkType', chosen.type)
+            }}
+          >
+            <TabsList aria-label="The check" className="w-full">
+              {CHECK_TYPES.map(({ type, label }) => (
+                // The fields below are no panel of these tabs, so none is named.
+                <TabsTrigger key={type} value={type} aria-controls={undefined}>
+                  {label}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+        </div>
+      )}
+      {draft.checkType === 'code' ? (
+        <CodeFields draft={draft} set={set} />
+      ) : (
+        <PageField draft={draft} set={set} />
+      )}
     </section>
+  )
+}
+
+function PageField({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
+  return (
+    <Field
+      label="Page to watch"
+      hint="It reads the page's words each run and wakes the bot only when they change, with what changed. The first read is kept quietly. Public pages only. Each read is one of today's web calls, with your Exa, Firecrawl or TinyFish key, or from this computer when there is none."
+    >
+      {(id) => (
+        <Input
+          id={id}
+          type="url"
+          value={draft.url}
+          maxLength={URL_CHARS}
+          required
+          placeholder="https://www.nseindia.com/companies-listing/corporate-filings-announcements"
+          onChange={(event) => set('url', event.target.value)}
+        />
+      )}
+    </Field>
   )
 }

@@ -21,9 +21,9 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { PLACES_NO_ORDERS } from '@/lib/agent/automationCode'
 import {
   type AutomationDraft,
-  changesOf,
   draftOf,
   LAST_DAY,
   MONTHS,
@@ -33,12 +33,14 @@ import {
   RUN_KINDS,
   type RunKind,
   recurs,
+  saveStep,
   scheduleOf,
+  shownOf,
   skipsShortMonths,
+  startOf,
   toggledDay,
   tradesAlone,
   triggerOf,
-  valuesOf,
 } from '@/lib/agent/automationDraft'
 import {
   CHANNEL_LABELS,
@@ -59,8 +61,10 @@ import {
   useReportChannels,
   useSchedulePreview,
 } from '@/lib/agent/routines'
+import { CodeFields } from './CodeFields'
 import { CheckFields, KindChoice } from './KindFields'
 import { Field, GroupHeading, SwitchField } from './parts'
+import { ReadCodeDialog } from './ReadCodeDialog'
 import { TradesAloneSwitch } from './TradesAlone'
 
 const NAME_CHARS = 80
@@ -75,9 +79,16 @@ const TRIGGERS: { trigger: RoutineTrigger; label: string }[] = [
 
 type SetDraft = <K extends keyof AutomationDraft>(key: K, value: AutomationDraft[K]) => void
 
-function introOf(kind: RunKind, botName: string): string {
-  if (kind === 'check') {
-    return `It reads the page each time; ${botName} wakes in a new chat only when the page changed. Times are IST.`
+function introOf({ runKind, checkType }: AutomationDraft, botName: string): string {
+  if (runKind === 'code') {
+    return 'Each run is its own code with no AI, and what it finds is reported. Times are IST.'
+  }
+  if (runKind === 'check') {
+    const [looks, when] =
+      checkType === 'code'
+        ? ['runs its code', 'its code raised an alert']
+        : ['reads the page', 'the page changed']
+    return `It ${looks} each time; ${botName} wakes in a new chat only when ${when}. Times are IST.`
   }
   return `Each run is a turn of ${botName} in a new chat of its own. Times are IST.`
 }
@@ -107,12 +118,15 @@ export function AutomationEditor({
   )
   const [error, setError] = useState<string | null>(null)
   const set: SetDraft = (key, value) => setDraft((current) => ({ ...current, [key]: value }))
+  // What waits for the trader to read its code.
+  const [toRead, setToRead] = useState<RoutineValues | null>(null)
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    const values = routine ? changesOf(routine, draft) : valuesOf(draft)
+    const save = saveStep(routine, draft)
     setError(null)
-    if (Object.keys(values).length === 0) onClose()
-    else onSave(values, setError)
+    if (save.step === 'nothing') onClose()
+    else if (save.step === 'read') setToRead(save.values)
+    else onSave(save.values, setError)
   }
   const title = routine ? `Edit ${routine.name}` : 'New automation'
 
@@ -121,7 +135,7 @@ export function AutomationEditor({
       <DialogContent className="flex max-h-[90dvh] flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
         <DialogHeader className="border-b px-6 py-4">
           <DialogTitle className="text-lg">{title}</DialogTitle>
-          <DialogDescription>{introOf(draft.runKind, botName)}</DialogDescription>
+          <DialogDescription>{introOf(draft, botName)}</DialogDescription>
         </DialogHeader>
         <form aria-label={title} onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-4">
@@ -148,6 +162,21 @@ export function AutomationEditor({
             </Button>
           </DialogFooter>
         </form>
+        {toRead ? (
+          <ReadCodeDialog
+            name={draft.name.trim()}
+            script={shownOf(draft)}
+            runs={startOf(draft)}
+            timeLimit={draft.timeLimit}
+            wakes={draft.runKind === 'check'}
+            yes={routine ? 'Save and let it run' : 'Add it and let it run'}
+            onYes={(script) => {
+              setToRead(null)
+              onSave({ ...toRead, confirm_script: script }, setError)
+            }}
+            onClose={() => setToRead(null)}
+          />
+        ) : null}
       </DialogContent>
     </Dialog>
   )
@@ -170,29 +199,37 @@ function EditorFields({
 }) {
   const startedBy = triggerOf(draft)
   const creating = routineId === null
+  const code = draft.runKind === 'code'
   return (
     <>
       {creating && RUN_KINDS.length > 1 ? (
         <KindChoice value={draft.runKind} onChange={(kind) => set('runKind', kind)} />
       ) : null}
       <WhatItDoes draft={draft} set={set} />
-      {draft.runKind === 'check' ? <CheckFields draft={draft} set={set} /> : null}
+      {code ? <CodeFields draft={draft} set={set} /> : null}
+      {draft.runKind === 'check' ? <CheckFields draft={draft} set={set} fixed={!creating} /> : null}
       {creating && TRIGGERS.length > 1 && draft.runKind !== 'check' ? (
         <StartedBy draft={draft} set={set} />
       ) : null}
       {startedBy === 'schedule' ? <ScheduleSection draft={draft} set={set} /> : null}
       {startedBy === 'event' ? <EventSection draft={draft} set={set} /> : null}
       {startedBy === 'webhook' && creating ? (
-        <p className="text-sm text-muted-foreground">{WEBHOOK_NOTE}</p>
+        <p className="text-sm text-muted-foreground">{code ? CODE_WEBHOOK_NOTE : WEBHOOK_NOTE}</p>
       ) : null}
-      <AiRunLimit draft={draft} set={set} />
-      <RunSwitches
-        draft={draft}
-        set={set}
-        routineId={routineId}
-        botName={botName}
-        holdsAFile={holdsAFile}
-      />
+      {code ? (
+        <p className="text-sm text-muted-foreground">{PLACES_NO_ORDERS}</p>
+      ) : (
+        <>
+          <AiRunLimit draft={draft} set={set} />
+          <RunSwitches
+            draft={draft}
+            set={set}
+            routineId={routineId}
+            botName={botName}
+            holdsAFile={holdsAFile}
+          />
+        </>
+      )}
       <ResultsSection draft={draft} set={set} />
     </>
   )
@@ -282,6 +319,8 @@ function ResultsSection({ draft, set }: { draft: AutomationDraft; set: SetDraft 
 
 const WEBHOOK_NOTE =
   'Its address is shown once you add it. Whatever the caller sends reaches the bot as information only: the instructions above are always yours.'
+const CODE_WEBHOOK_NOTE =
+  'Its address is shown once you add it. A call starts the code, and what the caller sends is not read.'
 
 function StartedBy({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
   return (
@@ -335,6 +374,11 @@ function AiRunLimit({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
 }
 
 const TASK_FIELD: Record<RunKind, { label: string; placeholder: string; rows: number }> = {
+  code: {
+    label: 'What it does, for your own reference',
+    placeholder: 'Tells me when NIFTY closes above its 20 bar average.',
+    rows: 2,
+  },
   ai: {
     label: 'What to do each run',
     placeholder: 'Check my open positions and tell me which are down more than 2%.',
@@ -371,7 +415,7 @@ function WhatItDoes({ draft, set }: { draft: AutomationDraft; set: SetDraft }) {
             value={draft.task}
             rows={task.rows}
             maxLength={TASK_CHARS}
-            required
+            required={draft.runKind !== 'code'}
             placeholder={task.placeholder}
             onChange={(event) => set('task', event.target.value)}
           />

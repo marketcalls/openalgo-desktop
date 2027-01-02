@@ -61,6 +61,11 @@ describe('automations', () => {
     expect(statusLine(routine(1, { ai_runs_today: 24 }))).toContain(
       'reached its AI run limit today'
     )
+    const code = { kind: 'code', code: 'x', code_approved: true, ai_runs_today: 24 } as const
+    expect(statusLine(routine(1, code))).not.toContain('limit')
+    expect(statusLine(routine(1, { ...code, code_approved: false }))).toContain(
+      'its code waits for you to read it'
+    )
     expect(statusLine(routine(1, { trigger: 'webhook', schedule: null, next_at: null }))).toBe(
       'On · last Mon 07 Dec 2026, 09:20'
     )

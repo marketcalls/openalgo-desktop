@@ -312,6 +312,7 @@ describe('the card of an automation that trades on its own', () => {
         refusal={null}
         onRun={noop}
         onToggle={noop}
+        onApproveCode={() => {}}
         onEdit={noop}
         onUndo={noop}
         onDelete={noop}

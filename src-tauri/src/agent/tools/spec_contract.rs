@@ -258,6 +258,7 @@ mod tests {
     use crate::agent::skills::{run::RunSkills, shipped};
     use crate::agent::switches::Switch;
     use crate::agent::tools::{bot_setup, build_tools, testing};
+    use std::collections::BTreeSet;
 
     /// The toolkits the web does not have.
     const OURS: &[&str] = &[bot_setup::GROUP.key];
@@ -314,6 +315,52 @@ mod tests {
                 .collect();
             assert_eq!(ours, web, "tools on surface {}", surface.as_str());
         }
+    }
+
+    /// SECURITY: what the trader says yes to stands on a card made for it. The
+    /// page is held to the same list (`approvalCards.test.ts`), so a tool that
+    /// learns to ask, or a new one, cannot be drawn as an order by mistake.
+    #[tokio::test]
+    async fn every_tool_that_asks_is_on_the_list_of_cards() {
+        let cards = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/agent/approval_cards.json"
+        ));
+        let cards: Value = serde_json::from_str(cards).unwrap();
+        let listed: BTreeSet<&str> = cards
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(_, tools)| tools.as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let t =
+            crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
+        // One the trader added: any tool of it may ask.
+        let mut acme = mcp::spec("acme");
+        acme.added = true;
+        mcp::install(
+            t.ctx.agent.mcp(),
+            vec![acme],
+            &Arc::default(),
+            &Arc::default(),
+        );
+        let mut asking = BTreeSet::new();
+        for surface in SURFACES {
+            let ctx = testing::ctx(t.ctx.clone(), surface, all_capabilities());
+            let tools = build_tools(TOOLKITS, &ctx);
+            let asks: Vec<&str> = tools
+                .iter()
+                .filter(|tool| tool.spec().needs_approval || tool.may_ask())
+                .map(|tool| tool.spec().name)
+                .collect();
+            // Nobody reads code out before a spoken yes.
+            let code = asks.contains(&"routine_code");
+            assert_eq!(code, surface != Surface::Voice, "{}", surface.as_str());
+            asking.extend(asks);
+        }
+        assert_eq!(asking, listed);
     }
 
     #[test]

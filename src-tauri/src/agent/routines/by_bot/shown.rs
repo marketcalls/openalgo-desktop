@@ -12,7 +12,7 @@ use crate::agent::routines::openings::ist_label;
 use crate::agent::routines::pages::{address, Check};
 use crate::agent::routines::reports::places;
 use crate::agent::routines::running::trading_day;
-use crate::agent::routines::script::Kind;
+use crate::agent::routines::script::{Kind, Script};
 use crate::agent::routines::store::{self, ReportPlace, ReportTo, Routine, Trigger};
 use crate::agent::routines::triggers::described as when;
 use crate::agent::transfer::store::is_from_file;
@@ -80,6 +80,15 @@ fn changeable(tx: &Connection, routine: &Routine) -> Result<Map<String, Value>> 
     Ok(args)
 }
 
+/// What a card shows of a script: all of it.
+fn of_script(script: &Script) -> Map<String, Value> {
+    let mut args = Map::new();
+    args.insert("code".into(), json!(script.code));
+    args.insert("chart".into(), json!(script.chart));
+    args.insert("time_limit".into(), json!(script.seconds()));
+    args
+}
+
 /// What the trader's card shows of a call: the automation as it is stored
 /// once they approve, and what of it changes.
 pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> Result<Card> {
@@ -116,10 +125,12 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
         args.insert("kind".into(), json!(fields.kind().as_str()));
     }
     if let (Action::Code, Some(script)) = (request.action, &fields.script) {
-        args.insert("code".into(), json!(script.code));
-        args.insert("chart".into(), json!(script.chart));
-        args.insert("time_limit".into(), json!(script.seconds()));
+        args.extend(of_script(script));
         args.insert("paused".into(), json!(!fields.enabled));
+        let now = done.before.as_ref().and_then(|b| b.fields.script.as_ref());
+        if let Some(now) = now {
+            args.insert("before".into(), Value::Object(of_script(now)));
+        }
     }
     if let (Action::Change, Some(before)) = (request.action, &done.before) {
         args.insert("before".into(), Value::Object(changeable(tx, before)?));

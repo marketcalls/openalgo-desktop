@@ -82,6 +82,9 @@ describe('TransferReviewView', () => {
               trigger: 'schedule',
               when: 'Weekdays at 09:20 IST',
               page: 'https://rules.example.com',
+              kind: 'check',
+              code: null,
+              chart: null,
               ai_runs_per_day: 24,
               web_search: true,
               notes: ['Give it the whole address first.'],
@@ -112,6 +115,34 @@ describe('TransferReviewView', () => {
     expect(listed).toHaveTextContent('NIFTY (NSE_INDEX) at or above 24,500.00, until Mon 14 Dec')
     expect(listed).toHaveTextContent('Say it broke out')
     expect(listed).toHaveTextContent('Comes in switched off, and stays off until you turn it on.')
+  })
+
+  it('shows the whole code an automation brings and the chart it runs on', () => {
+    const code = 'study("Up")\nif close > open\n    alert("Up")\n'
+    const automation = {
+      name: 'Green bars',
+      task: '',
+      trigger: 'schedule' as const,
+      when: 'Weekdays at 09:20 IST',
+      page: null,
+      kind: 'code' as const,
+      code,
+      chart: { symbol: 'INFY', exchange: 'NSE', interval: '5m' },
+      ai_runs_per_day: 24,
+      web_search: false,
+      notes: [],
+    }
+    const automations = [automation, { ...automation, name: 'Ask', kind: 'check' as const }]
+    const review = transferReview({ bots: [botReview({ name: 'Night desk', automations })] })
+    render(<TransferReviewView review={review} choices={{}} onChoices={vi.fn()} />)
+
+    const [plain, check] = within(
+      screen.getByRole('region', { name: 'What Night desk would do by itself' })
+    ).getAllByRole('region', { name: 'The whole code, 3 lines' })
+    for (const shown of [plain, check]) expect(shown).toHaveTextContent('alert("Up")')
+    expect(plain?.parentElement).toHaveTextContent('Runs its code, with no AI, on INFY on NSE, 5m')
+    expect(plain?.parentElement).not.toHaveTextContent('AI runs a day')
+    expect(check?.parentElement).toHaveTextContent('only when its code raises an alert')
   })
 
   it('names the bot an earlier import of the file went into', () => {

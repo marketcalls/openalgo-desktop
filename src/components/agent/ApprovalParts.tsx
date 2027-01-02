@@ -6,6 +6,7 @@
  */
 
 import type { ConfirmRequirement } from '@/api/agent'
+import { approvalCard } from '@/lib/agent/approvalCards'
 import { automationRequest, isAutomationTool } from '@/lib/agent/automationRequests'
 import { connectorRequest, isConnectorRequest } from '@/lib/agent/connectorRequest'
 import { isKeepTool, keepChange } from '@/lib/agent/keeps'
@@ -15,6 +16,9 @@ import { ConnectorRequestCard } from './ConnectorRequestCard'
 import { KeepRequest } from './KeepRequest'
 import { OrderApproval } from './OrderApproval'
 import { SaveRequest } from './SaveRequest'
+
+const NO_CARD =
+  'OpenAlgo cannot say here what this would do, so it cannot be approved. Reject it, or reload this page and look again.'
 
 /** One waiting call, as the stream's confirm frame and the Inbox's item carry it. */
 export type WaitingCall = Pick<
@@ -55,6 +59,7 @@ export function lacksDetails(calls: readonly WaitingCall[]): boolean {
     missingOf(calls).length > 0 ||
     calls.some(
       ({ tool_name, args, missing }) =>
+        approvalCard(tool_name) === null ||
         (isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])) ||
         (isKeepTool(tool_name) && keepChange(tool_name, args ?? {}) === null) ||
         (isAutomationTool(tool_name) &&
@@ -114,6 +119,9 @@ export function WaitingCalls({ calls, runId, toSandbox }: WaitingCallsProps) {
             >
               {/* Desktop (D-047): the order in a trader's words, not the tool name and JSON. */}
               <OrderApproval requirement={call} runId={runId} toSandbox={toSandbox} />
+              {approvalCard(call.tool_name) === null && (
+                <p className="mt-1 text-xs text-amber-900 dark:text-amber-200">{NO_CARD}</p>
+              )}
             </li>
           )
         )}

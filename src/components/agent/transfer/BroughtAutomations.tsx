@@ -5,7 +5,9 @@
  */
 
 import type { TransferBotReview } from '@/api/agentTransfer'
+import { chartWords } from '@/lib/agent/automationCode'
 import { istTime } from '@/lib/agent/istTime'
+import { WholeCode } from '../WholeCode'
 
 export function BroughtAutomations({ bot }: { bot: TransferBotReview }) {
   const { automations, price_watches: watches } = bot
@@ -30,10 +32,23 @@ export function BroughtAutomations({ bot }: { bot: TransferBotReview }) {
                 Asks the bot only when this page changed: {automation.page}
               </p>
             ) : null}
-            <p className="text-muted-foreground">
-              Up to {automation.ai_runs_per_day} AI runs a day
-              {automation.web_search ? ', may search the web' : ''}
-            </p>
+            {automation.code !== null && automation.chart !== null ? (
+              <>
+                <p>
+                  {automation.kind === 'check'
+                    ? 'Asks the bot only when its code raises an alert'
+                    : 'Runs its code, with no AI'}
+                  , on {chartWords(automation.chart)}.
+                </p>
+                <WholeCode code={automation.code} what="code" />
+              </>
+            ) : null}
+            {automation.kind === 'code' ? null : (
+              <p className="text-muted-foreground">
+                Up to {automation.ai_runs_per_day} AI runs a day
+                {automation.web_search ? ', may search the web' : ''}
+              </p>
+            )}
             {automation.notes.map((note) => (
               <p key={note} className="text-muted-foreground">
                 {note}

@@ -28,6 +28,7 @@ import {
   routineKeys,
   runRoutine,
   type SchedulePreview,
+  type ScriptShown,
   undoRoutineChange,
   updateRoutine,
 } from '@/api/agentRoutines'
@@ -90,7 +91,9 @@ export function istToday(now: Date = new Date()): string {
 
 /** Whether the routine reached its daily limit on AI runs today. */
 export function reachedLimit(routine: Routine): boolean {
-  return routine.ai_runs_today !== null && routine.ai_runs_today >= routine.ai_runs_per_day
+  // Code runs no AI, so its bot's count says nothing of it.
+  if (routine.kind === 'code' || routine.ai_runs_today === null) return false
+  return routine.ai_runs_today >= routine.ai_runs_per_day
 }
 
 function useSettled<T>(value: T, delayMs: number): T {
@@ -107,7 +110,8 @@ export type SchedulePreviewState =
   | { state: 'shown'; preview: SchedulePreview }
   | { state: 'refused'; message: string }
 
-type ScheduleAsked = Partial<RoutineSchedule> | RoutineScheduleWords
+/** A schedule as the editor asks for it: its fields, or words. */
+export type ScheduleAsked = Partial<RoutineSchedule> | RoutineScheduleWords
 
 function usePreviewOf(key: string): SchedulePreviewState {
   const preview = useQuery({
@@ -246,7 +250,8 @@ export interface UseRoutinesResult {
   switchOf: (routine: Routine) => boolean
   /** Whether a change to the routine's switch is on its way. */
   switching: (routine: Routine) => boolean
-  setEnabled: (routine: Routine, enabled: boolean) => void
+  /** `read`: the script the trader has just read and said yes to, for one that has code. */
+  setEnabled: (routine: Routine, enabled: boolean, read?: ScriptShown) => void
   remove: (routine: Routine, onDone?: () => void) => void
   save: (target: SaveTarget, values: RoutineValues, handlers: SaveHandlers) => void
   saving: boolean
@@ -256,6 +261,12 @@ export interface UseRoutinesResult {
   running: number | null
   replaceAddress: (routine: Routine, onReplaced: (address: string) => void) => void
   replacing: number | null
+}
+
+interface Switched {
+  routine: Routine
+  enabled: boolean
+  read?: ScriptShown
 }
 
 /** A bot's routines, or every bot's, kept current by the `agent_routines` event. */
@@ -273,8 +284,8 @@ export function useRoutines(scope: RoutineScope): UseRoutinesResult {
     }))
 
   const toggle = useMutation({
-    mutationFn: ({ routine, enabled }: { routine: Routine; enabled: boolean }) =>
-      updateRoutine(routine.id, { enabled }),
+    mutationFn: ({ routine, enabled, read }: Switched) =>
+      updateRoutine(routine.id, read ? { enabled, confirm_script: read } : { enabled }),
     onMutate: ({ routine, enabled }) => {
       clear(routine)
       setAsked((current) => ({ ...current, [routine.id]: enabled }))
@@ -325,8 +336,8 @@ export function useRoutines(scope: RoutineScope): UseRoutinesResult {
     refusals,
     switchOf: (routine) => asked[routine.id] ?? routine.enabled,
     switching: (routine) => routine.id in asked,
-    setEnabled: (routine, enabled) => {
-      if (!(routine.id in asked)) toggle.mutate({ routine, enabled })
+    setEnabled: (routine, enabled, read) => {
+      if (!(routine.id in asked)) toggle.mutate({ routine, enabled, read })
     },
     remove: (routine, onDone) => drop.mutate(routine, { onSuccess: onDone }),
     save: (target, values, { onSaved, onError }) =>

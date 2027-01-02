@@ -4,6 +4,7 @@
 // /agent/api/transfer; session authenticated and CSRF protected like the rest.
 
 import type { Bot } from './agent'
+import type { RoutineChart, RoutineRunKind } from './agentRoutines'
 import { webClient } from './client'
 
 const TRANSFER_API = '/agent/api/transfer'
@@ -136,6 +137,10 @@ export interface TransferAutomation {
   when: string
   /** The address of the page it watches, for one that does. */
   page: string | null
+  kind: RoutineRunKind
+  /** Its OpenScript and the chart that runs on, for one that has code. */
+  code: string | null
+  chart: RoutineChart | null
   ai_runs_per_day: number
   web_search: boolean
   /** What it lost on the way, each in a sentence. */

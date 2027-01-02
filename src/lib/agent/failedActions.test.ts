@@ -107,6 +107,7 @@ describe('an action nothing is known of', () => {
 
 it.each([
   ['routine_manage', 'Update automations'],
+  ['routine_code', "Write an automation's code"],
   ['routine_resume', 'Resume an automation'],
   ['routine_delete', 'Delete an automation'],
 ])('sends the trader to the Automations page for what %s may have done', (name, step) => {

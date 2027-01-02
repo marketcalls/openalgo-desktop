@@ -1,6 +1,6 @@
 import { Loader2, Pause, Pencil, Play, RotateCcw, Trash2, X } from 'lucide-react'
 import { useState } from 'react'
-import type { Routine, RoutineRun } from '@/api/agentRoutines'
+import type { Routine, RoutineRun, ScriptShown } from '@/api/agentRoutines'
 import { FlowWebhookReachability } from '@/components/desktop/FlowWebhookReachability'
 import {
   AlertDialog,
@@ -16,6 +16,15 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  CODE_UNREAD,
+  chartWords,
+  codeIsUnread,
+  durationLabel,
+  PLACES_NO_ORDERS,
+  scriptShown,
+  TIME_LIMIT,
+} from '@/lib/agent/automationCode'
 import {
   aiRunsLine,
   checkLine,
@@ -41,7 +50,9 @@ import {
 import { reachedLimit, useChatTitle, useRoutineRuns } from '@/lib/agent/routines'
 import { cn } from '@/lib/utils'
 import { CopyButton } from '../config/CopyButton'
+import { WholeCode } from '../WholeCode'
 import { DeleteAutomationDialog, GroupHeading, QueuedLine, StatusMark } from './parts'
+import { ReadCodeDialog } from './ReadCodeDialog'
 
 const RUNS_SHOWN = 10
 
@@ -55,6 +66,8 @@ export interface PanelActions {
   refusal: string | null
   onRun: () => void
   onToggle: (enabled: boolean) => void
+  /** The trader read its code and said yes to it: it is turned on. */
+  onApproveCode: (script: ScriptShown) => void
   onEdit: () => void
   onUndo: () => void
   onDelete: () => void
@@ -104,11 +117,13 @@ export function AutomationPanel(props: AutomationPanelProps) {
           </p>
         ) : null}
         <When routine={routine} />
-        <section aria-label="AI runs" className="space-y-1">
-          <GroupHeading>AI runs</GroupHeading>
-          <p className="text-sm tabular-nums">{aiRunsLine(routine)}</p>
-          <AiRunsNote routine={routine} />
-        </section>
+        {routine.kind === 'code' ? null : (
+          <section aria-label="AI runs" className="space-y-1">
+            <GroupHeading>AI runs</GroupHeading>
+            <p className="text-sm tabular-nums">{aiRunsLine(routine)}</p>
+            <AiRunsNote routine={routine} />
+          </section>
+        )}
         <Settings routine={routine} />
         {routine.trigger === 'webhook' ? (
           <AddressSection
@@ -119,6 +134,8 @@ export function AutomationPanel(props: AutomationPanelProps) {
           />
         ) : null}
         <WhatRuns routine={routine} />
+        <ItsCode routine={routine} switching={props.switching} onApprove={props.onApproveCode} />
+        <LastFound run={routine.last_run} />
         <RecentRuns routine={routine} onOpenChat={props.onOpenChat} />
         {props.refusal ? (
           <p role="alert" className="text-sm text-loss">
@@ -156,9 +173,89 @@ function AiRunsNote({ routine }: { routine: Routine }) {
   return <p className="text-xs text-muted-foreground">Run now is not counted.</p>
 }
 
-/** The check it makes, and what its bot is asked. */
+/** Its code and the chart that runs on, and why it does not run where the trader has yet to read it. */
+function ItsCode({
+  routine,
+  switching,
+  onApprove,
+}: {
+  routine: Routine
+  switching: boolean
+  onApprove: (script: ScriptShown) => void
+}) {
+  const [reading, setReading] = useState(false)
+  const { code, chart } = routine
+  if (code === null || chart === null) return null
+  return (
+    <section aria-label="Its code" className="space-y-2">
+      <GroupHeading>Its code</GroupHeading>
+      <p className="text-sm break-words">
+        {`On ${chartWords(chart)}. At most ${routine.time_limit ?? TIME_LIMIT} seconds a run.`}
+      </p>
+      {codeIsUnread(routine) ? (
+        <div className="space-y-2">
+          <p className="text-sm text-loss">{CODE_UNREAD}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={switching}
+            onClick={() => setReading(true)}
+          >
+            Read it and let it run
+          </Button>
+        </div>
+      ) : null}
+      <WholeCode code={code} what="code" />
+      <p className="text-xs text-muted-foreground">{PLACES_NO_ORDERS}</p>
+      {reading ? (
+        <ReadCodeDialog
+          name={routine.name}
+          script={scriptShown(code, chart)}
+          runs={routine.described}
+          timeLimit={routine.time_limit ?? 0}
+          wakes={routine.kind === 'check'}
+          yes="Let it run"
+          onYes={(script) => {
+            setReading(false)
+            onApprove(script)
+          }}
+          onClose={() => setReading(false)}
+        />
+      ) : null}
+    </section>
+  )
+}
+
+/** What its code found last, and how long that took. */
+function LastFound({ run }: { run: RoutineRun | null }) {
+  if (!run || (run.output === null && run.duration_ms === null)) return null
+  const took = run.duration_ms === null ? '' : `, in ${durationLabel(run.duration_ms)}`
+  return (
+    <section aria-label="What its code found last" className="space-y-2">
+      <GroupHeading>{`What its code found last, ${istWhen(run.scheduled_for)}${took}`}</GroupHeading>
+      {run.output ? (
+        <p className="rounded-md border border-line bg-raised p-3 text-sm whitespace-pre-wrap wrap-anywhere">
+          {run.output}
+        </p>
+      ) : (
+        <p className="text-sm text-muted-foreground">Nothing new.</p>
+      )}
+    </section>
+  )
+}
+
+/** The check it makes, and what its bot is asked; for code, what it is for. */
 function WhatRuns({ routine }: { routine: Routine }) {
   const check = checkLine(routine)
+  if (routine.kind === 'code') {
+    return routine.task ? (
+      <section aria-label="What it does" className="space-y-1">
+        <GroupHeading>What it does</GroupHeading>
+        <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">{routine.task}</p>
+      </section>
+    ) : null
+  }
   return (
     <>
       {check ? (
@@ -217,6 +314,7 @@ function orderWords(routine: Routine): string {
 }
 
 function settingWords(routine: Routine, chatTitle: string | null): string[] {
+  if (routine.kind === 'code') return ['Places no orders', ...reportWords(routine, chatTitle)]
   return [
     routine.options.web_search ? 'Searches the web' : 'No web search',
     orderWords(routine),

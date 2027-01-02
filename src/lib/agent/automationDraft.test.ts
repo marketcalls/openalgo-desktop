@@ -5,6 +5,7 @@ import {
   changesOf,
   draftOf,
   newDraft,
+  saveStep,
   scheduleOf,
   skipsShortMonths,
   toggledDay,
@@ -258,5 +259,46 @@ describe('automation drafts', () => {
         check: { type: 'url', url: 'https://a.in/y' },
       })
     })
+  })
+})
+
+describe('an automation with code', () => {
+  const chart = { symbol: 'INFY', exchange: 'NSE', interval: '5m' }
+  const stored = routine(1, {
+    kind: 'code',
+    code: 'plot(close, "A")',
+    chart,
+    code_approved: true,
+    options: { web_search: false, trading_enabled: false },
+  })
+
+  it('is saved as it stands when nothing of its script changed', () => {
+    expect(saveStep(stored, draftOf(stored))).toEqual({ step: 'nothing' })
+    expect(saveStep(stored, { ...draftOf(stored), timeLimit: 30 })).toEqual({
+      step: 'save',
+      values: { time_limit: 30 },
+    })
+  })
+
+  it.each([
+    ['another script', { code: 'plot(open, "A")' }, { code: 'plot(open, "A")' }],
+    ['another chart', { chartInterval: '15m' }, { chart: { ...chart, interval: '15m' } }],
+  ])('%s is read first', (_, changed, values) => {
+    expect(saveStep(stored, { ...draftOf(stored), ...changed })).toEqual({ step: 'read', values })
+  })
+
+  it('a new one is always read first, and one without code never is', () => {
+    const draft = { ...newDraft(), name: 'A', runKind: 'code' as const, code: 'x' }
+    expect(saveStep(null, draft).step).toBe('read')
+    expect(saveStep(null, { ...draft, runKind: 'ai' }).step).toBe('save')
+    expect(saveStep(null, { ...draft, runKind: 'check' }).step).toBe('save')
+    expect(saveStep(null, { ...draft, runKind: 'check', checkType: 'code' }).step).toBe('read')
+  })
+
+  it('never sends a switch of a bot for one made of code', () => {
+    const draft = { ...newDraft(), runKind: 'code' as const, trading: true, tradesAlone: true }
+    expect(valuesOf(draft).options).toMatchObject({ web_search: false, trading_enabled: false })
+    expect(valuesOf(draft).options).not.toHaveProperty('may_trade')
+    expect(valuesOf(draft)).not.toHaveProperty('confirms_trading_alone')
   })
 })

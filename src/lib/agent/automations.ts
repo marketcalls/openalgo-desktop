@@ -8,6 +8,7 @@ import type {
   RoutineScope,
 } from '@/api/agentRoutines'
 import { formatDateTimeIst } from '@/lib/trading/format'
+import { codeIsUnread } from './automationCode'
 import { EVENTS, FAILURES_BEFORE_SPACING, RUN_SOURCE, RUN_STATUS, reachedLimit } from './routines'
 
 /** The Automations page of a bot, or of every bot for `all`. */
@@ -142,7 +143,7 @@ function runsLeft(left: number): string {
 }
 
 /** What it waits for when nothing is scheduled: a call or its event. */
-export function waitsFor(routine: Routine): string | null {
+export function waitsFor(routine: Pick<Routine, 'trigger' | 'event'>): string | null {
   if (routine.trigger === 'webhook') return 'It runs each time its address is called.'
   if (routine.trigger === 'event') {
     const label = EVENTS.find(({ on }) => on === routine.event?.on)?.label ?? 'Its event happens'
@@ -162,6 +163,7 @@ export function statusLine(routine: Routine): string {
     else if (routine.last_run) parts.push(`last ${istWhen(routine.last_run.scheduled_for)}`)
     if (routine.runs_left !== null) parts.push(runsLeft(routine.runs_left))
   }
+  if (codeIsUnread(routine)) parts.push('its code waits for you to read it')
   if (reachedLimit(routine)) parts.push('reached its AI run limit today')
   return parts.filter(Boolean).join(' · ')
 }
@@ -439,16 +441,18 @@ export function hourSpan(days: readonly RoutineCalendarDay[]): { first: number; 
 /** What a routine's runs are, in a word or three. */
 export const KIND_WORD: Record<RoutineRunKind, string> = {
   ai: 'AI',
+  code: 'Code',
   check: 'Check then AI',
 }
 
 /** What a check routine checks, in words. */
 export function checkLine(routine: Routine): string | null {
-  return routine.check ? `Watches ${routine.check.url}` : null
+  if (!routine.check) return null
+  return routine.check.type === 'url' ? `Watches ${routine.check.url}` : 'Its code looks first'
 }
 
 /** A routine's rule in the list: what runs, when, and whether it trades on its own. */
 export function ruleLine(routine: Routine): string {
-  if (routine.kind === 'check') return `Check then AI, ${lowerFirst(routine.described)}`
+  if (routine.kind !== 'ai') return `${KIND_WORD[routine.kind]}, ${lowerFirst(routine.described)}`
   return tradesOnItsOwn(routine) ? `${routine.described}. Trades on its own` : routine.described
 }

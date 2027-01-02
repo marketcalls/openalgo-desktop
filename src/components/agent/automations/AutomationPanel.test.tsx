@@ -25,6 +25,7 @@ vi.mock('@/api/agentRoutines', async (importOriginal) => ({
 
 function renderPanel(shown: Routine, address: string | null = null) {
   const noop = () => {}
+  const onApproveCode = vi.fn()
   renderWithQuery(
     <AutomationPanel
       routine={shown}
@@ -38,6 +39,7 @@ function renderPanel(shown: Routine, address: string | null = null) {
       refusal={null}
       onRun={noop}
       onToggle={noop}
+      onApproveCode={onApproveCode}
       onEdit={noop}
       onUndo={noop}
       onDelete={noop}
@@ -45,6 +47,7 @@ function renderPanel(shown: Routine, address: string | null = null) {
       onOpenChat={noop}
     />
   )
+  return { onApproveCode }
 }
 
 beforeEach(() => {

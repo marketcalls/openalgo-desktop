@@ -165,6 +165,22 @@ function target(value: unknown): string {
   return 'flat'
 }
 
+/** The tools [`sentence`] has words for. */
+const ORDER_TOOLS: ReadonlySet<string> = new Set([
+  'place_order',
+  'place_smart_order',
+  'modify_order',
+  'cancel_order',
+  'cancel_all_orders',
+  'close_position',
+  'close_all_positions',
+])
+
+/** Whether a call of this tool places, changes or cancels orders. */
+export function isOrderTool(tool: string): boolean {
+  return ORDER_TOOLS.has(tool)
+}
+
 function sentence(tool: string, args: Record<string, unknown>): string | null {
   switch (tool) {
     case 'place_order':

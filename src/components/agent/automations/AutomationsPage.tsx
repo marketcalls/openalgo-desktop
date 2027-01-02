@@ -294,6 +294,7 @@ function OpenAutomation({
       refusal={routines.refusals[routine.id] ?? null}
       onRun={() => routines.runNow(routine, () => undefined)}
       onToggle={(enabled) => routines.setEnabled(routine, enabled)}
+      onApproveCode={(script) => routines.setEnabled(routine, true, script)}
       onEdit={onEdit}
       onUndo={() => routines.undo(routine)}
       onDelete={() => routines.remove(routine, onClose)}

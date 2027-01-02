@@ -2,6 +2,8 @@
 // server draws the card from the change itself (the automation as it is stored
 // once the trader approves), never from the model's words for it.
 
+import { chartWords, PLACES_NO_ORDERS } from './automationCode'
+import { KIND_WORD } from './automations'
 import { ORDER_CALLS } from './tradesAlone'
 
 /** One line of the card; `was` where the change gives it another value. */
@@ -19,6 +21,8 @@ export interface AutomationRequest {
   taskWas: string | null
   /** What the change does beyond what the lines say. */
   effect: string | null
+  /** The whole script a call saves, and the one it has now; null for a call that saves none. */
+  code: { whole: string; was: string | null } | null
 }
 
 type Args = Record<string, unknown>
@@ -26,6 +30,7 @@ type Args = Record<string, unknown>
 /** The Agent's tools that change automations. */
 const AUTOMATION_TOOLS: ReadonlySet<string> = new Set([
   'routine_manage',
+  'routine_code',
   'routine_resume',
   'routine_delete',
 ])
@@ -44,6 +49,7 @@ const VERBS: Readonly<Record<string, string>> = {
   pause: 'Pause',
   resume: 'Resume',
   delete: 'Delete',
+  code: 'Replace the code of',
 }
 
 const EFFECTS: Readonly<Record<string, string>> = {
@@ -66,7 +72,9 @@ const BOTS_CHAT = "The bot's chat"
 
 function stored(value: unknown): Stored | null {
   const args = (value ?? {}) as Args
-  const [name, when, task] = [text(args.name), text(args.when), text(args.task)]
+  const [name, when] = [text(args.name), text(args.when)]
+  // What an automation made of code does stands in its code.
+  const task = text(args.task) ?? (args.kind === 'code' ? '' : null)
   const aiRuns = args.ai_runs_per_day
   if (name === null || when === null || task === null || typeof aiRuns !== 'number') return null
   return { name, when, task, aiRuns, reportsInto: text(args.reports_into) ?? BOTS_CHAT }
@@ -101,8 +109,84 @@ function reportLines(
   ]
 }
 
+interface Saved {
+  code: string
+  chart: string
+  seconds: number
+}
+
+/** A script on a card; null when any part of it is not there. */
+function saved(value: unknown): Saved | null {
+  const args = (value ?? {}) as Args
+  const chart = (args.chart ?? {}) as Args
+  const [code, symbol, exchange, interval] = [
+    text(args.code),
+    text(chart.symbol),
+    text(chart.exchange),
+    text(chart.interval),
+  ]
+  const seconds = args.time_limit
+  if (code === null || typeof seconds !== 'number') return null
+  if (symbol === null || exchange === null || interval === null) return null
+  return { code, chart: chartWords({ symbol, exchange, interval }), seconds }
+}
+
+const WAKES: Readonly<Record<string, string>> = {
+  code: 'No AI runs. What its code finds on a new bar is reported to you.',
+  check: 'Its code runs first. An alert of it on a new bar wakes the bot with the task below.',
+}
+
+/** A script a bot wrote, to be saved and run; null unless all of what would run is on the card. */
+function codeRequest(args: Args): AutomationRequest | null {
+  const [after, script] = [stored(args), saved(args)]
+  const kind = args.kind === 'code' || args.kind === 'check' ? args.kind : null
+  const replaces = typeof args.routine === 'number' && args.routine > 0
+  const was = replaces ? saved(args.before) : null
+  if (after === null || script === null || kind === null || (replaces && was === null)) return null
+  if (typeof args.paused !== 'boolean' || typeof args.offers_orders !== 'boolean') return null
+  const bot = text(args.bot)
+  const seconds = (of: Saved) => `${of.seconds} seconds a run`
+  const wakes = kind === 'check'
+  return {
+    headline: replaces
+      ? `${VERBS.code} the automation ${after.name} (#${args.routine})`
+      : `Make the automation ${after.name}, which runs code`,
+    lines: [
+      ...(bot === null ? [] : [line('Bot', bot, undefined)]),
+      line('What runs', `${KIND_WORD[kind]}. ${WAKES[kind]}`, undefined),
+      line('Chart', script.chart, was?.chart),
+      line('Runs', after.when, undefined),
+      line('Time limit', seconds(script), was ? seconds(was) : undefined),
+      line(
+        'State',
+        args.paused
+          ? 'Paused. It runs once you turn it on.'
+          : 'On. It runs by itself once you approve this.',
+        undefined
+      ),
+      ...(wakes ? [line('AI runs', limit(after), undefined)] : []),
+      ...reportLines(after, null, text(args.also_sends_to)),
+      line('Orders', PLACES_NO_ORDERS, undefined),
+      ...(wakes
+        ? [
+            line('When the bot is woken', ordersLine(args), undefined),
+            line('Web search', args.web_search === true ? 'On' : 'Off', undefined),
+          ]
+        : []),
+    ],
+    task: after.task,
+    taskWas: null,
+    effect: null,
+    code: { whole: script.code, was: was?.code ?? null },
+  }
+}
+
 /** The change on a card; null when the card does not say what it is. */
 export function automationRequest(args: Args): AutomationRequest | null {
+  return args.action === 'code' ? codeRequest(args) : plainRequest(args)
+}
+
+function plainRequest(args: Args): AutomationRequest | null {
   const action = text(args.action) ?? ''
   const verb = Object.hasOwn(VERBS, action) ? VERBS[action] : null
   const after = stored(args)
@@ -134,6 +218,7 @@ export function automationRequest(args: Args): AutomationRequest | null {
     task: after.task,
     taskWas: before && before.task !== after.task ? before.task : null,
     effect: Object.hasOwn(EFFECTS, action) ? EFFECTS[action] : null,
+    code: null,
   }
 }
 

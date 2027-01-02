@@ -862,7 +862,7 @@ async fn what_it_writes_can_be_read_and_holds_no_key() {
     assert!(!made.fields.task.contains(key), "{}", made.fields.task);
 }
 
-const CODE: &str = "study(\"Cross\")\nalert(close > open, \"Up\")\n";
+const CODE: &str = "study(\"Cross\")\nif close > open\n    alert(\"Up\")\n";
 
 /// A new automation made of code, as a bot asks for one.
 fn code(values: Value) -> Request {
@@ -919,6 +919,45 @@ async fn code_is_saved_by_its_card_and_then_it_runs() {
     assert_eq!(card.args["kind"], "check");
 }
 
+/// The fields of the card are those the page draws: its tests read the same
+/// file, so one renamed on either side fails on the other.
+#[tokio::test]
+async fn the_card_of_code_is_the_one_the_page_draws() {
+    let cards = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/agent/routine_code_cards.json"
+    ));
+    let cards: Value = serde_json::from_str(cards).unwrap();
+    let b = bench();
+    for (name, id) in [("new", 0), ("replaces", 1), ("check", 0)] {
+        let call = new_code(id, cards[name]["asked"].clone());
+        let card = b.approved(call, SAVES_CODE).await;
+        assert_eq!(Value::Object(card.args), cards[name]["shown"], "{}", name);
+    }
+}
+
+/// SECURITY: a script that reads other than it runs never reaches a card,
+/// whether it is a new one or takes the place of another.
+#[tokio::test]
+async fn code_that_hides_something_is_shown_to_nobody() {
+    let b = bench();
+    b.approved(code(json!({})), SAVES_CODE).await;
+    let id = b.all().pop().unwrap().id;
+    for (hidden, called) in UNSEEN {
+        let text = CODE.replace("Up", &format!("Up{}", hidden));
+        for request in [
+            code(json!({"code": text})),
+            new_code(id, json!({"code": text})),
+        ] {
+            assert!(b.asks(&request).await.is_none(), "{}: no card", called);
+            let refused = b.call(&request, None).await.err().unwrap();
+            let place = format!("invisible character ({} on line 3)", called);
+            assert!(refused.contains(&place), "{}", refused);
+        }
+    }
+    assert_eq!(b.all().len(), 1);
+}
+
 /// What cannot be saved is said to the bot at once: the trader is asked
 /// nothing.
 #[tokio::test]
@@ -926,10 +965,6 @@ async fn code_that_cannot_be_saved_asks_nobody() {
     let b = bench();
     for (values, says) in [
         (json!({"code": ""}), "needs its code"),
-        (
-            json!({"code": "plot(\u{200b}close)"}),
-            "invisible character",
-        ),
         (json!({"chart": null}), "give its symbol"),
         (json!({"kind": "check", "check": {"type": "code"}}), "task"),
         (json!({"kind": "ai"}), "has no code"),

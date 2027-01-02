@@ -3,6 +3,7 @@
 
 import { automationRequest, automationUnread } from '@/lib/agent/automationRequests'
 import { WholeText } from './SaveRequest'
+import { WholeCode } from './WholeCode'
 
 interface AutomationRequestProps {
   args: Record<string, unknown>
@@ -38,8 +39,14 @@ export function AutomationRequest({ args, missing, reason }: AutomationRequestPr
               </div>
             ))}
           </dl>
-          <WholeText value={change.task} what={change.taskWas === null ? 'task' : 'new task'} />
+          {change.task && (
+            <WholeText value={change.task} what={change.taskWas === null ? 'task' : 'new task'} />
+          )}
           {change.taskWas !== null && <WholeText value={change.taskWas} what="task as it is now" />}
+          {change.code && (
+            <WholeCode code={change.code.whole} what={change.code.was ? 'new code' : 'code'} />
+          )}
+          {change.code?.was && <WholeCode code={change.code.was} what="code it has now" />}
         </>
       )}
     </li>

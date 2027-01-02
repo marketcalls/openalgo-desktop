@@ -214,6 +214,7 @@ describe('AutomationEditor', () => {
 
     const kinds = within(screen.getByRole('radiogroup', { name: 'What runs' }))
     expect(kinds.getAllByRole('radio').map((kind) => kind.getAttribute('value'))).toEqual([
+      'code',
       'ai',
       'check',
     ])
@@ -247,6 +248,10 @@ describe('AutomationEditor', () => {
       expect(await axe(document.body)).toHaveNoViolations()
     }
     await user.click(screen.getByRole('radio', { name: 'Check then AI' }))
+    expect(await axe(document.body)).toHaveNoViolations()
+    await user.click(screen.getByRole('tab', { name: 'Run code' }))
+    expect(await axe(document.body)).toHaveNoViolations()
+    await user.click(screen.getByRole('radio', { name: 'Code' }))
     expect(await axe(document.body)).toHaveNoViolations()
   })
 
