@@ -105,6 +105,11 @@ impl<'a> Reader<'a> {
         constant(node, Some(&self.program.statements), self.budget)
     }
 
+    /// What a name, or a field of a written value, stands for.
+    fn settled(&self, node: &N) -> Read<N> {
+        settled(&self.program.statements, self.budget, node)
+    }
+
     /// The parts the entry draws, in order. Of a condition only the branch a
     /// written test picks, and none where the trader or a read decides.
     fn shown(&self) -> Read<Vec<N>> {
@@ -142,7 +147,7 @@ impl<'a> Reader<'a> {
                     pending.extend(picked.cloned());
                 }
                 Node::Member { .. } | Node::Index { .. } => {
-                    let found = settled(&self.program.statements, self.budget, &node)?;
+                    let found = self.settled(&node)?;
                     let known = !matches!(&*found, Node::Member { .. } | Node::Index { .. });
                     pending.extend(known.then_some(found));
                 }
@@ -164,7 +169,7 @@ impl<'a> Reader<'a> {
         let Some(text) = call.args.first() else {
             return Ok(String::new());
         };
-        let text = self.value(text)?;
+        let text = self.value(&self.settled(text)?)?;
         Ok(text.as_ref().and_then(Constant::text).unwrap_or("").into())
     }
 
@@ -199,13 +204,13 @@ impl<'a> Reader<'a> {
     /// The rows of a `Table`, or `None` when a cell of them is not written
     /// out.
     fn rows(&self, rows: &N) -> Read<Option<Vec<Vec<Value>>>> {
-        let rows = resolved(&self.program.statements, rows);
+        let rows = self.settled(rows)?;
         let Node::Arr(rows) = &*rows else {
             return Ok(None);
         };
         let mut read = Vec::with_capacity(rows.len());
         for row in rows {
-            let row = resolved(&self.program.statements, row);
+            let row = self.settled(row)?;
             let Node::Arr(cells) = &*row else {
                 return Ok(None);
             };
@@ -224,10 +229,12 @@ impl<'a> Reader<'a> {
     /// What a cell shows: a written word or figure, or the one a part such as
     /// a `Badge` is given first.
     fn cell(&self, cell: &N) -> Read<Option<Value>> {
-        let cell = resolved(&self.program.statements, cell);
-        let drawn = cell.call().filter(|call| call.is_component());
-        let shown = drawn.and_then(|call| call.args.first()).unwrap_or(&cell);
-        Ok(match self.value(shown)? {
+        let mut shown = self.settled(cell)?;
+        let drawn = shown.call().filter(|call| call.is_component());
+        if let Some(given) = drawn.and_then(|call| call.args.first()) {
+            shown = self.settled(given)?;
+        }
+        Ok(match self.value(&shown)? {
             None | Some(Constant::List(_) | Constant::Object(_)) => None,
             Some(value) => value.to_json(),
         })
@@ -235,7 +242,7 @@ impl<'a> Reader<'a> {
 
     fn add_chart(&mut self, call: &Call) -> Read<()> {
         let argument = |at: usize| match call.args.get(at) {
-            Some(node) => self.value(node),
+            Some(node) => self.value(&self.settled(node)?),
             None => Ok(Some(Constant::Null)),
         };
         let all = (argument(1)?, argument(2)?, argument(3)?, argument(7)?);

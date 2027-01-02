@@ -22,6 +22,10 @@ fn a_loop_gives_what_it_draws() {
         rows(&program("[{name: \"SBIN\"}, {name: \"INFY\"}]")),
         [json!([["SBIN"]]), json!([["INFY"]])]
     );
+    let each_row =
+        "root = Col([Table([\"Name\", \"Qty\"], @Each(items, \"i\", [Badge(i.name), i.qty]))])\n\
+                    items = [{name: \"SBIN\", qty: 5}, {name: \"INFY\", qty: 7}]";
+    assert_eq!(rows(each_row), [json!([["SBIN", 5], ["INFY", 7]])]);
     let fixed = |list: &str| {
         format!("root = Col([@Each({list}, \"item\", Table([\"Qty\"], [[5]]))])\nq = Query(\"positions\", {{}}, {{}})")
     };
@@ -68,14 +72,18 @@ fn a_chart_draws_what_the_browser_picks() {
 /// it is told.
 #[test]
 fn a_program_made_to_be_large_gives_nothing() {
-    let mut program = String::from(
-        "root = Col([t, u])\nt = Table([\"Q\"], [[1]])\nu = Table([\"Q\"], [[s7]])\ns0 = \"0123456789\"\n",
-    );
-    for n in 1..=7 {
-        let twenty = vec![format!("s{}", n - 1); 20];
-        program.push_str(&format!("s{n} = {}\n", twenty.join(" + ")));
-    }
-    assert_eq!(written(&program), Written::default());
-    assert_eq!(rows(&program.replace("s7", "s1")).len(), 2);
+    let program = |cell: &str| {
+        let mut program = format!(
+            "root = Col([t, u])\nt = Table([\"Q\"], [[1]])\nu = Table([\"Q\"], [[{cell}]])\n\
+             s0 = \"0123456789\"\n"
+        );
+        for n in 1..=7 {
+            let twenty = vec![format!("s{}", n - 1); 20];
+            program.push_str(&format!("s{n} = {}\n", twenty.join(" + ")));
+        }
+        program
+    };
+    assert_eq!(written(&program("s7")), Written::default());
+    assert_eq!(rows(&program("s1")).len(), 2);
     assert_eq!(written(""), Written::default());
 }
