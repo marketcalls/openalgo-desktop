@@ -39,8 +39,8 @@ const SENT_AS_TEXT: &str = "\
 This answer is also sent as text to the trader's alert channels, which show no card,
 chart or view. A data tool's card, a show_data view, and the rows a view's Table
 or Chart writes out, go with it as text tables. Figures a view reads with Query, or a live or
-market component or a chart tool shows, do not, and neither do a dashboard's:
-every figure the trader needs from those must be written out in your answer.";
+market component shows, do not: every figure the trader needs from those must
+be written out in your answer.";
 
 /// Where Slack and Discord reach the trader: the alert channel's webhook.
 const WEBHOOK: &str = "webhook";

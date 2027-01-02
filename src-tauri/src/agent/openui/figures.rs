@@ -14,7 +14,7 @@
 use super::budget::{number_text, Budget, Joined, TooLarge};
 use super::figure_text::is_figure_text;
 use super::labels::{names_market_figure, names_market_figures, names_ordinary_figure};
-use super::library::{Library, Parameter, FIGURE};
+use super::library::{argument, Library, Parameter, FIGURE};
 use super::names::{index_key, settled, MAX_PATH};
 use super::parse::{Kind, Statements};
 use super::tree::{children, identity, walk, Call, Literal, Node, Text, N};
@@ -453,15 +453,6 @@ impl<'a> Figures<'a> {
         Ok(texts.collect())
     }
 
-    /// The arguments of a component by the name of their parameter.
-    pub fn arguments<'c>(&self, call: &'c Call) -> Vec<(&'a Parameter, &'c N)> {
-        let parameters = match self.library.parameters.get(&*call.name) {
-            Some(parameters) if !call.at => parameters.as_slice(),
-            _ => &[],
-        };
-        parameters.iter().zip(&call.args).collect()
-    }
-
     /// Why the dashboard may not show the figures it writes, or `None` when
     /// each of them may be drawn.
     pub fn refusal(&mut self) -> Answer<Option<Refusal>> {
@@ -518,7 +509,7 @@ impl<'a> Figures<'a> {
     }
 
     fn figures_of<'c>(&self, call: &'c Call) -> Vec<(&'a Parameter, &'c N)> {
-        let mut drawn = self.arguments(call);
+        let mut drawn = self.library.arguments(call);
         drawn.retain(|(parameter, _)| parameter.holds.as_deref() == Some(FIGURE));
         drawn
     }
@@ -542,7 +533,7 @@ impl<'a> Figures<'a> {
     }
 
     fn names_ordinary(&self, call: &Call) -> Answer<bool> {
-        let args = self.arguments(call);
+        let args = self.library.arguments(call);
         for name in ["label", "name"] {
             let texts = self.texts(argument(&args, name))?;
             for label in &texts {
@@ -595,7 +586,7 @@ impl<'a> Figures<'a> {
     /// The first label of `call` that names a market figure whose number is
     /// written.
     fn market_label(&mut self, call: &Call) -> Answer<Option<Text>> {
-        let args = self.arguments(call);
+        let args = self.library.arguments(call);
         for name in NAMES {
             for text in self.texts(argument(&args, name))? {
                 if names_market_figure(&text, self.budget)? && self.writes_somewhere(call)? {
@@ -667,7 +658,7 @@ impl<'a> Figures<'a> {
         for part in written_items(listed.as_ref()) {
             let column = self.settled(part)?;
             if let Some(column) = column.call() {
-                columns.extend(argument(&self.arguments(column), "values").cloned());
+                columns.extend(argument(&self.library.arguments(column), "values").cloned());
             }
         }
         for labels in &columns {
@@ -753,12 +744,6 @@ fn written_items(listed: Option<&N>) -> &[N] {
         Some(Node::Arr(items)) => items,
         _ => &[],
     }
-}
-
-/// The argument passed for the parameter `name`.
-pub fn argument<'c>(args: &[(&Parameter, &'c N)], name: &str) -> Option<&'c N> {
-    let found = args.iter().find(|(parameter, _)| parameter.name == name);
-    found.map(|(_, node)| *node)
 }
 
 fn market_refusal(component: &str, label: &str) -> Refusal {

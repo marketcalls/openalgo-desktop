@@ -6,6 +6,7 @@
 //! with, and is compiled in, so the server and the page can never name two
 //! different sets.
 
+use super::tree::{Call, N};
 use serde::Deserialize;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
@@ -50,6 +51,23 @@ pub struct Library {
     pub functions: BTreeSet<String>,
     #[serde(default)]
     pub parameters: HashMap<String, Vec<Parameter>>,
+}
+
+impl Library {
+    /// The arguments of a component by the name of their parameter.
+    pub fn arguments<'c>(&self, call: &'c Call) -> Vec<(&Parameter, &'c N)> {
+        let parameters = match self.parameters.get(&*call.name) {
+            Some(parameters) if !call.at => parameters.as_slice(),
+            _ => &[],
+        };
+        parameters.iter().zip(&call.args).collect()
+    }
+}
+
+/// The argument passed for the parameter `name`.
+pub fn argument<'c>(args: &[(&Parameter, &'c N)], name: &str) -> Option<&'c N> {
+    let found = args.iter().find(|(parameter, _)| parameter.name == name);
+    found.map(|(_, node)| *node)
 }
 
 #[derive(Deserialize)]

@@ -8,17 +8,21 @@
 //!   was read in analyzer mode, as the card does.
 //! - A view the model wrote gives the `Table` and `Chart` rows written out in
 //!   it ([`crate::agent::openui::written`]), labelled as typed or with the
-//!   sites it cites. A dashboard's cards are named, not written out.
+//!   sites it cites. A dashboard gives what its cards show
+//!   ([`super::dashboard`]), and names what only the view shows.
 //!
 //! Nothing is read again: the figures are those of the stored answer.
 
+use super::dashboard::{CardTable, DashboardText};
 use super::shapes::rows::table_spec;
 use super::table::{read_table, Named};
 use super::text::{cell, markdown, markdown_of_view, rows_each, table, Spec, TextTable};
 use super::times::ist;
 use crate::agent::contract::viz::{DATA_VIEW_KIND, SNAPSHOT_KIND};
 use crate::agent::indicators::json::Json;
-use crate::agent::openui::written::written;
+use crate::agent::openui::written::{written, View, Written};
+use crate::agent::redact::redact_text;
+use indexmap::IndexMap;
 use serde_json::Value;
 use url::Url;
 
@@ -28,6 +32,10 @@ const TYPED: &str = "Numbers typed by the assistant";
 /// What names the parts a report leaves to the view, and how many it names.
 const ONLY_IN_VIEW: &str = "Only in the view in OpenAlgo";
 const NAMED_PARTS: usize = 8;
+const NAME_CHARS: usize = 100;
+/// How long the tables of one dashboard are together. What goes past it is
+/// named as only in the view, so a long dashboard is never left out whole.
+const DASHBOARD_CHARS: usize = 5_000;
 
 /// The Markdown of every stored frame that holds figures.
 pub fn tables_drawn(frames: &[Value]) -> Vec<String> {
@@ -38,7 +46,10 @@ fn of_frame(frame: &Value) -> Option<String> {
     if frame["type"] == "ui" {
         let pages = frame["pages"].as_array();
         let pages = pages.into_iter().flatten().filter_map(Value::as_str);
-        return of_written(frame["content"].as_str()?, pages);
+        return match written(frame["content"].as_str()?) {
+            Written::View(view) => of_view(&view, pages),
+            Written::Dashboard(dashboard) => of_dashboard(&dashboard, pages),
+        };
     }
     let (spec, title) = (frame["spec"].as_object()?, frame["title"].as_str());
     let title = title.unwrap_or_default();
@@ -159,26 +170,78 @@ fn of_book(book: &Value, title: &str) -> Option<String> {
 
 /// The figures a view writes out. Where they came from stands first: a
 /// channel cuts a long report at its end.
-fn of_written<'a>(program: &str, pages: impl Iterator<Item = &'a str>) -> Option<String> {
-    let view = written(program);
-    let closing: Vec<String> = only_in_view(&view.only_in_view).into_iter().collect();
-    if view.tables.is_empty() {
-        return (!closing.is_empty()).then(|| markdown("", &[], &[], &closing));
-    }
+fn of_view<'a>(view: &View, pages: impl Iterator<Item = &'a str>) -> Option<String> {
     let each = rows_each(view.tables.len());
     let tables = view.tables.iter().map(|spec| table(spec, each, ""));
     let tables: Vec<TextTable> = tables.collect();
-    let told = markdown(&view.title, &[], &tables, &closing);
+    let told = || markdown(&view.title, &[], &tables, &[]);
+    (!tables.is_empty()).then(|| format!("{}:\n\n{}", provenance(pages), told()))
+}
+
+/// The figures the cards of a dashboard show, and what only the view does.
+fn of_dashboard<'a>(
+    dashboard: &DashboardText,
+    pages: impl Iterator<Item = &'a str>,
+) -> Option<String> {
+    let (tables, told, left_out) = fitting(&dashboard.tables);
+    let names = dashboard.only_in_view(&told, &left_out);
+    let closing: Vec<String> = only_in_view(&names).into_iter().collect();
+    if tables.is_empty() {
+        return (!closing.is_empty()).then(|| markdown("", &[], &[], &closing));
+    }
+    let told = markdown("", &[], &tables, &closing);
     Some(format!("{}:\n\n{}", provenance(pages), told))
 }
 
-fn only_in_view(names: &[String]) -> Option<String> {
+type Cards<'a> = Vec<&'a CardTable>;
+
+/// The tables a report has room for, each under its card's title; then the
+/// cards these are of, and the others. None is cut: half a row would show half
+/// a figure.
+fn fitting(cards: &[CardTable]) -> (Vec<TextTable>, Cards<'_>, Cards<'_>) {
+    let each = rows_each(cards.len());
+    let (mut tables, mut told, mut left_out) = (Vec::new(), Cards::new(), Cards::new());
+    let mut room = DASHBOARD_CHARS;
+    for card in cards {
+        let above = told.last().map(|above| &above.heading);
+        let is_under = card.goes_on && above == Some(&card.heading);
+        let heading: &str = if is_under { "" } else { &card.heading };
+        let one = table(&card.spec, each, heading);
+        let long = markdown("", &[], std::slice::from_ref(&one), &[]);
+        let Some(left) = room.checked_sub(long.chars().count()) else {
+            left_out.push(card);
+            continue;
+        };
+        room = left;
+        tables.push(one);
+        told.push(card);
+    }
+    (tables, told, left_out)
+}
+
+/// The line that names what only the view shows: `names`, each with whether
+/// the rest of that card is told.
+fn only_in_view(names: &IndexMap<&str, bool>) -> Option<String> {
     let more = match names.len().saturating_sub(NAMED_PARTS) {
         0 => String::new(),
         more => format!(" and {more} more"),
     };
-    let named: Vec<&str> = names.iter().take(NAMED_PARTS).map(String::as_str).collect();
+    let named = names.iter().take(NAMED_PARTS).map(|(name, is_told)| {
+        let of = if *is_told { "part of " } else { "" };
+        of.to_string() + &short_name(name)
+    });
+    let named: Vec<String> = named.collect();
     (!named.is_empty()).then(|| format!("{ONLY_IN_VIEW}: {}{more}.", named.join(", ")))
+}
+
+/// A name as that line has it. Its keys are masked before it is cut, since
+/// half a key is no longer known as one.
+fn short_name(name: &str) -> String {
+    let name = redact_text(name);
+    match name.char_indices().nth(NAME_CHARS) {
+        Some((end, _)) => format!("{}...", &name[..end]),
+        None => name,
+    }
 }
 
 /// Where a view's own figures came from, as the view labels them.

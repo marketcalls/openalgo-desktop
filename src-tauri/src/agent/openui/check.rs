@@ -171,7 +171,7 @@ fn check_names(program: &Program, known: &Library, budget: &Budget) -> Check {
 }
 
 /// Whether the entry is a `Dashboard`, which the dashboard library draws.
-fn is_dashboard(program: &Program) -> bool {
+pub(super) fn is_dashboard(program: &Program) -> bool {
     let entry = program.entry_value();
     let entry = entry.map(|value| resolved(&program.statements, value));
     let call = entry.as_ref().and_then(|value| value.call());

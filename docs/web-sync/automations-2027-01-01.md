@@ -61,8 +61,22 @@ names stay free for them.
 - The tables of what a run drew follow what it said, before its question, as on
   the web (marketcalls/openalgo#2884). A report holds 8,000 characters: a table
   that does not fit is left out whole and a line says so, where the web cuts the
-  report in the middle of a row. The cards of a dashboard are named in a line
-  and not written out (#2888): their figures are worked out as they are drawn.
+  report in the middle of a row.
+- The cards of a dashboard are told as on the web (#2888, `dashboard_text.py`
+  and `shown_numbers.py`; the cases are recorded by
+  `scripts/agent/capture_web_dashboards.py`), except for this:
+  - A figure that is missing stays missing. The web writes a missing step of a
+    bridge as "+0", starts a bridge without a first figure at 0, and gives 0 as
+    the sum of a column without a figure; the desktop writes "-" for each.
+  - A dashboard holds 5,000 characters of a report. A table that does not fit is
+    left out whole and its card is named with the others that only the view
+    shows. The web has no such limit and cuts the report instead.
+  - Every cell, figure and name is paid for from the budget the program is read
+    with before it is made, and so is a field a plain chart names again. The web
+    pays for what it reads and not for what it makes of it: a program of 1,000
+    characters can ask it for hundreds of grids of thousands of cells.
+  - A name in the line of what only the view shows has 100 characters at most.
+  - Maps are not told, as no view of the desktop draws one.
 
 ## Events
 

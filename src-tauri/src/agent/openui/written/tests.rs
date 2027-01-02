@@ -3,8 +3,15 @@
 
 use super::*;
 
+fn view(program: &str) -> View {
+    match written(program) {
+        Written::View(view) => view,
+        Written::Dashboard(_) => panic!("a dashboard: {program}"),
+    }
+}
+
 fn rows(program: &str) -> Vec<Value> {
-    let tables = written(program).tables.into_iter();
+    let tables = view(program).tables.into_iter();
     tables.map(|table| table["rows"].clone()).collect()
 }
 
@@ -48,7 +55,7 @@ fn a_chart_draws_what_the_browser_picks() {
         let data =
             "[{day: \"Mon\", up: 1, note: \"a\", down: 2}, {day: \"Tue\", up: null, down: 3}]";
         let program = format!("root = Col([c])\nc = Chart(\"bar\", {data}{rest})");
-        written(&program).tables.pop().map(|table| {
+        view(&program).tables.pop().map(|table| {
             let heads = table["columns"].as_array().unwrap().iter();
             let heads: Vec<Value> = heads.map(|c| c["label"].clone()).collect();
             (json!(heads), table["rows"].clone())
@@ -66,6 +73,9 @@ fn a_chart_draws_what_the_browser_picks() {
         Some((json!(["Up", "Falls"]), json!([[1, 2], [null, 3]])))
     );
     assert_eq!(chart(", \"day\", [\"volume\"]"), None);
+    let looped = "root = Col([Chart(\"bar\", @Each(items, \"i\", {name: i.name, staff: i.n}))])\n\
+                  items = [{name: \"TCS\", n: 5}, {name: \"INFY\", n: 7}]";
+    assert_eq!(rows(looped), [json!([["TCS", 5], ["INFY", 7]])]);
 }
 
 /// A program made to multiply a text without end is given up, and nothing of
@@ -83,7 +93,96 @@ fn a_program_made_to_be_large_gives_nothing() {
         }
         program
     };
-    assert_eq!(written(&program("s7")), Written::default());
+    assert_eq!(view(&program("s7")), View::default());
     assert_eq!(rows(&program("s1")).len(), 2);
-    assert_eq!(written(""), Written::default());
+    assert_eq!(view(""), View::default());
+}
+
+/// The web's `test_a_dashboard_too_large_to_read_leaves_one_line`.
+#[test]
+fn a_dashboard_too_large_to_read_says_so() {
+    let program = "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\n\
+                   c = Card(\"Now\", [Stat(1), Stat(2), Stat(3)])";
+    let read = |steps: usize| {
+        let budget = Budget::default();
+        budget.spend(600_000 - steps).unwrap();
+        match written_within(program, &budget) {
+            Written::Dashboard(text) => (text.tables.len(), text.unread),
+            Written::View(view) => panic!("{view:?}"),
+        }
+    };
+    assert_eq!(read(100_000), (3, vec![]));
+    for steps in [1, 10, 30] {
+        let told = (0, vec!["the whole dashboard".to_string()]);
+        assert_eq!(read(steps), told, "{steps}");
+    }
+}
+
+/// A dashboard as long as a program may be, of what a bot draws: it is read
+/// whole with half of what one reading may cost.
+#[test]
+fn the_longest_dashboard_a_bot_writes_is_read_whole() {
+    let section = |n: usize| {
+        let figures = |from: usize, count: usize| {
+            let all = (0..count).map(|at| format!("{}.{}", from + at * 7, at % 10));
+            all.collect::<Vec<_>>().join(", ")
+        };
+        let words = |word: &str, count: usize| {
+            let all = (1..=count).map(|at| format!("\"{word} {at}\""));
+            all.collect::<Vec<_>>().join(", ")
+        };
+        format!(
+            "s{n} = Section(\"Results of group {n}\", [Kpis([Kpi(\"Revenue\", 63437, \"number\", 61237), \
+             Kpi(\"Margin\", 24.5, \"percent\", 22.1), Kpi(\"Staff\", 601546, \"compact\")]), \
+             Row([a{n}, b{n}]), c{n}])\n\
+             a{n} = Card(\"Revenue by quarter, group {n}\", [TimeSeries(q{n}, \
+             [Series(\"Sales\", [{}]), Series(\"Costs\", [{}])], \"bar\")])\n\
+             q{n} = [{}]\n\
+             b{n} = Card(\"Peers of group {n}\", [Leaderboard([{}], [{}], \"percent\")])\n\
+             c{n} = Card(\"All companies of group {n}\", [Table([Column(\"Company\", [{}]), \
+             Column(\"Revenue\", [{}], \"number\", null, null, null, \"sum\"), \
+             Column(\"Change\", [{}], \"delta\"), Column(\"Margin\", [{}], \"number\", \"percent\")], \
+             10, true, \"company\")])\n",
+            figures(900, 12),
+            figures(700, 12),
+            words("Quarter", 12),
+            words("Peer", 10),
+            figures(3, 10),
+            words("Company", 15),
+            figures(4_000, 15),
+            figures(1, 15),
+            figures(12, 15),
+        )
+    };
+    let sections: Vec<String> = (1..=12).map(section).collect();
+    let names: Vec<String> = (1..=12).map(|n| format!("s{n}")).collect();
+    let program = format!(
+        "root = Dashboard([{}])\n{}",
+        names.join(", "),
+        sections.concat()
+    );
+    let length = program.chars().count();
+    assert!((18_000..=20_000).contains(&length), "{length}");
+    let budget = Budget::default();
+    budget.spend(300_000).unwrap();
+    budget.text(2_000_000).unwrap();
+    match written_within(&program, &budget) {
+        Written::Dashboard(text) => assert_eq!((text.tables.len(), text.unread), (48, vec![])),
+        Written::View(view) => panic!("{view:?}"),
+    }
+}
+
+/// A chart can name one field as often as its program has room for, over all
+/// of its rows.
+#[test]
+fn a_chart_that_names_a_field_thousands_of_times_gives_nothing() {
+    let chart = |rows: usize, named: usize| {
+        view(&format!(
+            "root = Col([c])\nc = Chart(\"bar\", [{}], \"a\", [{}])",
+            vec!["{a:1}"; rows].join(","),
+            vec!["\"a\""; named].join(",")
+        ))
+    };
+    assert_eq!(chart(3, 2).tables.len(), 1);
+    assert_eq!(chart(450, 1_500), View::default());
 }

@@ -84,6 +84,40 @@ impl Constant {
         }
     }
 
+    /// What the field `name` of it reads as: of a list, that field of every
+    /// item, null where an item has none.
+    fn field(&self, name: &str) -> Option<Constant> {
+        match self {
+            Constant::Object(entries) => {
+                let found = entries.iter().rev().find(|(key, _)| &**key == name);
+                found.map(|(_, value)| value.clone())
+            }
+            Constant::List(items) if name == "length" => Some(Constant::Number(items.len() as f64)),
+            Constant::List(items) => {
+                let fields = items.iter().map(|item| match item {
+                    Constant::Object(_) => Some(item.field(name).unwrap_or(Constant::Null)),
+                    _ => None,
+                });
+                fields.collect::<Option<Vec<_>>>().map(Constant::List)
+            }
+            _ => None,
+        }
+    }
+
+    /// The entry `key` names of it.
+    fn at(&self, key: &Constant) -> Option<Constant> {
+        match (self, key) {
+            (Constant::Object(_), Constant::Text(name)) => self.field(name),
+            (Constant::Object(_), Constant::Number(number)) => self.field(&number_text(*number)),
+            (Constant::List(items), _) => {
+                let at = key.as_number();
+                let is_place = at >= 0.0 && at.fract() == 0.0;
+                is_place.then(|| items.get(at as usize).cloned()).flatten()
+            }
+            _ => None,
+        }
+    }
+
     /// The number it counts as in a sum.
     fn as_number(&self) -> f64 {
         match self {
@@ -140,6 +174,14 @@ pub fn constant(node: &N, statements: Option<&Statements>, budget: &Budget) -> A
     Reader::new(statements, budget).value(node, Want::Whole)
 }
 
+/// [`constant`], which also reads a field or an entry of a written value, as
+/// the language does: a field of a list is that field of every item.
+pub fn with_fields(node: &N, statements: &Statements, budget: &Budget) -> Answer {
+    let mut reader = Reader::new(Some(statements), budget);
+    reader.fields = true;
+    reader.value(node, Want::Whole)
+}
+
 /// [`constant`] where only a word, a number or a yes or no is taken: a list
 /// or an object is told from those and comes back without what it holds.
 pub fn scalar(node: &N, statements: Option<&Statements>, budget: &Budget) -> Answer {
@@ -156,6 +198,8 @@ enum Want {
 struct Reader<'a> {
     statements: Option<&'a Statements>,
     budget: &'a Budget,
+    /// Whether a field or an entry of a written value is read too.
+    fields: bool,
     path: Vec<Text>,
 }
 
@@ -164,6 +208,7 @@ impl<'a> Reader<'a> {
         Reader {
             statements,
             budget,
+            fields: false,
             path: Vec::new(),
         }
     }
@@ -205,6 +250,15 @@ impl<'a> Reader<'a> {
                 Some(_) => self.value(otherwise, want)?,
                 None => None,
             },
+            Node::Member { target, field } if self.fields => {
+                let holder = self.value(target, Want::Whole)?;
+                holder.and_then(|holder| holder.field(field))
+            }
+            Node::Index { target, index } if self.fields => {
+                let holder = self.value(target, Want::Whole)?;
+                let key = self.value(index, Want::Scalar)?;
+                holder.zip(key).and_then(|(holder, key)| holder.at(&key))
+            }
             Node::State(_)
             | Node::Call(_)
             | Node::Member { .. }

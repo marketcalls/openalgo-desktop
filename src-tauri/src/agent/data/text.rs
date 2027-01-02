@@ -52,15 +52,26 @@ fn grouped(figure: &str) -> String {
     if whole.is_empty() || !whole.bytes().all(|b| b.is_ascii_digit()) || fraction.contains('e') {
         return figure.into();
     }
-    let mut text = String::from(sign);
-    for (at, digit) in whole.chars().enumerate() {
-        let left = whole.len() - at;
-        if at > 0 && (left == 3 || (left > 3 && left % 2 == 1)) {
+    format!("{sign}{}{fraction}", in_groups(whole, LAKHS))
+}
+
+/// How many digits each group before the thousands has: lakhs and crores.
+pub const LAKHS: usize = 2;
+
+/// The digits of a whole number in groups: its last three, then `size` each.
+pub fn in_groups(whole: &str, size: usize) -> String {
+    let (head, thousands) = whole.split_at(whole.len().saturating_sub(3));
+    let mut text = String::with_capacity(whole.len() * 2);
+    for (at, digit) in head.char_indices() {
+        if at > 0 && (head.len() - at) % size == 0 {
             text.push(',');
         }
         text.push(digit);
     }
-    text + fraction
+    if !head.is_empty() {
+        text.push(',');
+    }
+    text + thousands
 }
 
 /// How many rows each of `tables` shows.

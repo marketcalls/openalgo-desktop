@@ -5238,7 +5238,6 @@ Feature: The Agent and the chart Assistant
   # Source: src-tauri/src/agent/openui/written.rs
   # Test: src-tauri/src/agent/data/drawn/tests.rs "every_card_and_view_reads_as_the_web_writes_it"
   # Test: src-tauri/src/agent/data/drawn/tests.rs "a_cell_makes_no_link_and_holds_no_key"
-  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_dashboard_names_its_cards"
   # Test: src-tauri/src/agent/openui/written/tests.rs "a_loop_gives_what_it_draws"
   @FR-AI-298
   Scenario Outline: What a report takes from a view
@@ -5252,7 +5251,50 @@ Feature: The Agent and the chart Assistant
       | a table whose figures come from a page        | the rows, and the name of the site                       |
       | a chart of the positions read as it is drawn  | nothing of it                                            |
       | a table shown only when the trader picks it   | nothing of it                                            |
-      | a dashboard with a card "Results"             | "Only in the view in OpenAlgo: Results."                 |
+
+  # Source: src-tauri/src/agent/data/dashboard/mod.rs
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_dashboard_reads_as_the_web_writes_it"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_missing_figure_of_a_dashboard_is_no_zero"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_figure_a_dashboard_reads_is_named_and_never_told"
+  # Test: src-tauri/src/agent/data/shown/tests.rs "every_figure_reads_as_the_web_writes_it"
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "its_report_carries_what_the_cards_of_a_dashboard_show"
+  @FR-AI-299
+  Scenario Outline: What a report takes from a dashboard
+    Given an automation that drew a dashboard with a card "Results" of <card>
+    When its report is written
+    Then the report holds <told>
+
+    Examples:
+      | card                                            | told                                                  |
+      | revenue by quarter that the model wrote         | a table "Results" of the quarters and their revenue   |
+      | a ranking with one figure missing               | the ranked rows, and "and 1 more row"                 |
+      | a bridge whose second step is missing           | the steps, with "-" for the second one                |
+      | the P&L of the positions, read as it is drawn   | "Only in the view in OpenAlgo: Results."              |
+      | figures that depend on a choice of the trader   | "Only in the view in OpenAlgo: Results."              |
+
+  # Source: src-tauri/src/agent/data/drawn.rs
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_long_dashboard_says_what_it_has_no_room_for"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_report_names_eight_parts_and_counts_the_others"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_long_name_is_cut_after_its_keys_are_masked"
+  @FR-AI-299
+  Scenario: A dashboard with more than a report has room for
+    Given a dashboard whose first card fits in the report and whose second does not
+    When the report is written
+    Then the first card's table is whole
+    And the report ends with "Only in the view in OpenAlgo:" and the name of the second card
+
+  # Source: src-tauri/src/agent/data/dashboard/pen.rs
+  # Test: src-tauri/src/agent/data/dashboard/tests.rs "a_short_program_that_asks_for_too_much_is_refused"
+  # Test: src-tauri/src/agent/data/dashboard/tests.rs "a_long_title_over_many_parts_that_are_read_is_refused"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_dashboard_too_large_to_read_leaves_the_rest_of_the_report"
+  # Test: src-tauri/src/agent/openui/written/tests.rs "the_longest_dashboard_a_bot_writes_is_read_whole"
+  # Test: src-tauri/src/agent/openui/written/tests.rs "a_dashboard_too_large_to_read_says_so"
+  @FR-AI-299
+  Scenario: A short dashboard that stands for millions of cells
+    Given an automation that drew a table, and a dashboard that repeats one long list in hundreds of columns
+    When its report is written
+    Then the report has the table
+    And it says "Only in the view in OpenAlgo: the whole dashboard."
 
   # Source: src-tauri/src/agent/routines/switches.rs
   # Test: src-tauri/src/agent/routines/running/tests.rs "no_time_that_passed_while_it_was_off_runs"
