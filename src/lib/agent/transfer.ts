@@ -9,6 +9,7 @@ import type {
   TransferChoices,
   TransferCount,
   TransferCountKind,
+  TransferSummary,
   TransferTakeField,
   TransferTarget,
 } from '@/api/agentTransfer'
@@ -16,7 +17,7 @@ import type {
 export const COUNT_LABELS: Record<TransferCountKind, [string, string]> = {
   facts: ['fact', 'facts'],
   skills: ['learned skill', 'learned skills'],
-  routines: ['routine', 'routines'],
+  routines: ['automation', 'automations'],
   watches: ['price watch', 'price watches'],
   calls: ['journal entry', 'journal entries'],
   chats: ['chat', 'chats'],
@@ -35,11 +36,21 @@ export function counted(count: number, [one, many]: [string, string]): string {
   return `${count.toLocaleString('en-IN')} ${count === 1 ? one : many}`
 }
 
-/** What the trader is told of skills that name something forgotten; null for none. */
-export function forgottenLine(skills: number): string | null {
-  if (skills === 0) return null
-  const named = `${counted(skills, COUNT_LABELS.skills)} still ${skills === 1 ? 'mentions' : 'mention'}`
-  return `${named} something you asked the bot to forget. Skills go into the file whole, so edit ${skills === 1 ? 'it' : 'them'} first if that should stay here.`
+/** What the trader is told of skills and automations that name something forgotten; null for none. */
+export function forgottenLine(
+  summary: Pick<TransferSummary, 'forgotten_in_skills' | 'forgotten_in_automations'> | undefined
+): string | null {
+  const skills = summary?.forgotten_in_skills ?? 0
+  const automations = summary?.forgotten_in_automations ?? 0
+  const count = skills + automations
+  if (count === 0) return null
+  const named: string[] = []
+  if (skills > 0) named.push(counted(skills, COUNT_LABELS.skills))
+  if (automations > 0) named.push(counted(automations, COUNT_LABELS.routines))
+  const kinds =
+    named.length === 2 ? 'Skills and automations' : skills > 0 ? 'Skills' : 'Automations'
+  const one = count === 1
+  return `${named.join(' and ')} still ${one ? 'mentions' : 'mention'} something you asked the bot to forget. ${kinds} go into the file whole, so edit ${one ? 'it' : 'them'} first if that should stay here.`
 }
 
 /** `3 facts added, 1 already here`, or null when the file has none of this kind. */
