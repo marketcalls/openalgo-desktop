@@ -504,6 +504,7 @@ impl Source for Due {
         Ok(left
             .map(|row| Work {
                 key: key(row),
+                lane: Lane::Ai,
                 due: ten(),
                 held: false,
                 newer_due_replaces: false,
