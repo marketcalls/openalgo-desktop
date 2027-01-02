@@ -445,7 +445,7 @@ impl Reader<'_> {
             }
             let text = self.masker.json(entry).to_string();
             let text = first_chars(&text, 900);
-            lines.push(self.entry(&format!("Routine to set up again: {}", text)));
+            lines.push(self.entry(&format!("Automation to set up again: {}", text)));
         }
         (kept, lines)
     }

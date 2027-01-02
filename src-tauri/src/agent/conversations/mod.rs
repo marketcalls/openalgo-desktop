@@ -36,6 +36,12 @@ pub const MAX_MESSAGES_THROUGH: i64 = 5000;
 /// The surfaces a conversation may belong to.
 pub const SURFACES: [&str; 3] = ["chat", "chart", "voice"];
 
+/// Why a message above an automation's report cannot be asked again (the web's
+/// `REPORT_KEPT`).
+const REPORT_KEPT: &str =
+    "An automation's report was written into this chat after that message, and reports are \
+     never removed. Reload the chat, then try again from a message after the report.";
+
 fn surface_error() -> Refusal {
     Refusal::bad_request("surface must be one of: chat, chart, voice")
 }
@@ -359,7 +365,8 @@ pub async fn delete(app: &Arc<AppState>, user: &str, id: i64) -> Result<Value, R
 /// the runs the model replays, so an edited question is not answered from
 /// the history it replaced. What waited on the trader in the chat is passed
 /// by. No answer may begin or run there meanwhile; one that was just stopped
-/// is waited for.
+/// is waited for. An automation's report is never removed: what would reach
+/// one is refused whole.
 pub async fn truncate(
     app: &Arc<AppState>,
     caller: &Caller,
@@ -375,10 +382,12 @@ pub async fn truncate(
             if store::get_conversation(&conn, id, &user)?.is_none() {
                 return Ok(None);
             }
-            bots::notice::store::unread_from(&conn, id, message_id)?;
             // A summary being written may hold what is being removed.
             folds.stop(id);
-            let (removed, past) = store::truncate_from(&conn, id, message_id, ctx.now())?;
+            let done = store::truncate_from(&conn, id, message_id, ctx.now())?;
+            let store::Truncated::Removed(removed, past) = done else {
+                return Ok(Some(None));
+            };
             // One that began between the stop and the removal.
             folds.stop(id);
             let runs: Vec<String> = removed
@@ -396,11 +405,12 @@ pub async fn truncate(
                 tracing::error!("Could not forget agent runs: {}", e);
                 0
             });
-            Ok(Some((removed.len(), forgotten, past)))
+            Ok(Some(Some((removed.len(), forgotten, past))))
         })
         .await
         .map_err(failed("Could not truncate the conversation"))?;
-    let (removed, forgotten, past) = done.ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    let done = done.ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    let (removed, forgotten, past) = done.ok_or_else(|| Refusal::new(409, REPORT_KEPT, None))?;
     ties::passed_by(app, past).await;
     tracing::info!(
         "Truncated conversation {} from message {}: {} messages, {} runs forgotten",

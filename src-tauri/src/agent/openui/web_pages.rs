@@ -27,17 +27,37 @@ const MAX_PAGES: usize = 300;
 const UNREADABLE: &str = "a cited URL cannot be read as an address";
 const NOT_PUBLIC: &str =
     "a cited page must be on the public web, not this machine or a private network";
+const OWN: &str = "a cited page must be on another site, not on OpenAlgo itself";
 
 /// A turn's page record, shared by every tool of its run.
 #[derive(Debug, Clone, Default)]
-pub struct WebPages(Arc<Mutex<HashSet<String>>>);
+pub struct WebPages {
+    seen: Arc<Mutex<HashSet<String>>>,
+    /// The host the trader's own OpenAlgo answers at, where it has one.
+    own: Option<String>,
+}
 
 impl WebPages {
+    /// The record of a turn in an OpenAlgo that answers at `own`, the address
+    /// it is set up with.
+    pub fn beside(own: Option<&str>) -> WebPages {
+        WebPages {
+            own: own.and_then(site),
+            ..WebPages::default()
+        }
+    }
+
+    /// Why a view cannot cite `url`, whoever returned it; `None` when it can.
+    pub fn refusal(&self, url: &str) -> Option<String> {
+        let own = || self.own.is_some() && site(url) == self.own;
+        refusal(url).or_else(|| own().then(|| OWN.into()))
+    }
+
     /// Record a page a web step returned or opened, when it can be cited.
     pub fn note(&self, url: &str) {
         let exact = without_fragment(url.trim());
         if let Ok(key) = citation_key(exact) {
-            let mut pages = self.0.lock();
+            let mut pages = self.seen.lock();
             if pages.len() < MAX_PAGES {
                 pages.insert(key);
             }
@@ -46,8 +66,14 @@ impl WebPages {
 
     /// Whether this turn's web steps returned or opened `url`.
     pub fn has(&self, url: &str) -> bool {
-        citation_key(without_fragment(url)).is_ok_and(|key| self.0.lock().contains(&key))
+        citation_key(without_fragment(url)).is_ok_and(|key| self.seen.lock().contains(&key))
     }
+}
+
+/// The host an address is at, written in one way.
+fn site(url: &str) -> Option<String> {
+    let url = Url::parse(url).ok()?;
+    Some(url.host_str()?.trim_end_matches('.').to_lowercase())
 }
 
 fn without_fragment(url: &str) -> &str {
@@ -61,7 +87,7 @@ fn without_fragment(url: &str) -> &str {
 /// that is invisible when shown. Its host is not this machine, not a name or
 /// an address of a private network, and not a numeric address written in any
 /// way but four plain numbers.
-pub fn refusal(url: &str) -> Option<String> {
+pub(super) fn refusal(url: &str) -> Option<String> {
     citation_key(url).err()
 }
 

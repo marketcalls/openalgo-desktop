@@ -4,6 +4,7 @@ import {
   newestTurn,
   parseFollowUpDefault,
   resolveFollowUp,
+  retryableReply,
   serverStartedTurn,
   waitsOnTrader,
 } from './followUp'
@@ -100,5 +101,36 @@ describe('serverStartedTurn', () => {
     expect(serverStartedTurn([asked('watch'), answer, asked(null), answer])).toBe(false)
     expect(serverStartedTurn([asked(null), asked('watch', true)])).toBe(false)
     expect(serverStartedTurn([])).toBe(false)
+  })
+})
+
+describe('retryableReply', () => {
+  const turn = (id: string, role: string, more = {}) => ({
+    id,
+    role,
+    origin: null,
+    sentMidTurn: false,
+    compaction: null,
+    report: null,
+    ...more,
+  })
+  const asked = turn('q', 'user')
+  const reply = turn('a', 'assistant')
+  const report = turn('r', 'assistant', { report: { routine: 'Gap scan' } })
+
+  it('is the newest answer, to a question the trader typed', () => {
+    expect(retryableReply([asked, reply])).toBe('a')
+    expect(retryableReply([report, asked, reply])).toBe('a')
+    expect(retryableReply([asked, turn('m', 'user', { sentMidTurn: true }), reply])).toBe('a')
+    expect(
+      retryableReply([asked, reply, turn('s', 'compaction', { compaction: { by: 'auto' } })])
+    ).toBe('a')
+  })
+
+  it('is none once a report follows, or while nobody typed the question', () => {
+    expect(retryableReply([asked, reply, report])).toBeNull()
+    expect(retryableReply([turn('w', 'user', { origin: 'watch' }), reply])).toBeNull()
+    expect(retryableReply([asked])).toBeNull()
+    expect(retryableReply([])).toBeNull()
   })
 })

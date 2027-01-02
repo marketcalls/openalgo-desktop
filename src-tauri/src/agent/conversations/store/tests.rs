@@ -161,7 +161,10 @@ fn truncation_removes_the_message_and_everything_after() {
                 .id
         })
         .collect();
-    let (removed, _) = truncate_from(&c, conv.id, ids[1], t0()).unwrap();
+    let done = truncate_from(&c, conv.id, ids[1], t0()).unwrap();
+    let Truncated::Removed(removed, _) = done else {
+        panic!("{:?}", done)
+    };
     assert_eq!(
         removed.iter().map(|m| m.id).collect::<Vec<_>>(),
         ids[1..].to_vec()

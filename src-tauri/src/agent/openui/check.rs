@@ -33,7 +33,7 @@ use super::names::{resolved, reused_loop_variable};
 use super::parse::{holds_inline_query, parse, Fault, Kind, Program, BUILTIN_FUNCTIONS};
 use super::reader::MAX_DEPTH;
 use super::tree::{children, identity, walk, Call, Literal, Node, N};
-use super::web_pages::{self, WebPages};
+use super::web_pages::WebPages;
 use crate::agent::settings::pyrepr::repr_str;
 use crate::agent::views::connector::connector_tool;
 use crate::agent::views::registry::{
@@ -294,7 +294,7 @@ impl Citations {
         for url in &self.urls {
             let shown: String = url.chars().take(200).collect();
             let shown = repr_str(&shown);
-            if let Some(reason) = web_pages::refusal(url) {
+            if let Some(reason) = pages.refusal(url) {
                 return refuse(
                     format!("its WebSources cites {shown}, and {reason}"),
                     "Cite the http or https address exactly as this turn's web search or page read returned it.",

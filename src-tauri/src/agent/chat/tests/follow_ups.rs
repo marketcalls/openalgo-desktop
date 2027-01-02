@@ -1045,6 +1045,35 @@ async fn deleting_a_chat_deletes_what_waits_in_it_and_asks_nothing() {
     assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
+/// The web's
+/// `test_a_truncate_that_would_remove_a_report_is_refused_and_removes_nothing`.
+#[tokio::test]
+async fn a_question_above_a_report_is_not_asked_again() {
+    let h = harness(vec![Reply::Text(vec!["Flat."])]).await;
+    let (s, _, body) = h
+        .chat("/agent/api/chat/stream", json!({"message": "and SBIN?"}))
+        .await;
+    assert!(s == StatusCode::OK && body.contains("Flat."), "{}", body);
+    settled(&h).await;
+    let (conv, asked): (i64, i64) = {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        let first = "SELECT conversation_id, MIN(id) FROM ag_message";
+        conn.query_row(first, [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    let report = json!([{"type": "report", "routine": "Gap scan"}]);
+    {
+        let (conn, now) = (h.ctx().sqlite.conn().unwrap(), h.ctx().now());
+        store::add_message(&conn, conv, "assistant", "None.", None, Some(&report), now).unwrap();
+    }
+    let path = format!("/agent/api/conversations/{}/messages/{}", conv, asked);
+    let (s, v) = h.json("DELETE", &path, None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{}", v);
+    let said = v["message"].as_str().unwrap();
+    assert!(said.contains("reports are never removed"), "{}", said);
+    assert_eq!(messages_stored(&h), 3);
+}
+
 /// The list is checked as a question is, and holds ten.
 #[tokio::test]
 async fn a_message_is_checked_before_it_waits_and_ten_wait_at_most() {

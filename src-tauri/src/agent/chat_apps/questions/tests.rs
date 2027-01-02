@@ -34,6 +34,8 @@ async fn a_question_is_answered_in_the_private_chat_only() {
             asks: Arc::new(Asks {
                 item: "run-7".into(),
                 bot: None,
+                subject: "Morning".into(),
+                question: "Shall I look on?".into(),
             }),
             keeper: &Reports,
             row: 7,

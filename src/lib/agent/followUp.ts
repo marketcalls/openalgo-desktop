@@ -122,6 +122,24 @@ export function serverStartedTurn(messages: readonly AskedTurn[]): boolean {
   return false
 }
 
+interface RepliedTurn extends AskedTurn {
+  id: string
+  compaction: { by: string } | null
+  report: unknown
+}
+
+/**
+ * The bot's direct reply to the question the trader typed last: the only
+ * answer a retry may replace. A retry deletes everything after that question,
+ * so none is offered under an automation's report, which is never removed, nor
+ * under an answer OpenAlgo started, whose question nobody typed.
+ */
+export function retryableReply(messages: readonly RepliedTurn[]): string | null {
+  const reply = newestTurn(messages)
+  if (reply?.role !== 'assistant' || reply.report) return null
+  return serverStartedTurn(messages) ? null : reply.id
+}
+
 interface WaitingTurn {
   role: string
   compaction: { by: string } | null

@@ -4294,6 +4294,7 @@ Feature: The Agent and the chart Assistant
 
   # Source: src-tauri/src/agent/openui/web_pages.rs
   # Test: src-tauri/src/agent/openui/tests.rs "a_view_cites_only_pages_the_turn_has_seen"
+  # Test: src-tauri/src/agent/openui/tests.rs "a_view_cites_no_page_of_openalgo_itself"
   # Test: src-tauri/src/agent/tools/openui/tests.rs "a_view_names_the_pages_this_turn_opened"
   @FR-AI-152
   Scenario: A view names a web page
@@ -5007,6 +5008,35 @@ Feature: The Agent and the chart Assistant
       | found something   | the chat has its report, once                    |
       | found nothing new | the chat has nothing of it, and the list says so |
       | has a question    | the chat has the question, and so has the Inbox  |
+
+  # Source: src-tauri/src/agent/conversations/store.rs
+  # Test: src-tauri/src/agent/routines/reports/tests.rs "a_report_stays_when_a_message_above_it_is_asked_again"
+  # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_question_above_a_report_is_not_asked_again"
+  # Test: src/pages/agent/AgentChat.retry.test.tsx "is not offered under an automation report, which a retry would delete"
+  @FR-AI-331
+  Scenario: A question above a report is asked again
+    Given a chat with a question, its answer and then an automation's report
+    Then no "Try again" is offered under the report
+    When the trader edits the question above it
+    Then nothing is removed and nothing is asked
+    And the page says that reports are never removed
+
+  # Source: src-tauri/src/agent/also_send/deliver.rs
+  # Test: src-tauri/src/agent/routines/reports/tests.rs "a_question_is_alerted_only_where_its_report_does_not_go"
+  # Test: src-tauri/src/agent/also_send/tests.rs "a_question_its_channel_did_not_take_is_alerted_there"
+  # Test: src-tauri/src/messaging/channels/subscriber/tests.rs "a_channel_that_has_the_question_already_gets_no_alert_of_it"
+  @FR-AI-207
+  Scenario Outline: A report asks a question and "Needs you" is ticked
+    Given an automation that also sends to Slack
+    And Slack and Discord both carry "Needs you"
+    When its report asks a question and Slack <takes> it
+    Then Slack has <slack>
+    And Discord has one "Needs you" alert
+
+    Examples:
+      | takes         | slack                       |
+      | takes         | the report and no alert     |
+      | does not take | one "Needs you" alert of it |
 
   # Source: src-tauri/src/agent/routines/reports/mod.rs
   # Test: src-tauri/src/agent/chat/tests/routines.rs "its_report_is_read_as_outside_text_by_the_next_answer"

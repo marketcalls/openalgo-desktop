@@ -115,6 +115,8 @@ fn report_of(to: &str, row: i64, name: &str, bot: Option<i64>) -> Outgoing {
         question: Some(Asks {
             item: name.into(),
             bot,
+            subject: "Morning".into(),
+            question: "Shall I look on?".into(),
         }),
     }
 }

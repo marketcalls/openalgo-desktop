@@ -54,6 +54,7 @@ impl Subscriber for ChannelAlerts {
             Event::WhatsAppLoggedOut { link } => {
                 return super::notice::deliver(&ctx, self.channel, link).await;
             }
+            Event::AgentNeedsYou(waits) if waits.skip.contains(&self.channel) => return,
             Event::AgentNeedsYou(waits) => {
                 return super::needs_you::deliver(&ctx, self.channel, waits).await;
             }

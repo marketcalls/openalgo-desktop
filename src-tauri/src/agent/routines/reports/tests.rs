@@ -7,7 +7,7 @@ use crate::agent::bots::lasting::{has_read_outside, remember_outside, Asker, Why
 use crate::agent::bots::{self, store::Owner, Bot};
 use crate::agent::conversations::store::{
     add_message, awaits_trader, create_conversation, delete_conversation, get_conversation,
-    list_messages, Conversation, Message,
+    list_messages, truncate_from, Conversation, Message, Truncated,
 };
 use crate::agent::long_chats::store::{start_fresh, work, Fresh};
 use crate::agent::routines::checks;
@@ -343,6 +343,57 @@ async fn a_question_is_an_item_of_the_chat_it_is_in() {
     assert_eq!(item["card"]["questions"][0]["question"], "Buy it?");
     assert_eq!(item["card"]["trading"], true);
     assert_eq!(b.report_of(&end), "asked");
+}
+
+/// The web's `test_a_question_that_did_not_reach_a_channel_pings_it_as_needs_you`
+/// and its neighbours: a channel the report goes to has the question in it.
+#[tokio::test]
+async fn a_question_is_alerted_only_where_its_report_does_not_go() {
+    let b = bench();
+    let routine = b.made("weekdays at 9:20", json!({}));
+    let set = "UPDATE ag_routine SET options = ?1 WHERE id = ?2";
+    let to = json!({"send_to": ["slack"]}).to_string();
+    b.conn().execute(set, (&to, routine.id)).unwrap();
+    b.answered(&routine, 0, "NIFTY broke out.\nNEEDS INPUT: Buy it?");
+    let (chat, rows) = waiting(&b.conn(), USER, start()).unwrap().remove(0);
+    let told = write_all(&b.conn(), USER, chat, &rows, start()).unwrap();
+    let told = told.unwrap();
+    let [alert] = told.alerts() else {
+        panic!("one alert: {:?}", told)
+    };
+    assert_eq!((alert.kind, alert.text.as_str()), ("question", "Buy it?"));
+    assert_eq!(alert.skip, [ChannelName::Slack]);
+}
+
+/// The web's `TestTryAgain`: what would take a report away is refused whole,
+/// and what stands under it is not.
+#[tokio::test]
+async fn a_report_stays_when_a_message_above_it_is_asked_again() {
+    let b = bench();
+    let routine = b.made("weekdays at 9:20", json!({}));
+    b.answered(&routine, 0, "NIFTY broke out.");
+    let chat = b.flush()[0];
+    b.says(chat, "user", "And SBIN?", json!([]));
+    b.says(chat, "assistant", "Flat.", json!([]));
+    b.answered(&routine, 1, "NIFTY fell back.");
+    assert_eq!(b.flush(), [chat]);
+    b.says(chat, "user", "Thank you", json!([]));
+    let ids: Vec<i64> = b.messages(chat).iter().map(|m| m.id).collect();
+    assert_eq!(ids.len(), 5);
+    let noticed = || -> i64 {
+        let sql = "SELECT noticed_through FROM ag_conversation WHERE id = ?1";
+        b.conn().query_row(sql, [chat], |r| r.get(0)).unwrap()
+    };
+    let all_noticed = "UPDATE ag_conversation SET noticed_through = ?1 WHERE id = ?2";
+    b.conn().execute(all_noticed, [ids[4], chat]).unwrap();
+    for above in [ids[1], ids[3]] {
+        let done = truncate_from(&b.conn(), chat, above, start()).unwrap();
+        assert!(matches!(done, Truncated::ReportKept), "{:?}", done);
+        assert_eq!((b.messages(chat).len(), noticed()), (5, ids[4]));
+    }
+    let done = truncate_from(&b.conn(), chat, ids[4], start()).unwrap();
+    assert!(matches!(done, Truncated::Removed(gone, _) if gone.len() == 1));
+    assert_eq!((b.messages(chat).len(), noticed()), (4, ids[3]));
 }
 
 /// The web's `test_a_chosen_chat_is_used_only_when_it_is_the_traders` and

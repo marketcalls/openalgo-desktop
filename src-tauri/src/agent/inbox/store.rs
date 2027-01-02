@@ -10,6 +10,7 @@ use super::words::{approval_card, calls_in_words, one_line, subject_of, SUBJECT_
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::run::PausedState;
 use crate::error::Result;
+use crate::messaging::channels::ChannelName;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
@@ -124,6 +125,9 @@ pub struct NewItem {
     pub request_id: Option<String>,
     pub routine_id: Option<i64>,
     pub expires_at: Option<String>,
+    /// Channels that carry it to the trader themselves, so that no alert of it
+    /// goes there. Not kept.
+    pub carried_by: Vec<ChannelName>,
 }
 
 impl NewItem {
@@ -143,6 +147,7 @@ impl NewItem {
             request_id: None,
             routine_id: None,
             expires_at: None,
+            carried_by: Vec::new(),
         }
     }
 }

@@ -278,6 +278,7 @@ async fn what_waits_on_the_trader_goes_only_where_they_ticked_it() {
             origin: "watch",
             subject: "SBIN is at 800.00".into(),
             text: "Buy 10 SBIN on NSE at market (MIS).".into(),
+            skip: Vec::new(),
         }));
     wait_for(|| p.count(), 1).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -286,6 +287,35 @@ async fn what_waits_on_the_trader_goes_only_where_they_ticked_it() {
     let text = p.text(0);
     assert!(text.starts_with("*Bot Waits On Your Approval*"), "{}", text);
     assert!(text.contains("Details: Buy 10 SBIN on NSE"), "{}", text);
+}
+
+/// The web's `test_a_channel_that_carries_the_routines_report_is_not_pinged_again`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_channel_that_has_the_question_already_gets_no_alert_of_it() {
+    let (t, p) = with_provider();
+    for (kind, channel, address) in [
+        (WebhookKind::Slack, ChannelName::Slack, SLACK_URL),
+        (WebhookKind::Discord, ChannelName::Discord, DISCORD_URL),
+    ] {
+        settings::save_webhook(&t.ctx, &url(kind, address)).unwrap();
+        let change = Change {
+            enabled: None,
+            categories: Some(vec!["needs_you".into()]),
+        };
+        settings::update(&t.ctx, channel, change).unwrap();
+    }
+    t.ctx
+        .bus
+        .publish(Event::AgentNeedsYou(crate::events::NeedsYou {
+            kind: "question",
+            origin: "routine",
+            skip: vec![ChannelName::Slack],
+            ..Default::default()
+        }));
+    wait_for(|| p.count(), 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(p.count(), 1, "on Discord only");
+    assert!(p.url(0).contains("discord.com"), "{}", p.url(0));
 }
 
 /// The trader's device is paired, and played by the test.

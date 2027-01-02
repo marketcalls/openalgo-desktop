@@ -109,6 +109,28 @@ describe('AgentChat retry', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
   })
 
+  it('is not offered under an automation report, which a retry would delete', async () => {
+    messages = [
+      ...THREAD,
+      {
+        ...row('stored-190', 'assistant', 'Nothing gapped more than 2% today.'),
+        report: {
+          routineId: 4,
+          routine: 'Gap scan',
+          runId: 9,
+          runChat: 31,
+          at: '2026-12-07T03:51:10+00:00',
+          question: null,
+        },
+      },
+    ]
+    wrap(<AgentChat />)
+
+    await userEvent.hover(await screen.findByText('Nothing gapped more than 2% today.'))
+
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
   it('re-sends the question it truncated, so the turn actually happens', async () => {
     const user = userEvent.setup()
     wrap(<AgentChat />)

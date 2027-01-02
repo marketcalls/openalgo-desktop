@@ -5,6 +5,10 @@
 //! change places. What waits is bounded ([`QUEUE_LIMIT`]); one too many is
 //! not sent, and its row says so. The queues are the app's and end with it.
 //!
+//! A question that ends an answer reaches each channel once: with the answer,
+//! or, where that was not taken, as the "Needs you" alert the channels the
+//! answer does not go to get.
+//!
 //! An answer goes out while the trader it was written for is signed in: what
 //! still waits at a sign-out is not sent after it. Whether the channel is on,
 //! and where it reaches, is read when it is sent, not when it was queued.
@@ -12,7 +16,11 @@
 use super::layout::{laid_out, Answer};
 use super::SendTo;
 use crate::agent::chat_apps::questions::{self, Question};
+use crate::agent::inbox;
+use crate::agent::inbox::store::{Kind, NewItem};
+use crate::agent::inbox::words::{one_line, PREVIEW_CHARS};
 use crate::agent::leaving::masked;
+use crate::agent::unattended::TurnOrigin;
 use crate::messaging::channels::lane::Lane;
 use crate::messaging::channels::webhook::post_to_saved;
 use crate::messaging::channels::{settings, status, ChannelName};
@@ -68,6 +76,9 @@ pub struct Asks {
     pub item: String,
     /// The bot that asks; none is the built-in one.
     pub bot: Option<i64>,
+    /// The automation it is about.
+    pub subject: String,
+    pub question: String,
 }
 
 /// Each channel's queue, made on first use.
@@ -98,11 +109,8 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
         return;
     }
     let session = app_session(app);
-    let question = question.map(|asks| Question {
-        asks: Arc::new(asks),
-        keeper,
-        row,
-    });
+    let asks = question.map(Arc::new);
+    let question = asks.clone().map(|asks| Question { asks, keeper, row });
     // Masked now, while the account it may name is the one connected.
     let laid = app.blocking(move |ctx| {
         let answer = Answer::new(&heading, &text).masked(|text| masked(ctx, text));
@@ -127,6 +135,8 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
     };
     for (channel, text, asked) in laid {
         let session = session.clone();
+        let asks = asks.clone();
+        let alert = asks.clone();
         let job = move |app: Arc<AppState>| {
             async move {
                 let outcome = if session.is_some() && session == app_session(&app) {
@@ -138,6 +148,9 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
                     questions::hold(&app, asked);
                 }
                 ended(&app, keeper, row, channel, &outcome).await;
+                if let Some(asks) = asks.filter(|_| outcome != DELIVERED && outcome != SIGNED_OUT) {
+                    alert_instead(&app, asks, channel).await;
+                }
             }
             .boxed()
         };
@@ -147,7 +160,32 @@ pub async fn deliver(app: &Arc<AppState>, out: Outgoing) {
                 channel.label()
             );
             ended(app, keeper, row, channel, &why).await;
+            if let Some(asks) = alert {
+                alert_instead(app, asks, channel).await;
+            }
         }
+    }
+}
+
+/// `channel` did not take the answer, so it gets the alert that the question
+/// waits, as any channel the answer did not go to.
+async fn alert_instead(app: &Arc<AppState>, asks: Arc<Asks>, channel: ChannelName) {
+    let missed = app.blocking(move |ctx| {
+        let item = NewItem {
+            bot_id: asks.bot,
+            ..NewItem::new(
+                "",
+                Kind::Question,
+                TurnOrigin::Routine.as_str(),
+                &asks.subject,
+                &one_line(&asks.question, PREVIEW_CHARS),
+            )
+        };
+        inbox::missed(&*ctx.sqlite.conn()?, &item, channel)
+    });
+    match missed.await {
+        Ok(after) => inbox::tell(app, after),
+        Err(e) => tracing::error!("The alert of an automation's question was not sent: {}", e),
     }
 }
 

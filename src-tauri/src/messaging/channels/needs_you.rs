@@ -28,7 +28,7 @@ fn title(kind: &str) -> &'static str {
 fn from(origin: &str) -> &str {
     match origin {
         "check_back" => "Check-back",
-        "routine" => "Routine",
+        "routine" => "Automation",
         "watch" => "Watch",
         other => other,
     }
@@ -93,6 +93,7 @@ mod tests {
             origin: "watch",
             subject: "SBIN is at 800.00".into(),
             text: "Buy 10 SBIN on NSE at market (MIS).".into(),
+            skip: Vec::new(),
         };
         let alert = message(&order, "09:20:00");
         assert_eq!(alert.title, "Bot Waits On Your Approval");
@@ -114,11 +115,14 @@ mod tests {
             origin: "check_back",
             subject: String::new(),
             text: "The broker is logged out.".into(),
+            skip: Vec::new(),
         };
         let alert = message(&failed, "09:20:00");
         assert_eq!(alert.title, "Bot Could Not Start");
         assert_eq!(alert.lines[0], "Bot: A bot");
         assert_eq!(alert.lines[1], "From: Check-back");
         assert_eq!(alert.lines[2], "Reason: The broker is logged out.");
+        // As the pages call it.
+        assert_eq!(from("routine"), "Automation");
     }
 }

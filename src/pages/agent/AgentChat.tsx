@@ -96,7 +96,7 @@ import { VoiceButton } from '@/components/agent/VoiceButton'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { botOf } from '@/lib/agent/builtinBot'
-import { type FollowUp, newestTurn, serverStartedTurn } from '@/lib/agent/followUp'
+import { type FollowUp, newestTurn, retryableReply } from '@/lib/agent/followUp'
 import { hydrateMessages } from '@/lib/agent/hydrate'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
@@ -424,15 +424,9 @@ export default function AgentChat() {
   // thread is switched in one commit: the id the next message continues, and
   // the stored turns with their tools, notices and usage on them.
   const newest = newestTurn(messages)
-  /**
-   * The only answer worth offering a retry on. A retry deletes everything after
-   * its question, so none is offered above a fresh start, which it would take
-   * away without a word.
-   */
   const answerableId = newest?.role === 'assistant' ? newest.id : null
-  // Retry asks the last question again as the trader's own words, so it is not
-  // offered under an answer OpenAlgo started: nobody typed that question.
-  const retryableId = serverStartedTurn(messages) ? null : answerableId
+  // None above a fresh start either, which a retry would take away without a word.
+  const retryableId = retryableReply(messages)
 
   /** The most recent question, which is what a retry replaces. */
   const lastUserMessage = useMemo(() => {

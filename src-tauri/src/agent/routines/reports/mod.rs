@@ -95,9 +95,11 @@ pub fn of_run(tx: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Opti
     let chat = places::of(tx, &routine, now)?;
     let held = reports::hold(tx, run, &text, question.as_deref(), chat)?;
     let to = routine.fields.options.to;
-    let asks = question.map(|_| Asks {
+    let asks = question.map(|question| Asks {
         item: about(run),
         bot: routine.owner.bot,
+        subject: routine.fields.name.clone(),
+        question,
     });
     Ok((held && !to.is_empty()).then(|| Outgoing {
         heading: format!("{}, {}", routine.fields.name, ist_label(now)),
@@ -276,6 +278,7 @@ fn item(routine: &Routine, held: &Held, question: &str, chat: i64) -> NewItem {
         conversation: Some(chat),
         routine_id: Some(routine.id),
         request_id: Some(about(held.run)),
+        carried_by: options.to.channels().to_vec(),
         card: Some(json!({
             "questions": [{"question": question, "options": []}],
             "report": report,

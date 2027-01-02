@@ -82,6 +82,10 @@ needs are there
   ended. The web sends only an answer that ended at once.
 - Each channel has one queue of twenty. What still waits at the sign-out is not
   sent.
+- **A report's question reaches each channel once.** A channel the report goes to
+  has the question in it, and where the report was not taken the "Needs you" alert
+  goes to that channel alone. On the web the alert then goes to every channel the
+  report was not meant for, which have had the one of the Inbox's item already.
 - A list that cannot be read says so above the message box. The web shows none.
 
 ## Watches

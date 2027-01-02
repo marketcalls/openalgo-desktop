@@ -7,6 +7,7 @@
 pub mod bus;
 pub mod subscribers;
 
+use crate::messaging::channels::ChannelName;
 use crate::quantity::Quantity;
 use serde::Serialize;
 use serde_json::Value;
@@ -461,6 +462,9 @@ pub struct NeedsYou {
     pub subject: String,
     /// What it asks or says.
     pub text: String,
+    /// Channels that do not carry it: an automation's report took the question
+    /// there, or the alert went out to them before.
+    pub skip: Vec<ChannelName>,
 }
 
 /// What the trader is told about one leg's stop, or about every stop (then

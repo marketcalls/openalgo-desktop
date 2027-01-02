@@ -465,6 +465,35 @@ async fn indicator_names_become_kebab_case_ids() {
     }
 }
 
+/// The web's `_checked_indicator`: the chart is given no more than it can take.
+#[tokio::test]
+async fn settings_no_indicator_has_are_refused_and_a_long_text_is_cut() {
+    let panel = Panel::new();
+    let many: Map<String, Value> = (0..17).map(|n| (format!("p{n}"), json!(n))).collect();
+    for wrong in [
+        json!(many),
+        json!({"period": [1, 2]}),
+        json!({"period": {"of": 20}}),
+        json!({"2nd": 1}),
+        json!({"the period": 1}),
+        json!({"": 1}),
+        json!({ "p".repeat(33): 1 }),
+    ] {
+        let args = json!({"name": "ema", "settings": wrong});
+        let out = panel.call("add_chart_indicator", args).await;
+        assert!(!out.is_ok(), "{}", wrong);
+        assert!(out.text().contains("up to 16"), "{}", out.text());
+    }
+    assert!(panel.commands().is_empty());
+    let kept = json!({"source": "c".repeat(60), "a_1": true});
+    let args = json!({"name": "ema", "settings": kept});
+    assert!(panel.call("add_chart_indicator", args).await.is_ok());
+    assert_eq!(
+        panel.commands()[0]["settings"],
+        json!({"source": "c".repeat(40), "a_1": true})
+    );
+}
+
 #[tokio::test]
 async fn settings_sent_as_json_text_reach_the_chart() {
     let panel = Panel::new();

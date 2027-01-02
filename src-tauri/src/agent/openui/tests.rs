@@ -307,6 +307,24 @@ fn a_view_cites_only_pages_the_turn_has_seen() {
     }
 }
 
+/// The web's `_own_hosts` of `services/agent/web_sources.py`.
+#[test]
+fn a_view_cites_no_page_of_openalgo_itself() {
+    let own = WebPages::beside(Some("https://Algo.Example.com"));
+    for page in [
+        "https://algo.example.com/logs",
+        "http://algo.example.com:8080/",
+        "https://ALGO.example.com./",
+    ] {
+        own.note(page);
+        let why = own.refusal(page).unwrap_or_default();
+        assert!(why.contains("not on OpenAlgo itself"), "{page}: {why}");
+        assert_eq!(WebPages::default().refusal(page), None, "{page}");
+    }
+    assert_eq!(own.refusal("https://www.example.com/"), None);
+    assert_eq!(WebPages::beside(None).refusal("https://a.in/"), None);
+}
+
 /// An address is refused where the program itself does not hold it, as in a
 /// comment, and where only the text it stands for does.
 #[test]

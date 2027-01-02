@@ -1,8 +1,10 @@
 //! Web test/test_agent_report_delivery.py: what may be chosen, what leaves,
 //! and what a channel that cannot carry it says.
 
-use super::deliver::{deliver, Keeper, Lanes, Outgoing, DELIVERED, QUEUE_LIMIT};
+use super::deliver::{deliver, Asks, Keeper, Lanes, Outgoing, DELIVERED, QUEUE_LIMIT};
 use super::*;
+use crate::events::bus::Lane;
+use crate::events::{Event, NeedsYou, Subscriber, Topic};
 use crate::flow::contract::env::{HttpCall, HttpReply, OutboundHttp};
 use crate::messaging::channels::settings::{save_webhook, update, Change};
 use crate::messaging::channels::testkit::{url, with_provider, Provider, SLACK_URL};
@@ -283,4 +285,69 @@ async fn a_channel_has_one_queue() {
         &lanes.of(&t.ctx, ChannelName::Discord)
     ));
     assert_eq!(first.capacity(), QUEUE_LIMIT);
+}
+
+/// The alerts of what waits on the trader.
+#[derive(Default)]
+struct Alerts(Mutex<Vec<NeedsYou>>);
+
+#[async_trait]
+impl Subscriber for Alerts {
+    fn name(&self) -> &'static str {
+        "alerts"
+    }
+    fn topics(&self) -> Vec<Topic> {
+        vec![Topic::AgentNeedsYou]
+    }
+    async fn handle(&self, event: Arc<Event>) {
+        if let Event::AgentNeedsYou(alert) = event.as_ref() {
+            self.0.lock().push(alert.clone());
+        }
+    }
+}
+
+/// The web's `test_a_question_that_did_not_reach_a_channel_pings_it_as_needs_you`.
+/// Here the alert goes to that channel alone: every other one has the report,
+/// or the alert of the question's own item.
+#[tokio::test]
+async fn a_question_its_channel_did_not_take_is_alerted_there() {
+    let (t, provider) = with_slack();
+    let alerts = Arc::new(Alerts::default());
+    t.ctx.bus.subscribe(alerts.clone(), Lane::BestEffort);
+    let asks = |row: i64| {
+        let mut out = answer(row, "NIFTY broke out. Question: Buy it?");
+        out.question = Some(Asks {
+            item: format!("run-{row}"),
+            bot: None,
+            subject: "Gap scan".into(),
+            question: "Buy it?".into(),
+        });
+        out
+    };
+    deliver(&t.ctx, asks(30)).await;
+    assert_eq!(wait_for(30).await, DELIVERED);
+    *provider.status.lock() = 404;
+    deliver(&t.ctx, answer(31, "Nothing new.")).await;
+    assert_ne!(wait_for(31).await, DELIVERED);
+    deliver(&t.ctx, asks(32)).await;
+    assert_ne!(wait_for(32).await, DELIVERED);
+    while alerts.0.lock().is_empty() {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    // Nobody is told of it once nobody is signed in.
+    t.ctx.sessions.clear();
+    deliver(&t.ctx, asks(33)).await;
+    assert_eq!(wait_for(33).await, "You signed out before this was sent.");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let told = alerts.0.lock().clone();
+    assert_eq!(told.len(), 1, "{:?}", told);
+    let alert = &told[0];
+    assert_eq!((alert.kind, alert.origin), ("question", "routine"));
+    assert_eq!((&*alert.subject, &*alert.text), ("Gap scan", "Buy it?"));
+    let others = [
+        ChannelName::Telegram,
+        ChannelName::WhatsApp,
+        ChannelName::Discord,
+    ];
+    assert_eq!(alert.skip, others);
 }

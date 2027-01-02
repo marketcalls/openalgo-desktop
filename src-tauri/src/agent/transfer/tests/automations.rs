@@ -675,7 +675,7 @@ async fn another_assistants_times_are_read_in_india() {
     assert!(routines_of(&h, &bot).iter().all(|one| !one.fields.enabled));
     let archive = memory_of(h.ctx(), bot.bot).archive;
     assert_eq!(
-        archive.matches("Routine to set up again").count(),
+        archive.matches("Automation to set up again").count(),
         6,
         "{}",
         archive

@@ -517,7 +517,7 @@ impl ToolCtx {
             chart_context: None,
             viz: VizSink::none(),
             results: TurnResults::none(),
-            pages: WebPages::default(),
+            pages: WebPages::beside(app.server_config().host_server.as_deref()),
             outside: OutsideText::default(),
             unattended: None,
             chat_app: false,

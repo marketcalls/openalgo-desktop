@@ -20,10 +20,10 @@
 //! Timestamps are UTC, stored `YYYY-MM-DD HH:MM:SS.ffffff` (sortable) and
 //! shown with an explicit offset (D-039).
 
-use crate::agent::bots::store::Owner;
+use crate::agent::bots::{notice, store::Owner};
 use crate::agent::check_backs;
 use crate::agent::inbox::{self, WrotePast};
-use crate::agent::routines;
+use crate::agent::routines::{self, store::reports::NOTICE as REPORT};
 use crate::agent::unattended::TurnOrigin;
 use crate::agent::watches;
 use crate::error::Result;
@@ -263,6 +263,12 @@ impl Message {
     /// an answer with has the same role, and its words are a bot's.
     pub fn typed(&self) -> bool {
         self.role == "user" && self.origin.is_none()
+    }
+
+    /// Whether it carries a notice of this `kind`.
+    fn has_notice(&self, kind: &str) -> bool {
+        let mut notices = self.notices.as_array().into_iter().flatten();
+        notices.any(|notice| notice["type"] == kind)
     }
 
     /// The web's `message_to_dict`.
@@ -693,14 +699,23 @@ pub fn words_of_run(conn: &Connection, conversation_id: i64, run_id: &str) -> Re
     Ok(rows.into_iter().take(1 + sent_in).collect())
 }
 
-/// Remove one message and everything after it (by id), returning the
-/// removed rows, oldest first.
+/// What [`truncate_from`] did.
+#[derive(Debug)]
+pub enum Truncated {
+    /// The removed rows, oldest first, and what waited there.
+    Removed(Vec<Message>, WrotePast),
+    /// An automation's report is among them, which is never removed: nothing
+    /// was.
+    ReportKept,
+}
+
+/// Remove one message and everything after it (by id).
 pub fn truncate_from(
     conn: &Connection,
     conversation_id: i64,
     message_id: i64,
     now: DateTime<Utc>,
-) -> Result<(Vec<Message>, WrotePast)> {
+) -> Result<Truncated> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let removed = {
         let sql = format!(
@@ -713,13 +728,17 @@ pub fn truncate_from(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows
     };
+    if removed.iter().any(|m| m.has_notice(REPORT)) {
+        return Ok(Truncated::ReportKept);
+    }
+    notice::store::unread_from(&tx, conversation_id, message_id)?;
     tx.execute(
         "DELETE FROM ag_message WHERE conversation_id = ?1 AND id >= ?2",
         params![conversation_id, message_id],
     )?;
     let past = inbox::trader_wrote(&tx, conversation_id, now)?;
     tx.commit()?;
-    Ok((removed, past))
+    Ok(Truncated::Removed(removed, past))
 }
 
 /// Start recording a run.

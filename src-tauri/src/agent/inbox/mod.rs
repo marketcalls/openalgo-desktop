@@ -29,6 +29,7 @@ use crate::agent::run::{Decisions, PausedState};
 use crate::agent::unattended::StartedFor;
 use crate::error::Result;
 use crate::events::{Event, NeedsYou};
+use crate::messaging::channels::ChannelName;
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
 use rusqlite::Connection;
@@ -63,6 +64,12 @@ impl After {
             changed,
             pings: Vec::new(),
         }
+    }
+
+    /// The alerts that are to go out.
+    #[cfg(test)]
+    pub fn alerts(&self) -> &[NeedsYou] {
+        &self.pings
     }
 
     pub fn and(mut self, other: After) -> Self {
@@ -109,6 +116,21 @@ fn ping(tx: &Connection, item: &NewItem) -> Result<NeedsYou> {
         origin: item.origin,
         subject: item.subject.clone(),
         text: item.text.clone(),
+        skip: item.carried_by.clone(),
+    })
+}
+
+/// The alert of an item that `channel` was to carry to the trader in its own
+/// way and did not take. Every other channel has the one or the other already.
+pub fn missed(conn: &Connection, item: &NewItem, channel: ChannelName) -> Result<After> {
+    let mut ping = ping(conn, item)?;
+    ping.skip = ChannelName::ALL
+        .into_iter()
+        .filter(|c| *c != channel)
+        .collect();
+    Ok(After {
+        changed: false,
+        pings: vec![ping],
     })
 }
 
