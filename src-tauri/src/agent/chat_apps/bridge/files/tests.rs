@@ -519,6 +519,25 @@ async fn telegram_gets_no_document_once_the_pairing_or_the_bot_ends() {
     }
 }
 
+/// A file an app asks to send later is asked for again after the pause.
+#[tokio::test]
+async fn no_file_of_a_chat_that_was_deleted_during_a_pause_is_sent() {
+    let b = discord(vec![]).await;
+    let chat = chat_of(&b.h, "trader");
+    let id = keeps(&b.h, chat, "image/png", png(1), "The day").await;
+    let there = discord_says(DIRECT);
+    b.fake.pauses(&there, "1");
+    let turn = turn(&b.h, ChannelName::Discord).await;
+    let app = b.h.ctx().clone();
+    let sending = tokio::spawn(async move {
+        turn.send_files(&app, &files(chat, &[&id])).await;
+    });
+    b.fake.asked(&there, 2).await;
+    deletes_the_chats(&b.h).await;
+    sending.await.unwrap();
+    assert_eq!(b.fake.of(&there).len(), 2);
+}
+
 /// A file is in memory as a whole, so there is one at a time.
 #[tokio::test]
 async fn one_file_is_on_its_way_at_a_time() {
