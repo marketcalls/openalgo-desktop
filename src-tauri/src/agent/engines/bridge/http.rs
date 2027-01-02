@@ -88,7 +88,7 @@ async fn connection(stream: TcpStream, host: Arc<Host>) {
 }
 
 /// The header's value, when it is there once.
-fn single<'a>(headers: &'a HeaderMap, name: header::HeaderName) -> Option<&'a [u8]> {
+fn single(headers: &HeaderMap, name: header::HeaderName) -> Option<&[u8]> {
     let mut all = headers.get_all(name).iter();
     let first = all.next()?;
     all.next().is_none().then(|| first.as_bytes())
