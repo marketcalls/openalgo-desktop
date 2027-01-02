@@ -116,7 +116,7 @@ fn cut(what: &str) -> String {
 /// be.
 fn not_here(paused: &PausedState, position: &Position, what: &str) -> Option<String> {
     let calls = &paused.calls;
-    if calls.is_empty() || !calls.iter().all(orders) {
+    if calls.is_empty() || !calls.iter().all(PendingCall::is_order) {
         return Some(READ_THERE.into());
     }
     if calls.len() > 1 {
@@ -160,7 +160,7 @@ pub(super) fn of(
         what.push('\n');
         what.push_str(words);
     }
-    if paused.calls.iter().any(orders) {
+    if paused.asks_for_an_order() {
         what.push_str(if paused.goes_to_the_sandbox() {
             "\nIt is for the sandbox."
         } else {
