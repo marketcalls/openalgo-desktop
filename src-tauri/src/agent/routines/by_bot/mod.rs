@@ -437,7 +437,12 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
         let card = shown::card(&tx, &by, &request, &done)?;
         tx.rollback()?;
         let mark = mark(&card, now);
-        Ok(Some(Question { card, mark, reason }))
+        Ok(Some(Question {
+            card,
+            mark,
+            reason,
+            on_record: None,
+        }))
     });
     asked.await.unwrap_or_else(|e| {
         // Nothing to show, and nothing is stored: the call asks for the
