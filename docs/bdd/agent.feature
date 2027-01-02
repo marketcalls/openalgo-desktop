@@ -1769,7 +1769,7 @@ Feature: The Agent and the chart Assistant
     Given the trader opens the Agent page of a server on a phone
     Then the list of conversations stands above the conversation, at most 45% of the height
     And the model's menu is in the message box
-    And folding the list leaves two icons, "Show conversations" and "Search chats", in the header
+    And folding the list leaves two icons, "Show conversations" and "Inbox", in the header
 
   # Source: src/lib/agent/userBubble.ts
   # Test: src/lib/agent/userBubble.test.ts "reads at both ends of the gradient on %s"

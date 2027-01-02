@@ -38,6 +38,7 @@ async function open(page: Page, width: number, look: Look = 'light', height = 81
 const list = (page: Page) => page.getByRole('complementary', { name: 'Conversations' })
 const header = (page: Page) => page.locator('[data-agent-ui] header')
 const box = (page: Page) => page.getByRole('textbox', { name: 'Message the agent' })
+const showChats = (page: Page) => page.getByRole('button', { name: 'Show conversations' })
 const modelMenu = (page: Page) => page.getByRole('button', { name: /^Model Luna/ })
 
 /** Where something stands, which fails the test when it stands nowhere. */
@@ -51,12 +52,20 @@ async function place(of: Locator) {
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
 
+async function expectAccessible(page: Page) {
+  const { violations } = await new AxeBuilder({ page })
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .analyze()
+  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([])
+}
+
 for (const width of [375, 767]) {
   test.describe(`The Agent page ${width} pixels wide`, () => {
     test('has the chats above the chat, at most 45% high, and a message box in view', async ({
       page,
     }) => {
       await open(page, width)
+      await showChats(page).click()
       const chats = await place(list(page))
       const top = await place(header(page))
       const pane = await place(page.locator('[data-agent-ui]'))
@@ -73,13 +82,16 @@ for (const width of [375, 767]) {
       page,
     }) => {
       await open(page, width)
+      await expect(list(page), 'folded until the trader opens it').toHaveCount(0)
+      await showChats(page).click()
       await page.getByRole('button', { name: 'Hide conversations' }).click()
       await expect(list(page)).toHaveCount(0)
 
       const top = await place(header(page))
+      const pane = page.locator('[data-agent-ui]')
       const icons = [
-        await place(page.getByRole('button', { name: 'Show conversations' })),
-        await place(page.getByRole('button', { name: 'Search chats' })),
+        await place(showChats(page)),
+        await place(pane.getByRole('link', { name: /^Inbox/ }).or(pane.getByRole('button', { name: /^Inbox/ }))),
       ]
       const about = await place(page.getByRole('button', { name: 'About OpenAlgo' }))
       for (const icon of icons) {
@@ -88,8 +100,7 @@ for (const width of [375, 767]) {
         expect(icon.right).toBeLessThanOrEqual(about.x + 1)
         expect(Math.min(icon.width, icon.height)).toBeGreaterThanOrEqual(44)
       }
-      for (const hidden of [/^Inbox/, /^Automations$/, /^New chat$/]) {
-        const pane = page.locator('[data-agent-ui]')
+      for (const hidden of [/^Search chats$/, /^Automations$/, /^New chat$/]) {
         await expect(pane.getByRole('link', { name: hidden })).toHaveCount(0)
         await expect(pane.getByRole('button', { name: hidden })).toHaveCount(0)
       }
@@ -136,12 +147,12 @@ for (const look of ['light', 'dark'] as const) {
   for (const width of [375, 1280]) {
     test(`The Agent page has no accessibility findings (${look}, ${width})`, async ({ page }) => {
       await open(page, width, look)
-      const { violations } = await new AxeBuilder({ page })
-        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-        .analyze()
-      expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual(
-        []
-      )
+      await expectAccessible(page)
+      if (width < 768) {
+        await showChats(page).click()
+        await expect(list(page)).toBeVisible()
+        await expectAccessible(page)
+      }
     })
   }
 }

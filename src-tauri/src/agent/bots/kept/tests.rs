@@ -52,6 +52,7 @@ impl Desk {
             model_id: None,
             kind: None,
             routine_id: None,
+            opened_on: None,
             created_at: made.into(),
             updated_at: made.into(),
         };
