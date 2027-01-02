@@ -22,7 +22,7 @@ use chrono::Duration;
 /// there is, has an automation for orders that fill.
 pub(super) struct Desk {
     pub(super) h: Harness,
-    mock: Arc<MockBroker>,
+    pub(super) mock: Arc<MockBroker>,
     key: String,
     /// Its card, as it was made.
     pub(super) made: Value,

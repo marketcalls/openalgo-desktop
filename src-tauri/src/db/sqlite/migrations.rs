@@ -250,6 +250,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "180_agent_bot_setup",
         crate::agent::bots::setup::store::migrate,
     ),
+    (
+        "181_agent_routine_run_orders",
+        crate::agent::routines::store::orders::migrate,
+    ),
 ];
 
 /// Run all database migrations

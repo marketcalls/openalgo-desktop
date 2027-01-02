@@ -21,11 +21,12 @@
 //! What an event or a call started comes here with its row
 //! ([`super::calls`]), and goes the same way from there.
 
+use super::alone::Alone;
 use super::pages::reading::Kept;
 use super::pages::Look;
 use super::schedule::TradingDay;
 use super::store::runs::{self, NewRun, OpenRun, Source as By, Status};
-use super::store::{self, calls, chats, pages, Routine, Trigger};
+use super::store::{self, calls, chats, orders, pages, Routine, Trigger};
 use super::{limits, openings, reports, switches, told};
 use crate::agent::also_send::deliver::{deliver, Outgoing};
 use crate::agent::conversations::store::delete_in;
@@ -58,6 +59,8 @@ pub const BUSY: &str = "Skipped: the run before it was still answering.";
 const INTERRUPTED: &str = "OpenAlgo stopped while starting this run.";
 const BROKE_OFF: &str = "It broke off: OpenAlgo was closed while it answered.";
 const UNANSWERED: &str = "It waited for your approval, which was not given, so nothing was done.";
+const UNANSWERED_AFTER: &str =
+    "It waited for your approval, which was not given, so nothing more was done after the orders it placed on its own.";
 const CHAT_DELETED: &str = "Its chat was deleted before it ended.";
 const STOPPED: &str = "It was stopped.";
 
@@ -402,6 +405,8 @@ pub struct Claimed {
     pub(super) message: String,
     /// Whether it is offered the order tools.
     pub(super) trading: bool,
+    /// It places its orders with nobody asked.
+    pub(super) alone: Option<Alone>,
     /// Its message quotes somebody outside OpenAlgo.
     pub(super) carries_outside: bool,
     /// What the page with this address says, where the message tells what
@@ -499,9 +504,10 @@ pub fn claim(
         source,
         message: match trial {
             true => openings::of_a_trial(&routine),
-            false => openings::of_a_time(&routine, at, now),
+            false => openings::of_a_time(&routine, source, at, now),
         },
         trading: routine.fields.options.trading_enabled && !trial,
+        alone: Alone::of_a_run(&routine, run, source, now - at),
         carries_outside: false,
         keeps: None,
         routine,
@@ -540,6 +546,7 @@ pub async fn start(app: &Arc<AppState>, run: Claimed, slot: Slot) -> Begun {
         web_search: options.web_search,
         search_words: Some(run.routine.fields.search_words.clone()),
         carries_outside: run.carries_outside,
+        alone: run.alone.clone(),
     };
     let (row, at) = (run.run, app.now());
     let asked = unattended::start(app, &opening, slot).await;
@@ -690,10 +697,13 @@ pub async fn close_broken(app: &Arc<AppState>, user: &str, now: DateTime<Utc>) -
         return Ok(());
     }
     let user = user.to_string();
-    let inbox = app
+    let (inbox, reports) = app
         .blocking(move |ctx| close_all(&*ctx.sqlite.conn()?, &user, &broken, now))
         .await?;
     Told { rows: true, inbox }.tell(app);
+    for report in reports {
+        deliver(app, report).await;
+    }
     Ok(())
 }
 
@@ -702,17 +712,20 @@ fn close_all(
     user: &str,
     broken: &[OpenRun],
     now: DateTime<Utc>,
-) -> Result<After> {
+) -> Result<(After, Vec<Outgoing>)> {
     let tx = write_transaction(conn)?;
-    let mut told = After::default();
+    let (mut told, mut out) = (After::default(), Vec::new());
     for run in broken {
         if let Some(answer) = &run.run_id {
             let why = match (run.chat, run.unanswered) {
                 (None, _) => CHAT_DELETED,
-                (_, true) => UNANSWERED,
+                (_, true) if orders::of(&tx, run.id)?.is_empty() => UNANSWERED,
+                (_, true) => UNANSWERED_AFTER,
                 (_, false) => BROKE_OFF,
             };
-            runs::ended(&tx, run.id, answer, Some(why), now)?;
+            if runs::ended(&tx, run.id, answer, Some(why), now)? {
+                out.extend(reports::of_broken(&tx, (run.id, user), now)?);
+            }
             continue;
         }
         let Some(routine) = store::get(&tx, run.routine, user)? else {
@@ -730,7 +743,7 @@ fn close_all(
         told = told.and(fail(&tx, run.id, &routine, source, INTERRUPTED, now)?);
     }
     tx.commit()?;
-    Ok(told)
+    Ok((told, out))
 }
 
 #[cfg(test)]

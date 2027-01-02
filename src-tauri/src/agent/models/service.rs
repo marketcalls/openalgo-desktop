@@ -346,7 +346,7 @@ pub fn update(app: &AppState, id: i64, body: &Map<String, Value>) -> Result<Valu
 /// `DELETE /agent/api/models/<id>`.
 pub fn delete(app: &AppState, id: i64) -> Result<Value, Refusal> {
     let conn = app.sqlite.conn().map_err(internal)?;
-    store::delete(&conn, id).map_err(|m| {
+    store::delete(&conn, id, app.now()).map_err(|m| {
         let status = if m == NOT_FOUND { 404 } else { 500 };
         Refusal::new(status, m, None)
     })?;

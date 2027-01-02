@@ -44,6 +44,7 @@ mod steps;
 mod stream_ends;
 mod switches;
 pub(crate) mod taught;
+mod trades_alone;
 mod turn_context;
 pub(crate) mod unattended;
 mod views;

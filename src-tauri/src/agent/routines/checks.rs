@@ -2,9 +2,14 @@
 //! field it names is checked and put in, the others stay as they are. A
 //! refusal is a sentence for the trader.
 //!
-//! The desktop has no automation that runs code and none that places orders
-//! on its own, so a request for either is refused. Of the web's checks it has
-//! the one that watches a page ([`super::pages`]).
+//! The desktop has no automation that runs code, so a request for one is
+//! refused. Of the web's checks it has the one that watches a page
+//! ([`super::pages`]).
+//!
+//! SECURITY: **trading on its own** ([`super::alone`]) is turned on by the
+//! trader, on the Automations page, and by nobody else: only what came through
+//! [`Asked::on_page`] may name it, with a word that the page's dialog was
+//! answered. Whoever else changes what the automation does turns it off.
 
 use super::limits;
 use super::pages::Check;
@@ -30,7 +35,12 @@ const WATCHES_IS_SET: &str =
 const NO_PAGE: &str = "Only an automation that watches a page has the address of one.";
 const ON_A_SCHEDULE: &str = "A page is watched on a schedule: give it one.";
 const NEVER_ALONE: &str =
-    "An automation cannot place orders on its own: each one waits for your approval.";
+    "Only you let an automation trade on its own, with its switch on the Automations page.";
+const ALONE_ON_A_SCHEDULE: &str =
+    "Only an automation that runs its bot on a schedule may trade on its own.";
+const ALONE_OFFERS: &str = "An automation trades on its own only when it may offer orders.";
+const ALONE_UNCONFIRMED: &str =
+    "Trading on its own is turned on with its switch, which says what it does first. Reload the page and try again.";
 
 /// What a request sets on an automation, and who says so.
 #[derive(Debug, Clone)]
@@ -42,6 +52,32 @@ pub struct Asked {
     /// The alert channels its reports also go to from now on, where the
     /// request names them.
     pub to: Option<SendTo>,
+    /// What only the trader says, on the page; none where anyone else asks.
+    pub page: Option<OnPage>,
+}
+
+/// What the page says of trading on its own.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OnPage {
+    /// The switch; none where the request names no option at all.
+    alone: Option<bool>,
+    /// The dialog that says what the switch does was answered with yes.
+    confirmed: bool,
+}
+
+impl OnPage {
+    /// Options that do not name the switch turn it off, as on the web.
+    fn read(values: &Map<String, Value>) -> Said<OnPage> {
+        let options = values.get("options").and_then(Value::as_object);
+        let alone = options.map(|options| match options.get("may_trade") {
+            None | Some(Value::Null) => Ok(false),
+            Some(raw) => switch(raw, "may_trade"),
+        });
+        Ok(OnPage {
+            alone: alone.transpose()?,
+            confirmed: values.get("confirms_trading_alone") == Some(&Value::Bool(true)),
+        })
+    }
 }
 
 impl Asked {
@@ -65,10 +101,11 @@ impl Asked {
                 return Ok(Err(why.into()));
             }
         }
-        Ok(Ok(Asked {
+        Ok(OnPage::read(&values).map(|page| Asked {
             values,
             words: None,
             to,
+            page: Some(page),
         }))
     }
 }
@@ -128,9 +165,6 @@ fn set_options(options: &mut Options, raw: &Value) -> Said<()> {
     let Some(raw) = raw.as_object() else {
         return Ok(());
     };
-    if raw.get("may_trade").is_some_and(|alone| *alone == true) {
-        return Err(NEVER_ALONE.into());
-    }
     if let Some(web) = raw.get("web_search") {
         options.web_search = switch(web, "web_search")?;
     }
@@ -140,6 +174,30 @@ fn set_options(options: &mut Options, raw: &Value) -> Said<()> {
     if let Some(chat) = raw.get("report_to") {
         options.report_to = report_to(chat)?;
     }
+    Ok(())
+}
+
+/// Whether it trades on its own from now on.
+fn put_alone(options: &mut Options, asked: &Asked, of: Made) -> Said<()> {
+    let named = asked.values.get("options").and_then(|o| o.get("may_trade"));
+    let Some(page) = asked.page else {
+        return match named {
+            Some(Value::Bool(true)) => Err(NEVER_ALONE.into()),
+            _ => Ok(()),
+        };
+    };
+    if page.alone == Some(true) {
+        if of.trigger != Trigger::Schedule || of.watches {
+            return Err(ALONE_ON_A_SCHEDULE.into());
+        }
+        if !options.trading_enabled {
+            return Err(ALONE_OFFERS.into());
+        }
+        if !options.may_trade && !page.confirmed {
+            return Err(ALONE_UNCONFIRMED.into());
+        }
+    }
+    options.may_trade = page.alone.unwrap_or(options.may_trade) && options.trading_enabled;
     Ok(())
 }
 
@@ -233,6 +291,7 @@ fn put(fields: &mut Fields, asked: &Asked, of: Made, now: DateTime<Utc>) -> Said
     if let Some(options) = values.get("options") {
         set_options(&mut fields.options, options)?;
     }
+    put_alone(&mut fields.options, asked, of)?;
     if let Some(to) = &asked.to {
         fields.options.to = to.clone();
     }
@@ -262,6 +321,7 @@ pub fn made(asked: &Asked, now: DateTime<Utc>) -> Said<(Trigger, Fields)> {
         options: Options {
             web_search: true,
             trading_enabled: false,
+            may_trade: false,
             report_to: ReportTo::Named(ReportPlace::Main),
             to: SendTo::default(),
         },
@@ -304,7 +364,21 @@ pub fn changed(stored: &Routine, asked: &Asked, now: DateTime<Utc>) -> Said<Fiel
     if turned_on && fields.schedule.as_ref().is_some_and(|s| s.has_passed(now)) {
         return Err(PASSED.into());
     }
+    if asked.page.is_none() && does_another(&stored.fields, &fields) {
+        fields.options.may_trade = false;
+    }
     Ok(fields)
+}
+
+/// Whether an automation does anything else than before. Its name, and
+/// whether it is on, say nothing of what it does.
+fn does_another(before: &Fields, after: &Fields) -> bool {
+    let named_as_before = Fields {
+        name: before.name.clone(),
+        enabled: before.enabled,
+        ..after.clone()
+    };
+    named_as_before != *before
 }
 
 /// What a test asks for, naming no alert channel.
@@ -314,5 +388,14 @@ pub fn asked(values: Value) -> Asked {
         values: values.as_object().cloned().unwrap_or_default(),
         words: None,
         to: None,
+        page: None,
     }
+}
+
+/// The same, asked for on the page.
+#[cfg(test)]
+pub fn on_the_page(values: Value) -> Said<Asked> {
+    let asked = asked(values);
+    let page = Some(OnPage::read(&asked.values)?);
+    Ok(Asked { page, ..asked })
 }

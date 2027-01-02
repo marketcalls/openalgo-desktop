@@ -379,7 +379,7 @@ fn promote_replacement(conn: &Connection, excluded: i64) -> rusqlite::Result<()>
 /// chat's and bot's choice of it (the web's `delete_model`). The `model:{id}` key goes
 /// too: SQLite reuses a deleted highest id, and a key or a choice left
 /// behind would become the next model's.
-pub fn delete(conn: &Connection, id: i64) -> Answer<()> {
+pub fn delete(conn: &Connection, id: i64, now: DateTime<Utc>) -> Answer<()> {
     let run = || -> rusqlite::Result<Answer<()>> {
         let tx = crate::db::sqlite::write_transaction(conn)?;
         let was_default: Option<bool> = tx
@@ -400,7 +400,7 @@ pub fn delete(conn: &Connection, id: i64) -> Answer<()> {
             "UPDATE ag_conversation SET model_id = NULL WHERE model_id = ?1",
             params![id],
         )?;
-        crate::agent::bots::store::forget_model(&tx, id)?;
+        crate::agent::bots::store::forget_model(&tx, id, now)?;
         tx.execute("DELETE FROM ag_provider_model WHERE id = ?1", params![id])?;
         if was_default {
             promote_replacement(&tx, id)?;

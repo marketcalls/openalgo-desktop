@@ -131,7 +131,9 @@ fn sections_at(
         Told::default()
     });
     let mut found = vec![memory::rules_section()];
-    found.extend(learned_skills::index_section(&skills.lines));
+    if !scope.no_skills {
+        found.extend(learned_skills::index_section(&skills.lines));
+    }
     found.extend(memory::notes_section(&notes.lines));
     chats.fill(key, (skills, notes), generation, asked);
     found

@@ -16,6 +16,7 @@ use super::outside::OutsideText;
 use super::viz::VizSink;
 pub use crate::agent::data::results::TurnResults;
 pub use crate::agent::openui::web_pages::WebPages;
+use crate::agent::routines::alone::Allowance;
 use crate::agent::skills::run::RunSkills;
 use crate::agent::switches::Switch;
 use crate::agent::tools::phrases::{self, Working};
@@ -148,6 +149,10 @@ pub struct BotScope {
     pub sandbox_only: bool,
     /// The skills it has on, and the ones it could have.
     pub skills: RunSkills,
+    /// The run may place orders nobody is asked about, so it has no skill at
+    /// all: none of `skills`, and none the bot wrote itself
+    /// ([`crate::agent::routines::alone`]).
+    pub no_skills: bool,
     /// The bot sets itself up in this answer ([`crate::agent::bots::setup`]).
     pub setting_up: bool,
 }
@@ -490,6 +495,10 @@ pub struct ToolCtx {
     /// message is then `operator_message` no more than it is the one that
     /// started it: that holds the last words they typed in the chat.
     pub unattended: Option<StartedFor>,
+    /// The approvals it may still give itself, where its automation trades on
+    /// its own. None for every other run, and for one that goes on after a
+    /// card.
+    pub alone: Option<Arc<Allowance>>,
     /// A paired chat app asked, and the answer is read there as text: it shows
     /// no card.
     pub chat_app: bool,
@@ -502,6 +511,13 @@ pub struct ToolCtx {
 }
 
 impl ToolCtx {
+    /// When the call that runs now was approved: by the trader, or by its
+    /// automation's own switch.
+    pub fn call_approved_at(&self) -> DateTime<Utc> {
+        let alone = self.alone.as_ref().and_then(|alone| alone.approved_at());
+        alone.unwrap_or(self.approved_at)
+    }
+
     /// The context of a read the page makes itself, outside any answer: it
     /// can neither trade, search nor draw.
     pub fn for_page(app: &Arc<AppState>, user: &str, api_key: Secret) -> ToolCtx {
@@ -526,6 +542,7 @@ impl ToolCtx {
             pages: WebPages::beside(app.server_config().host_server.as_deref()),
             outside: OutsideText::default(),
             unattended: None,
+            alone: None,
             chat_app: false,
             among_others: false,
             cancel: CancellationToken::new(),

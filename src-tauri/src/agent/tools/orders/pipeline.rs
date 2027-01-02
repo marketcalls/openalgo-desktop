@@ -18,6 +18,7 @@
 //! to send it again and to have the trader check the order book).
 
 use super::plans::{Plan, Unplanned};
+use super::unasked;
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::redact::redact;
 use crate::agent::safety::audit::{self, Entry, Phase};
@@ -158,6 +159,7 @@ pub(super) struct Call<'a> {
     pub tool: &'static str,
     /// Labels on the result's wrapper (symbol, exchange, order id).
     pub attributes: Vec<(&'static str, String)>,
+    pub args: &'a Map<String, Value>,
     pub attempt_id: Option<i64>,
 }
 
@@ -183,6 +185,7 @@ impl Call<'_> {
         let mut e = self.entry(Phase::Result);
         e.attempt_id = self.attempt_id;
         e.ok = Some(ok);
+        unasked::came(self.ctx, (self.tool, self.args), ok, &response, &order_ids).await;
         e.response = Some(response);
         e.order_ids = Some(order_ids);
         e.risk_verdict = verdict.map(|v| v.code.as_str().to_string());
@@ -245,6 +248,7 @@ pub(super) async fn run_mutation(
         ctx,
         tool,
         attributes,
+        args,
         attempt_id,
     };
     let plan = match plan.await {
@@ -254,7 +258,10 @@ pub(super) async fn run_mutation(
     if !plan.verdict.allowed {
         return blocked(&call, &plan.verdict).await;
     }
-    let sent = super::plans::dispatch(ctx, &plan.dispatch).await;
+    let sent = match unasked::refused(&call, &plan).await {
+        Some(refused) => refused,
+        None => super::plans::dispatch(ctx, &plan.dispatch).await,
+    };
     settle(&call, &plan, sent).await
 }
 

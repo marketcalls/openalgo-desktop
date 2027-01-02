@@ -125,6 +125,13 @@ impl Asker {
     /// that has read outside text. While an uploaded skill is on the chat is
     /// marked too, and the skill is what the trader is told of.
     pub fn why(&self, conn: &Connection) -> Option<Why> {
+        self.read_outside(conn)
+            .or_else(|| self.unattended.then_some(Why::Unattended))
+    }
+
+    /// Whether text from outside OpenAlgo may have asked for what is asked
+    /// here, and which. What cannot be read counts as such a text.
+    pub fn read_outside(&self, conn: &Connection) -> Option<Why> {
         if self.outside {
             return Some(Why::OutsideText);
         }
@@ -147,10 +154,7 @@ impl Asker {
                 true
             })
         });
-        if read_outside {
-            return Some(Why::OutsideText);
-        }
-        self.unattended.then_some(Why::Unattended)
+        read_outside.then_some(Why::OutsideText)
     }
 
     /// Whether the trader approves this change, or has.

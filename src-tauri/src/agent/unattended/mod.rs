@@ -19,7 +19,10 @@
 //! - **Every order waits for the trader**, as in an answer they asked for: it
 //!   is the same run ([`crate::agent::run`]), with the same tools, guard,
 //!   kill switch and limits. Nothing here approves anything, and no answer
-//!   starts in a chat past an approval or a question that waits in it.
+//!   starts in a chat past an approval or a question that waits in it. The
+//!   one exception comes with its [`Opening`]: a scheduled run of an
+//!   automation the trader lets trade on its own
+//!   ([`crate::agent::routines::alone`]).
 //! - **It runs while somebody is signed in and never otherwise.** It is
 //!   started in the app's own session ([`crate::session::of_the_app`]), which
 //!   ends with the last signed-in browser: at a sign-out, a lock, a password
@@ -37,6 +40,7 @@ pub mod ties;
 
 use crate::agent::chat::{self, Caller, Refusal};
 use crate::agent::check_backs::source::CHECK_BACKS;
+use crate::agent::routines::alone::Alone;
 use crate::agent::usage::ledger::Source as UsedBy;
 use crate::agent::watches::expiry::WATCHES;
 use crate::error::Result;
@@ -123,6 +127,9 @@ pub struct Opening {
     /// so what the trader asks there later is not taken for the only voice
     /// in it.
     pub carries_outside: bool,
+    /// It may place orders with nobody asked: only a run its own schedule
+    /// started on time, of an automation with that switch.
+    pub alone: Option<Alone>,
 }
 
 /// How asking for an answer went.

@@ -8,7 +8,7 @@ use super::running::{self, trading_day, Begun, Claim};
 use super::schedule::Said;
 use super::seen::{self, Seen, NEXT_SHOWN};
 use super::store::runs::{self, Source};
-use super::store::{self, shown, ReportTo, Routine, Trigger, NOT_FOUND};
+use super::store::{self, shown, Fields, ReportTo, Routine, Trigger, NOT_FOUND};
 use super::{ahead, changes, checks, switches, told, webhooks};
 use crate::agent::also_send::SendTo;
 use crate::agent::bots;
@@ -16,6 +16,7 @@ use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::events;
 use crate::agent::reply::Refusal;
+use crate::agent::transfer::store::is_from_file;
 use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -35,6 +36,8 @@ const STILL_RUNNING: &str =
     "The run before is still answering: wait for it to finish, then run it again.";
 const NO_BOT: &str = "That bot was deleted, so it takes no automation.";
 const NOT_STARTED: &str = "Could not start the run. Try again.";
+const HOLDS_A_FILES: &str =
+    "This bot holds what came from a file you imported, which may ask for orders, so each of its orders waits for you: its automations cannot trade on their own.";
 const NO_ADDRESS: &str = "Only an automation started by its webhook has an address.";
 
 /// A failure of the trader's request, as `what`; why it failed goes to the log.
@@ -151,6 +154,22 @@ fn check_chat(
     })
 }
 
+/// Why an automation of a bot does not get the switch to trade on its own:
+/// what the bot holds from an imported file may be what asks for its orders,
+/// so each of them would wait all the same.
+fn holds_a_files(
+    tx: &Connection,
+    owner: &Owner,
+    fields: &Fields,
+    was_on: bool,
+) -> Result<Said<()>> {
+    let turned_on = fields.options.may_trade && !was_on;
+    Ok(match turned_on && is_from_file(tx, owner)? {
+        true => Err(HOLDS_A_FILES.into()),
+        false => Ok(()),
+    })
+}
+
 /// Make an automation for a bot, in the caller's transaction; or why not.
 pub fn make(
     tx: &Connection,
@@ -167,6 +186,9 @@ pub fn make(
         Err(why) => return Ok(Err(why)),
     };
     if let Err(why) = check_chat(tx, owner, fields.options.report_to, None)? {
+        return Ok(Err(why));
+    }
+    if let Err(why) = holds_a_files(tx, owner, &fields, false)? {
         return Ok(Err(why));
     }
     if store::count(tx, owner)? >= store::PER_BOT {
@@ -282,6 +304,10 @@ pub fn change(
     };
     let before = Some(stored.fields.options.report_to);
     if let Err(why) = check_chat(tx, &stored.owner, fields.options.report_to, before)? {
+        return Ok(Err(why));
+    }
+    let was_on = stored.fields.options.may_trade;
+    if let Err(why) = holds_a_files(tx, &stored.owner, &fields, was_on)? {
         return Ok(Err(why));
     }
     changes::apply(tx, stored, fields, undoable, now).map(Ok)

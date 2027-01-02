@@ -40,7 +40,7 @@ const EXCHANGE_CHARS: usize = 20;
 const NEEDS_ITS_PAGE: &str =
     "The address of the page it watches came without what follows its host: give it the whole one before you turn it on.";
 const PLACES_ALONE: &str =
-    "In the file it may place orders by itself. No automation does here, and this one offers you none.";
+    "In the file it may place orders by itself. That never comes with a file, and this one offers you none: only you turn either on, on the Automations page.";
 /// What a watch tells its bot where the file does not say.
 const NO_NOTE: &str = "Check it.";
 
@@ -60,6 +60,7 @@ pub fn switched_off(values: Map<String, Value>, now: DateTime<Utc>) -> Said<Auto
         values,
         words: None,
         to: None,
+        page: None,
     };
     let (trigger, fields) = checks::made(&asked, now)?;
     let mut said = Vec::new();

@@ -31,6 +31,10 @@ const MAX_NOTE_CHARS: usize = 500;
 /// The verdict of a decision the chat's approval level made.
 pub const BY_LEVEL: &str = "decision:level";
 
+/// The verdict of a decision an automation's own switch made, with nobody
+/// asked ([`crate::agent::routines::alone`]).
+pub const BY_AUTOMATION: &str = "decision:automation";
+
 /// Records every decision, and every paused run that will never resume.
 pub struct AuditTrail;
 
@@ -101,6 +105,37 @@ pub async fn by_level(ctx: &ToolCtx, call_id: &str, tool: &str, shown: &Map<Stri
             tool
         );
     }
+}
+
+/// Record that an automation let an order call of its own through, before the
+/// call runs; false when that could not be written, and the call then waits
+/// for the trader. `shown` is what its card would have shown.
+pub async fn by_automation(
+    ctx: &ToolCtx,
+    routine: i64,
+    call_id: &str,
+    tool: &str,
+    shown: &Map<String, Value>,
+) -> bool {
+    let scope = DecisionScope {
+        conversation_id: ctx.conversation_id,
+        run_id: ctx.run_id.clone(),
+        actor: format!("automation {}", routine),
+        note: Some(
+            "Approved by the automation's switch to trade on its own. Nobody was asked.".into(),
+        ),
+    };
+    let decision = Decision {
+        tool_call_id: call_id.into(),
+        tool_name: tool.into(),
+        args: shown.clone(),
+        approved: true,
+    };
+    let entry = Entry {
+        risk_verdict: Some(BY_AUTOMATION.into()),
+        ..decision_entry(&scope, &decision)
+    };
+    audit::append(&ctx.app, entry).await.is_some()
 }
 
 /// The row of a paused run that ended without a decision (it expired, was

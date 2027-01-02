@@ -3,7 +3,10 @@
 //!
 //! Seven tools, every one of them pausing for the trader's approval before
 //! it runs (static, so no content can waive it), then the risk guard inside
-//! the tool, then the platform through `/api/v1`. The toolkit is built only
+//! the tool, then the platform through `/api/v1`. The one approval that is
+//! not the trader's press is the switch they gave one automation
+//! ([`crate::agent::routines::alone`]); what such an order is refused for
+//! besides is in [`unasked`]. The toolkit is built only
 //! for a run whose trading capability is on (the trader's switch ANDed with
 //! the request), so a run without trading has no order tool in its schema
 //! at all, on any surface.
@@ -24,6 +27,7 @@ mod plans;
 mod preview;
 mod reads;
 pub mod smart;
+mod unasked;
 mod validate;
 
 pub use preview::smart_order_preview;
@@ -38,6 +42,7 @@ mod tests;
 use crate::agent::contract::tool::{
     AgentTool, Capability, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec,
 };
+use crate::agent::routines::alone::{placed_by, strategy_of};
 use crate::agent::safety::risk::num::py_str;
 use crate::agent::tools::specs::web_or_log;
 use async_trait::async_trait;
@@ -47,6 +52,20 @@ use std::sync::{Arc, LazyLock};
 /// The strategy every Agent order is tagged with, so the order book, the
 /// logs and the alerts show it was the Agent's. The model cannot set it.
 pub const AGENT_STRATEGY: &str = "OpenAlgo Agent";
+
+/// The strategy the orders of this run are tagged with: an automation's own
+/// where nobody is asked about them.
+fn strategy(ctx: &ToolCtx) -> String {
+    match &ctx.alone {
+        Some(alone) => strategy_of(alone.routine()),
+        None => AGENT_STRATEGY.into(),
+    }
+}
+
+/// Whether an order sent under this strategy was the Agent's.
+pub fn is_the_agents(strategy: &str) -> bool {
+    strategy == AGENT_STRATEGY || placed_by(strategy).is_some()
+}
 
 /// Every order tool, in the order the model sees them. All of them change
 /// the account, so all of them need approval: the two lists are one.

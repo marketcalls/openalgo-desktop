@@ -18,6 +18,7 @@
 
 pub mod split;
 
+use crate::agent::routines::alone::alert_line;
 use crate::messaging::format::{get_str, py_str, truthy};
 use serde_json::{Map, Value};
 
@@ -100,11 +101,17 @@ pub fn build_message(
     match read {
         Ok(mut lines) => {
             lines.push(format!("Time: {}", time));
+            let strategy = truthy(request.get("strategy"));
+            let strategy = strategy.then(|| get_str(request, "strategy", ""));
+            // The Agent's own, where the trader was not asked.
+            if let Some(line) = strategy.as_deref().and_then(alert_line) {
+                lines.insert(0, line);
+            }
             AlertMessage {
                 title,
                 lines,
                 banner: Some(if analyze { ANALYZE_BANNER } else { LIVE_BANNER }),
-                strategy: truthy(request.get("strategy")).then(|| get_str(request, "strategy", "")),
+                strategy,
             }
         }
         Err(Unreadable) => {

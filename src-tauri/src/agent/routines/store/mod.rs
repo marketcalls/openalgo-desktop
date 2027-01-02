@@ -5,7 +5,7 @@
 //! - `ag_routine`: one row per automation. An id is never given twice, so
 //!   nothing kept under a deleted one's id can reach a later one.
 //! - `ag_routine_run` ([`runs`]): one row per run, or per time that did not
-//!   run and why.
+//!   run and why; the orders it placed with nobody asked ([`orders`]).
 //! - `ag_conversation` gains what a chat is to an automation ([`chats`]).
 //!
 //! A time is claimed by the row of its run: a scheduled time has one row at
@@ -14,6 +14,7 @@
 pub mod address;
 pub mod calls;
 pub mod chats;
+pub mod orders;
 pub mod pages;
 pub mod reports;
 pub mod runs;
@@ -30,7 +31,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::types::Type;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 
 /// Automations one bot may have.
@@ -161,12 +162,30 @@ pub enum ReportPlace {
 pub struct Options {
     pub web_search: bool,
     /// The run is offered the order tools. Off, they are not there at all.
-    /// On, every order of it still waits for the trader.
+    /// On, every order of it still waits for the trader, unless the next
+    /// switch says otherwise.
     pub trading_enabled: bool,
+    /// Its scheduled runs place orders with nobody asked ([`super::alone`]).
+    /// SECURITY: only the trader's page turns it on. Anything stored that is
+    /// not plainly `true` is off.
+    #[serde(
+        default,
+        deserialize_with = "plainly_true",
+        skip_serializing_if = "is_off"
+    )]
+    pub may_trade: bool,
     pub report_to: ReportTo,
     /// The alert channels its reports also go to.
     #[serde(flatten)]
     pub to: SendTo,
+}
+
+fn plainly_true<'de, D: Deserializer<'de>>(raw: D) -> std::result::Result<bool, D::Error> {
+    Ok(Value::deserialize(raw)? == true)
+}
+
+fn is_off(on: &bool) -> bool {
+    !on
 }
 
 /// What the trader sets of an automation, or a bot asks for.
@@ -502,6 +521,37 @@ pub fn delete(tx: &Connection, id: i64, user: &str) -> Result<bool> {
         params![id, user],
     )?;
     Ok(gone == 1)
+}
+
+/// Turn off trading on its own ([`Options::may_trade`]) for every automation
+/// of a bot, in the caller's transaction: somebody else than the trader, on
+/// the page, changed what the bot is. How many had it on.
+pub fn asks_again(tx: &Connection, owner: &Owner, now: DateTime<Utc>) -> Result<usize> {
+    Ok(tx.execute(
+        "UPDATE ag_routine SET options = json_remove(options, '$.may_trade'), undo = NULL,
+             updated_at = ?3
+         WHERE user_id = ?1 AND bot_id IS ?2
+           AND json_extract(options, '$.may_trade') IS NOT NULL",
+        params![owner.user, owner.bot, stamp(now)],
+    )?)
+}
+
+/// [`asks_again`], for every bot that answers with `model`, before that model
+/// is deleted.
+pub fn asks_again_after(
+    tx: &Connection,
+    model: i64,
+    now: DateTime<Utc>,
+) -> rusqlite::Result<usize> {
+    tx.execute(
+        "UPDATE ag_routine SET options = json_remove(options, '$.may_trade'), undo = NULL,
+             updated_at = ?2
+         WHERE json_extract(options, '$.may_trade') IS NOT NULL
+           AND (bot_id IN (SELECT id FROM ag_bot WHERE model_id = ?1)
+                OR (bot_id IS NULL
+                    AND EXISTS (SELECT 1 FROM ag_builtin_bot WHERE model_id = ?1)))",
+        params![model, stamp(now)],
+    )
 }
 
 /// The automations of a bot.

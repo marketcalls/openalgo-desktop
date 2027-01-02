@@ -228,6 +228,10 @@ async fn ask(
             Asks::Trader(_) => None,
             Asks::Itself(opening) => Some(opening.started_for),
         },
+        alone: match &asks {
+            Asks::Trader(_) => None,
+            Asks::Itself(opening) => opening.alone.clone(),
+        },
         trading_asked: request::trading_asked(body),
         chat_app: caller.app.is_some(),
         among_others: caller.among_others(),
@@ -451,6 +455,17 @@ fn run_id_of(named: &str) -> Result<String, Refusal> {
     Ok(run_id.to_string())
 }
 
+/// The session of the run to resume: the one named, else its chat's.
+fn session_of(
+    body: &Map<String, Value>,
+    conversation: &build::Conversation,
+) -> Result<String, Refusal> {
+    Some(request::text_of(body, "session_id").trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| conversation.session_id.clone())
+        .ok_or_else(|| Refusal::bad_request("A session_id is required to resume a paused run"))
+}
+
 /// `POST /agent/api/chat/confirm`, and an approval given in the Inbox or from
 /// a chat app, which says what it is for (`only`): resume a paused run with
 /// the trader's decisions.
@@ -469,10 +484,7 @@ pub async fn resume(
     let mut conversation = build::owned_conversation(app, conversation_id, &caller.user)
         .await?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
-    let session_id = Some(request::text_of(&body, "session_id").trim().to_string())
-        .filter(|s| !s.is_empty())
-        .or_else(|| conversation.session_id.clone())
-        .ok_or_else(|| Refusal::bad_request("A session_id is required to resume a paused run"))?;
+    let session_id = session_of(&body, &conversation)?;
     let (decisions, names) = request::decisions_of(body.get("decisions"))?;
     if decisions.is_empty() {
         return Err(Refusal::bad_request("At least one decision is required"));
@@ -498,6 +510,8 @@ pub async fn resume(
         operator_message: asked.words,
         // What its run was started for is kept with it.
         started_for: None,
+        // The trader is here: every order from now on is theirs to approve.
+        alone: None,
         trading_asked: request::trading_asked(&body),
         chat_app: caller.app.is_some(),
         among_others: caller.among_others(),

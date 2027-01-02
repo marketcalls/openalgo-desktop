@@ -8,7 +8,8 @@
 //! no key and no test; an imported
 //! call is a line of the journal and never a row of the audit trail, which
 //! the limits on orders count; an imported chat counts as one that has read
-//! text from outside. A bot that got text of the file is marked for good
+//! text from outside. No automation of a bot the import writes to trades on its
+//! own after it. A bot that got text of the file is marked for good
 //! ([`store::mark_from_file`]), so what it keeps from then on waits for the
 //! trader. An import starts no answer.
 
@@ -156,6 +157,10 @@ impl Writer<'_> {
         };
         if plan.brings_text() {
             store::mark_from_file(self.tx, &owner, self.now)?;
+        }
+        if plan.written.is_some() || plan.brings_text() {
+            // None of its automations trades on its own by what a file says.
+            routines::asks_again(self.tx, &owner, self.now)?;
         }
         let change = Change {
             actor: Actor::Person,

@@ -4,6 +4,7 @@
 //! it waits for the trader. What is written of an open run names what it was
 //! read as, so of two that close it one does.
 
+use super::orders::OrderCall;
 use super::{chats, maybe_moment, moment, read_json, shown};
 use crate::agent::conversations::store::stamp;
 use crate::error::Result;
@@ -121,6 +122,8 @@ pub struct Run {
     pub report_to: Option<i64>,
     /// How each alert channel took it, by the channel's name.
     pub sent: Option<Value>,
+    /// The orders it placed with nobody asked.
+    pub orders: Vec<OrderCall>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -150,7 +153,7 @@ impl Run {
             "output": null,
             "errors": null,
             "duration_ms": null,
-            "orders": [],
+            "orders": self.orders.iter().map(OrderCall::to_json).collect::<Vec<_>>(),
             "report": self.report,
             "report_to": self.report_to,
             "finished_at": shown(self.finished_at),
@@ -178,6 +181,7 @@ impl Run {
             created_at: moment(r, 14)?,
             sent: read_json(r, 15)?,
             ai: r.get(16)?,
+            orders: read_json(r, 17)?.unwrap_or_default(),
         })
     }
 }
@@ -188,7 +192,7 @@ macro_rules! runs {
         concat!(
             "SELECT id, routine_id, scheduled_for, source, status, outcome, times, first_for, \
              conversation_id, run_id, report, report_to, started_at, finished_at, created_at, \
-             sent, ai FROM ag_routine_run WHERE ",
+             sent, ai, orders FROM ag_routine_run WHERE ",
             $which
         )
     };

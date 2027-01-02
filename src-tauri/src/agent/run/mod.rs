@@ -26,7 +26,8 @@
 //!
 //! A turn that needs an approval never waits for it: it ends, and the
 //! approval starts a new turn from the stored pause. So nothing is placed
-//! while nobody is there to approve it.
+//! while nobody is there to approve it, except by an automation the trader
+//! lets trade on its own ([`unasked`]).
 
 pub mod calls;
 pub mod client;
@@ -43,6 +44,7 @@ pub mod status;
 pub mod steering;
 pub mod tape;
 pub mod turn;
+mod unasked;
 pub mod usage;
 
 use crate::agent::bots::levels;

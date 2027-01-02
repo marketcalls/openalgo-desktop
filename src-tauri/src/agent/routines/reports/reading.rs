@@ -95,6 +95,26 @@ impl Reading {
     }
 }
 
+impl Reading {
+    /// The same after `first`, which the trader is told in any case; as it is
+    /// where that is empty.
+    pub fn after(self, first: &str) -> Reading {
+        if first.is_empty() {
+            return self;
+        }
+        match self {
+            Reading::Empty | Reading::Quiet => Reading::Report {
+                text: first.to_string(),
+                question: None,
+            },
+            Reading::Report { text, question } => Reading::Report {
+                text: format!("{}\n\n{}", first, text),
+                question,
+            },
+        }
+    }
+}
+
 /// At most `most` characters of a report, in whole lines where it has more
 /// than one: half a row of a table would show half a figure.
 pub fn shortened(text: &str, most: usize) -> &str {

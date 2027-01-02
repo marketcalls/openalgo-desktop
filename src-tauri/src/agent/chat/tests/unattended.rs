@@ -136,6 +136,7 @@ pub(super) fn opening(conversation: i64) -> Opening {
         web_search: true,
         search_words: None,
         carries_outside: false,
+        alone: None,
     }
 }
 

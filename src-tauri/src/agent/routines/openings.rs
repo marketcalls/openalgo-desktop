@@ -1,6 +1,7 @@
 //! What a run's answer starts with: the message the bot reads and the chat
 //! shows as OpenAlgo's (the web's `routines.opening`).
 
+use super::alone;
 use super::pages::address;
 use super::reports::reading::RULES;
 use super::schedule::ist;
@@ -70,8 +71,33 @@ pub fn of_a_trial(routine: &Routine) -> String {
 }
 
 /// The opening of a run that was due at `at`, or that the trader started.
-pub fn of_a_time(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
-    format!("{}\n\n{}", due(routine, at, now), RULES)
+pub fn of_a_time(
+    routine: &Routine,
+    source: Source,
+    at: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> String {
+    let alone = match source == Source::Schedule && alone::is_on(routine) {
+        true => format!("\n{}", on_its_own(now - at)),
+        false => String::new(),
+    };
+    format!("{}{}\n\n{}", due(routine, at, now), alone, RULES)
+}
+
+/// What the bot is told of the switch to trade on its own, in a run that
+/// started `late` after its time.
+fn on_its_own(late: Duration) -> String {
+    if late > alone::ON_TIME {
+        return format!(
+            "The trader lets this routine trade on its own, but this run started {} minutes after its time, more than {} minutes late, so every order call in it waits for the trader's approval.",
+            late.num_minutes(),
+            alone::ON_TIME.num_minutes()
+        );
+    }
+    format!(
+        "The trader lets this routine trade on its own: up to {} order calls in this run go through without waiting for their approval, and the risk limits still apply. Once the run has read a web page, a search result, a file or a connector's answer, its orders wait for their approval again.",
+        alone::CALLS_PER_RUN
+    )
 }
 
 fn due(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> String {

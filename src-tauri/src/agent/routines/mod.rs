@@ -15,13 +15,16 @@
 //!   [`ahead`], [`seen`]: what the page shows.
 //! - [`store`]: the tables. [`told`]: the lines in the Inbox.
 //!
-//! **An automation approves nothing.** A run is an answer OpenAlgo starts
-//! itself ([`crate::agent::unattended`]): with the same guard, kill switch,
-//! limits and trading switch as any other, and each order in it waits for
-//! the trader, whatever level their bot has. "May offer orders" decides only
-//! whether the run has the order tools at all.
+//! **An automation approves nothing, but for one switch.** A run is an answer
+//! OpenAlgo starts itself ([`crate::agent::unattended`]): with the same guard,
+//! kill switch, limits and trading switch as any other, and each order in it
+//! waits for the trader, whatever level their bot has. "May offer orders"
+//! decides only whether the run has the order tools at all. The switch that
+//! lets a scheduled run place orders with nobody asked is [`alone`]'s, off
+//! unless the trader turned it on for that one automation.
 
 pub mod ahead;
+pub mod alone;
 pub mod at_close;
 pub mod by_bot;
 pub mod calls;

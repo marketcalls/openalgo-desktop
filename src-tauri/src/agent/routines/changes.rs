@@ -8,7 +8,9 @@
 //!   begins its own.
 //! - **Undo** puts back what the page's last change replaced, while the
 //!   automation is still as that change left it. Any other change forgets
-//!   it, and it never brings back what the clock has used since.
+//!   it, and it never brings back what the clock has used since. Nor does
+//!   it turn trading on its own back on ([`super::alone`]): that takes its
+//!   switch, and the dialog that says what it does.
 
 use super::store::{self, reports, runs, Fields, Routine, Undo};
 use crate::error::Result;
@@ -16,6 +18,8 @@ use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 
 const NOTHING: &str = "Nothing to undo: its last change was not made on this page.";
+const ONLY_ITS_SWITCH: &str =
+    "Undo never lets an automation trade on its own again: turn that on with its switch.";
 const TIME_PASSED: &str =
     "Its earlier time has passed, so it cannot be put back: edit it to pick a new time.";
 const FINISHED: &str =
@@ -98,7 +102,13 @@ pub fn undo(
     let once = stored.fields.schedule.as_ref().is_some_and(|s| s.is_once());
     let taken = once && runs::any_taken_since(tx, stored.id, stored.updated_at)?;
     let turned_off_since = change.on && !stored.fields.enabled;
-    let fields = change.before;
+    let mut fields = change.before;
+    if fields.options.may_trade && !stored.fields.options.may_trade {
+        fields.options.may_trade = false;
+        if fields == stored.fields {
+            return Ok(Err(ONLY_ITS_SWITCH));
+        }
+    }
     let left = match store::repeats(&fields) {
         None => None,
         Some(all) => [stored.runs_left, change.left]

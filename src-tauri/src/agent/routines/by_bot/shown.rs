@@ -7,6 +7,7 @@ use crate::agent::contract::tool::Card;
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::reordering::visible;
 use crate::agent::routines::ahead;
+use crate::agent::routines::alone;
 use crate::agent::routines::openings::ist_label;
 use crate::agent::routines::pages::{address, Check};
 use crate::agent::routines::reports::places;
@@ -25,6 +26,14 @@ use std::collections::BTreeMap;
 const NEXT_TOLD: usize = 3;
 const OTHERS_NOTE: &str =
     "Another bot's routine can be paused, resumed or deleted from here, never changed.";
+
+/// What the bot is told of a change that took the switch off (the web's
+/// words, the page under its name here).
+const NO_LONGER_ALONE: &str =
+    " It no longer trades on its own: the trader turns that back on in the Automations page.";
+/// And the trader.
+const ASKS_AGAIN: &str =
+    " It no longer trades on its own: turn that on again on the Automations page, if you want it.";
 
 pub(super) fn busiest_day(routine: &Routine) -> usize {
     let schedule = routine.fields.schedule.as_ref();
@@ -83,6 +92,11 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
         "offers_orders".into(),
         json!(fields.options.trading_enabled),
     );
+    // Only where it does: what the trader approves here turns it off, unless
+    // it is only resumed.
+    if alone::is_on(routine) {
+        args.insert("trades_alone".into(), json!(true));
+    }
     args.insert("web_search".into(), json!(fields.options.web_search));
     // The trader reads the whole address before they approve it.
     if let Some(page) = page(routine) {
@@ -155,13 +169,19 @@ pub(super) fn told(
         Action::Resume => (format!("Now {}.{}{}", line, ahead, often), "Resumed"),
         _ => (format!("Now {}.{}{}", line, ahead, often), "Changed"),
     };
+    let was_alone = done.before.as_ref().is_some_and(alone::is_on);
+    let (reply, asks) = match was_alone && !alone::is_on(routine) {
+        true => (format!("{}{}", reply, NO_LONGER_ALONE), ASKS_AGAIN),
+        false => (reply, ""),
+    };
     Told {
         reply,
         notice: Some(format!(
-            "{} the automation {}: {}.",
+            "{} the automation {}: {}.{}",
             did,
             name,
-            when(routine)
+            when(routine),
+            asks
         )),
     }
 }
@@ -189,9 +209,13 @@ fn line(routine: &Routine) -> String {
     } else {
         "paused"
     };
-    let offers = match routine.fields.options.trading_enabled {
-        true => ", may offer orders",
-        false => "",
+    let offers = match (
+        alone::is_on(routine),
+        routine.fields.options.trading_enabled,
+    ) {
+        (true, _) => ", trades on its own",
+        (_, true) => ", may offer orders",
+        _ => "",
     };
     let watches = page(routine).map_or(String::new(), |page| {
         format!(

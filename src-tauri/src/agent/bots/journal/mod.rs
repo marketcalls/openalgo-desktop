@@ -20,7 +20,7 @@ use super::service::{of_bot, Kept};
 use super::store::{self as bots, Owner};
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::reply::Refusal;
-use crate::agent::safety::approval::{BY_LEVEL, UNNAMED_TOOL};
+use crate::agent::safety::approval::{BY_AUTOMATION, BY_LEVEL, UNNAMED_TOOL};
 use crate::agent::safety::audit::Phase;
 use crate::agent::transfer::store::{imported_calls, Imported};
 use crate::clock::ist_offset;
@@ -174,6 +174,7 @@ pub(in crate::agent) fn outcome(call: &Call) -> &'static str {
         return match (call.verdict.as_deref(), call.ok) {
             (Some("decision:abandoned"), _) => "unanswered",
             (Some(BY_LEVEL), _) => "approved_by_level",
+            (Some(BY_AUTOMATION), _) => "approved_by_automation",
             (_, true) => "approved",
             (_, false) => "declined",
         };

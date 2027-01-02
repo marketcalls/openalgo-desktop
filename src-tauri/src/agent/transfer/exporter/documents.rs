@@ -80,8 +80,8 @@ pub struct SkillChange {
     pub after: Option<String>,
 }
 
-/// An automation. `may_trade` is the web's switch for one that places orders
-/// by itself, which none here does; no code runs here either.
+/// An automation. `may_trade` is the switch of one that places orders by
+/// itself, which never goes into a file; no code runs here.
 #[derive(Serialize)]
 pub struct Automation {
     pub name: String,

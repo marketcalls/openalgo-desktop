@@ -31,7 +31,7 @@ use super::heard::Happening;
 use crate::agent::routines::store::calls as rows;
 use crate::agent::routines::triggers::On;
 use crate::agent::safety::audit::store::{self as audit, Call};
-use crate::agent::tools::orders::AGENT_STRATEGY;
+use crate::agent::tools::orders::{is_the_agents, AGENT_STRATEGY};
 use crate::error::Result;
 use crate::state::AppState;
 use crate::strategy::dispatch::RunMode;
@@ -97,7 +97,7 @@ pub fn of(app: &AppState, happening: &Happening) -> Result<Origin> {
         };
         (audit::calls_since(&logs, at - CALLS)?, named)
     };
-    if named || happening.sent_by.as_deref() == Some(AGENT_STRATEGY) {
+    if named || happening.sent_by.as_deref().is_some_and(is_the_agents) {
         return Ok(Origin::Agents);
     }
     let connectors = rows::connector_calls(&*app.sqlite.conn()?, at - CALLS)?;
@@ -124,7 +124,7 @@ pub fn of(app: &AppState, happening: &Happening) -> Result<Origin> {
                 let mut ended = all.map(|call| UnderWay::of(call).to);
                 happening.on == On::OrderCancelled && ended.any(|ended| placed <= ended)
             };
-            sent.strategy != AGENT_STRATEGY
+            !is_the_agents(&sent.strategy)
                 && sent
                     .placed_at
                     .is_some_and(|placed| !during_one(placed) && !cancelled_by_it(placed))

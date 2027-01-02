@@ -11,7 +11,8 @@
 //! have asked for it (`bots::levels`). A call over the limit, to
 //! a tool the run was not given, or with arguments that are not an object
 //! gets agno's own answer and no frames. A run that set calls aside pauses
-//! once the batch is done. A call that goes through the tool directory is the
+//! once the batch is done, except for the orders a run approves itself
+//! ([`super::unasked`]). A call that goes through the tool directory is the
 //! tool it names from here on ([`Directory::meant`]): that tool is what asks,
 //! saves, is counted, and answers with text from outside.
 //!
@@ -365,25 +366,27 @@ impl Calls<'_> {
                         .unwrap_or("Function call was rejected by the user"),
                 )),
                 Some(true) => {
-                    // The run's tools are rebuilt for the resume: a tool the
-                    // run no longer has (trading switched off meanwhile) is
-                    // not run, and the trader who approved it is told so.
-                    let text = match self.find(&p.call.fn_name).cloned() {
-                        Some(tool) => {
-                            let mark = p.mark.as_deref();
-                            self.execute(&tool, &p.call.call_id, p.args, mark, out)
-                                .await
-                                .into_text()
-                        }
-                        None => not_run(&p, out),
-                    };
-                    outcome
-                        .responses
-                        .push(ToolResponse::new(&p.call.call_id, text));
+                    let id = p.call.call_id.clone();
+                    let text = self.approved(p, out).await;
+                    outcome.responses.push(ToolResponse::new(id, text));
                 }
             }
         }
         Ok(outcome)
+    }
+
+    /// Run a call that was approved. A run's tools are rebuilt when it goes on
+    /// after a card: a tool it no longer has (trading switched off meanwhile)
+    /// is not run, and the trader who approved it is told so.
+    pub(super) async fn approved(&mut self, p: PendingCall, out: &mut FrameOut) -> String {
+        match self.find(&p.call.fn_name).cloned() {
+            Some(tool) => {
+                let mark = p.mark.as_deref();
+                let ran = self.execute(&tool, &p.call.call_id, p.args, mark, out);
+                ran.await.into_text()
+            }
+            None => not_run(&p, out),
+        }
     }
 }
 

@@ -262,13 +262,16 @@ async fn deleting_a_model_takes_its_own_key_and_hands_the_default_on() {
         row.unwrap().model_id
     };
     let (gone, kept) = (chat_on(a.id), chat_on(b.id));
-    store::delete(&conn, a.id).unwrap();
+    store::delete(&conn, a.id, now).unwrap();
     assert_eq!(model_of(gone), None, "a chat of a deleted model follows");
     assert_eq!(model_of(kept), Some(b.id));
     assert!(secrets::get(&conn, &t.ctx.security, &format!("model:{}", a.id)).is_none());
     assert!(secrets::get(&conn, &t.ctx.security, "provider:openai").is_some());
     assert!(store::get(&conn, b.id).unwrap().unwrap().is_default);
-    assert_eq!(store::delete(&conn, a.id).unwrap_err(), "Model not found");
+    assert_eq!(
+        store::delete(&conn, a.id, now).unwrap_err(),
+        "Model not found"
+    );
 }
 
 #[tokio::test]

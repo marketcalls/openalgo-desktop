@@ -87,8 +87,12 @@ impl Turn<'_> {
                 continue;
             }
             let batch = self.calls.batch(calls, out).await;
+            let batch = self.calls.let_through(batch, out).await;
             if let Some(end) = self.settle(batch) {
                 return end;
+            }
+            if let Some(lost) = self.calls.lost() {
+                return LoopEnd::Failed(lost);
             }
         }
     }

@@ -198,6 +198,7 @@ pub(crate) mod testing {
             pages: Default::default(),
             outside: Default::default(),
             unattended: None,
+            alone: None,
             chat_app: false,
             among_others: false,
             cancel: CancellationToken::new(),

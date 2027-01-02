@@ -221,6 +221,7 @@ impl Look {
                         &lines,
                     )?,
                     trading: routine.fields.options.trading_enabled,
+                    alone: None,
                     carries_outside: true,
                     keeps: Some((url.clone(), page)),
                     routine,

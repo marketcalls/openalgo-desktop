@@ -124,6 +124,17 @@ impl AskedUnder {
         self.analyzer
     }
 
+    /// Whether all of it is known and holds now: for an order nobody
+    /// approves ([`crate::agent::routines::alone`]). The trader who presses
+    /// Approve sees the page they are on, so there a broker that is away is no
+    /// other account; here what cannot be told is no yes.
+    pub fn holds_whole(&self, app: &AppState) -> bool {
+        let now = Holds::now(app);
+        let signed_in = self.session.as_ref().is_some_and(|own| !own.is_empty());
+        let account = self.account.is_some() && now.account.is_some();
+        signed_in && account && self.broken(&now).is_none()
+    }
+
     fn broken(&self, now: &Holds) -> Option<Broken> {
         if self.session.is_some() && self.session != now.session {
             return Some(Broken::Session);

@@ -171,6 +171,7 @@ impl Bot {
             connectors: self.connectors.as_ref().map(set),
             sandbox_only: sandbox_only || self.sandbox,
             skills: RunSkills::default(),
+            no_skills: false,
             setting_up: false,
         }
     }

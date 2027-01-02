@@ -14,7 +14,7 @@ use super::pipeline::{Sent, DISPATCH_TIMEOUT, PREPARE_TIMEOUT};
 use super::reads::{self, Lookup};
 use super::smart::{self, AtDispatch};
 use super::validate::{self, arg, Check};
-use super::AGENT_STRATEGY;
+use super::{strategy, unasked};
 use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::safety::risk::{modify_args, ExistingOrder, Verdict};
 use crate::agent::safety::{guard, previews};
@@ -32,6 +32,9 @@ pub(super) struct Plan {
     pub label: &'static str,
     /// Fields added to a successful result (the order as sent).
     pub extra: Map<String, Value>,
+    /// What the guard was not told of it, in the trader's words: an order
+    /// nobody approved is not sent without it ([`unasked`]).
+    pub unread: Option<String>,
 }
 
 /// The call a plan sends.
@@ -157,20 +160,23 @@ pub(super) async fn place_order(
     ctx: &ToolCtx,
     args: &Map<String, Value>,
 ) -> Result<Plan, Unplanned> {
-    let order = validate::build_order(args, false)?;
+    let mut order = validate::build_order(args, false)?;
+    order.insert("strategy".into(), json!(strategy(ctx)));
     let (ltp, funds) = price_and_funds(ctx, &order).await?;
+    let unread = unasked::unread(&order, &ltp, Some(&funds));
     let quantity = arg(&order, "quantity").as_i64().unwrap_or(0);
     let verdict = guard::check_order(
         &ctx.app,
         &session(ctx),
         guard_args(&order, quantity.into(), ltp, funds),
         reads::analyzer_mode(ctx),
-        ctx.approved_at,
+        ctx.call_approved_at(),
     )
     .await
     .map_err(internal)?;
     Ok(Plan {
         verdict,
+        unread,
         extra: extra(&[("order", Value::Object(order.clone()))]),
         dispatch: Dispatch::Post {
             endpoint: "placeorder",
@@ -262,20 +268,23 @@ pub(super) async fn place_smart_order(
     };
     let mut checked = order.clone();
     checked.remove("position_size");
+    checked.insert("strategy".into(), json!(strategy(ctx)));
     checked.insert("action".into(), json!(side));
     checked.insert("quantity".into(), json!(size));
     let (ltp, funds) = price_and_funds(ctx, &checked).await?;
+    let unread = unasked::unread(&checked, &ltp, Some(&funds));
     let verdict = guard::check_order(
         &ctx.app,
         &session(ctx),
         guard_args(&checked, size, ltp, funds),
         reads::analyzer_mode(ctx),
-        ctx.approved_at,
+        ctx.call_approved_at(),
     )
     .await
     .map_err(internal)?;
     Ok(Plan {
         verdict,
+        unread,
         extra: extra(&[
             ("order", Value::Object(checked.clone())),
             ("position_size", json!(target)),
@@ -319,6 +328,7 @@ pub(super) async fn modify_order(
 ) -> Result<Plan, Unplanned> {
     let identifier = validate::order_id(arg(args, "order_id"))?;
     let mut order = validate::build_order(args, false)?;
+    order.insert("strategy".into(), json!(strategy(ctx)));
     order.insert("orderid".into(), json!(identifier));
     let existing = existing_order(ctx, &identifier).await?;
     let ltp = tokio::time::timeout(
@@ -335,6 +345,7 @@ pub(super) async fn modify_order(
         ("exchange", json!(existing.exchange)),
         ("quantity", arg(&order, "quantity").clone()),
     ]);
+    let unread = unasked::unread(&details, ltp.as_ref().unwrap_or(&Value::Null), None);
     let verdict = guard::check_modify(
         &ctx.app,
         modify_args(&order, ltp.as_ref()),
@@ -346,6 +357,7 @@ pub(super) async fn modify_order(
     .map_err(internal)?;
     Ok(Plan {
         verdict,
+        unread,
         extra: extra(&[("order", Value::Object(order.clone()))]),
         dispatch: Dispatch::Post {
             endpoint: "modifyorder",
@@ -370,11 +382,12 @@ pub(super) async fn cancel_order(
     .map_err(internal)?;
     Ok(Plan {
         verdict,
+        unread: None,
         extra: extra(&[("order_id", json!(identifier))]),
         dispatch: Dispatch::Post {
             endpoint: "cancelorder",
             payload: extra(&[
-                ("strategy", json!(AGENT_STRATEGY)),
+                ("strategy", json!(strategy(ctx))),
                 ("orderid", json!(identifier)),
             ]),
         },
@@ -396,10 +409,11 @@ pub(super) async fn cancel_all_orders(
     .map_err(internal)?;
     Ok(Plan {
         verdict,
+        unread: None,
         extra: Map::new(),
         dispatch: Dispatch::Post {
             endpoint: "cancelallorder",
-            payload: extra(&[("strategy", json!(AGENT_STRATEGY))]),
+            payload: extra(&[("strategy", json!(strategy(ctx)))]),
         },
         label: "cancel_all_order_service.cancel_all_orders",
     })
@@ -438,6 +452,7 @@ pub(super) async fn close_position(
     .map_err(internal)?;
     Ok(Plan {
         verdict,
+        unread: None,
         extra: details,
         dispatch: Dispatch::SquareOff {
             symbol,
@@ -462,10 +477,11 @@ pub(super) async fn close_all_positions(
     .map_err(internal)?;
     Ok(Plan {
         verdict,
+        unread: None,
         extra: Map::new(),
         dispatch: Dispatch::Post {
             endpoint: "closeposition",
-            payload: extra(&[("strategy", json!(AGENT_STRATEGY))]),
+            payload: extra(&[("strategy", json!(strategy(ctx)))]),
         },
         label: "close_position_service.close_position",
     })
@@ -502,7 +518,7 @@ async fn send_checked(ctx: &ToolCtx, c: &CheckedOrder) -> Sent {
 
 /// Send a plan's call. A square-off whose position reads zero sends
 /// nothing; one whose position cannot be read is sent, and the platform
-/// reads the position itself.
+/// reads the position itself, unless nobody approved it.
 pub(super) async fn dispatch(ctx: &ToolCtx, d: &Dispatch) -> Sent {
     match d {
         Dispatch::Checked(c) => send_checked(ctx, c).await,
@@ -523,8 +539,14 @@ pub(super) async fn dispatch(ctx: &ToolCtx, d: &Dispatch) -> Sent {
                     product: product.clone(),
                 };
             }
+            if held.is_none() && ctx.alone.is_some() {
+                return Sent::NotPlaced {
+                    stage: "position",
+                    message: smart::position_unreadable(symbol, exchange, product),
+                };
+            }
             let order = extra(&[
-                ("strategy", json!(AGENT_STRATEGY)),
+                ("strategy", json!(strategy(ctx))),
                 ("symbol", json!(symbol)),
                 ("exchange", json!(exchange)),
                 (

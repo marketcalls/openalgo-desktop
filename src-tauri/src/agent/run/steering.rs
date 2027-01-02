@@ -90,6 +90,11 @@ impl Steering {
         std::mem::take(&mut self.0.lock().messages)
     }
 
+    /// Whether the trader has written something that is not taken in yet.
+    pub fn waits(&self) -> bool {
+        !self.0.lock().messages.is_empty()
+    }
+
     /// The model is done: the messages still to take in, or none and no more
     /// are taken. One step, so a message is either given here or refused by
     /// [`Steering::put`].
@@ -148,6 +153,7 @@ impl Turn<'_> {
             return false;
         }
         self.calls.repeats.clear();
+        self.calls.trader_wrote();
         self.messages.push(ChatMessage::user(told.join("\n\n")));
         true
     }

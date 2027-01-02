@@ -43,7 +43,7 @@ pub const GROUP: ToolGroup = ToolGroup {
     build,
 };
 
-fn build(_ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
+fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     type Make = fn(ToolSpec) -> Arc<dyn AgentTool>;
     let all: [(&str, Make); 3] = [
         ("memory_update", |spec| {
@@ -59,6 +59,7 @@ fn build(_ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
         }),
     ];
     all.into_iter()
+        .filter(|(name, _)| !(ctx.scope.no_skills && *name == "skill_manage"))
         .filter_map(|(name, make)| Some(make(web_or_log(GROUP.key, name)?)))
         .collect()
 }

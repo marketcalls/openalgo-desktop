@@ -29,6 +29,7 @@ use crate::agent::long_chats::summary::section as summary_section;
 use crate::agent::prompts::{self, chart_away, turn_context, PromptSection, SystemPrompt};
 use crate::agent::quick_model;
 use crate::agent::routines;
+use crate::agent::routines::alone::{Allowance, Alone};
 use crate::agent::run::client::{effective_effort, ModelClient};
 use crate::agent::run::history;
 use crate::agent::run::steering::Switches;
@@ -253,6 +254,10 @@ pub struct Turnkey {
     /// What OpenAlgo asks a question for. An approval has what its run keeps
     /// ([`started_for`](crate::agent::run::PausedState::started_for)).
     pub started_for: Option<StartedFor>,
+    /// It may place orders with nobody asked ([`alone`]).
+    ///
+    /// [`alone`]: crate::agent::routines::alone
+    pub alone: Option<Alone>,
     pub trading_asked: bool,
     /// A paired chat app asks, and its answer is read there as text.
     pub chat_app: bool,
@@ -373,7 +378,11 @@ fn bot_of(
     if key.chat_app {
         scope.withheld = chat_apps::NOT_OFFERED;
     }
-    scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
+    scope.no_skills = key.alone.is_some();
+    if !scope.no_skills {
+        let names = bot.skills.as_deref().unwrap_or_default();
+        scope.skills = RunSkills::read(conn, names, key.surface);
+    }
     Ok((bot, scope, before))
 }
 
@@ -743,6 +752,9 @@ pub async fn run_parts(
         // Also when the question could not be stored with its files.
         outside: OutsideText::from_the_start(key.files.count > 0),
         unattended: started_for,
+        alone: key
+            .alone
+            .map(|alone| Arc::new(Allowance::new(alone, asked_under.clone()))),
         chat_app: key.chat_app,
         among_others: key.among_others,
         cancel,

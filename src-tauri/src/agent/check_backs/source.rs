@@ -265,6 +265,7 @@ fn opening(row: &CheckBack, now: DateTime<Utc>) -> Opening {
         search_words: None,
         // Its chat was marked when its note or its words were stored.
         carries_outside: false,
+        alone: None,
     }
 }
 

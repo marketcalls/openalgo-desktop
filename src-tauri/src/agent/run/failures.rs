@@ -79,7 +79,8 @@ fn reason(body: &str) -> Option<String> {
     }
 }
 
-fn for_the_trader(said: &str) -> Option<String> {
+/// A result's sentence without what only tells the model what to do.
+pub(crate) fn for_the_trader(said: &str) -> Option<String> {
     let masked = redact_secrets(said);
     // "Blocked by the risk guard [kill_switch]: the reason".
     let plain = match masked.strip_prefix("Blocked by the risk guard [") {

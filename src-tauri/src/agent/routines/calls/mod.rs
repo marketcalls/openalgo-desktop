@@ -235,6 +235,7 @@ fn take(
             false => openings::of_an_untold_event(&routine, run.at),
         },
         trading: routine.fields.options.trading_enabled,
+        alone: None,
         carries_outside: tells,
         keeps: None,
         routine,

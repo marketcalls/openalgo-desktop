@@ -363,8 +363,10 @@ pub fn bot_names(conn: &Connection) -> Result<HashMap<Option<i64>, String>> {
 }
 
 /// Every bot that chose a model goes back to the default one (a deleted
-/// model's id can be given again).
-pub fn forget_model(conn: &Connection, model: i64) -> rusqlite::Result<()> {
+/// model's id can be given again). Their automations do not trade on their own
+/// any more: the trader let another model do that.
+pub fn forget_model(conn: &Connection, model: i64, now: DateTime<Utc>) -> rusqlite::Result<()> {
+    routines::store::asks_again_after(conn, model, now)?;
     conn.execute(
         "UPDATE ag_bot SET model_id = NULL WHERE model_id = ?1",
         [model],

@@ -183,7 +183,7 @@ async fn what_it_cannot_be_is_refused_and_says_why() {
         (
             "options",
             json!({"trading_enabled": true, "may_trade": true}),
-            "each one waits for your approval",
+            "turned on with its switch",
         ),
         ("options", json!({"report_to": 99}), "no chat 99"),
     ] {

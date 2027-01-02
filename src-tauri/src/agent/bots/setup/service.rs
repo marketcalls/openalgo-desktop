@@ -256,6 +256,9 @@ fn save(
     }
     let values = Map::from_iter([(field.to_string(), value.clone())]);
     let changed = change(tx, known, &owner.user, owner.bot, &values, now)?;
+    if changed.is_ok() {
+        routines::store::asks_again(tx, owner, now)?;
+    }
     Ok(changed.map(|(_, after)| after.to_json()[field].clone()))
 }
 

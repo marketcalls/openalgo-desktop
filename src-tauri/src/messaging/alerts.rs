@@ -8,6 +8,7 @@
 
 use super::channels::formatting::split;
 use super::format::{get_str, py_str, truthy};
+use crate::agent::routines::alone::alert_line;
 use crate::events::{Mode, OrderMeta};
 use crate::state::AppState;
 use serde_json::Value;
@@ -88,6 +89,10 @@ pub fn format_order_details(
     if truthy(order_data.get("strategy")) {
         let s = get_str(order_data, "strategy", "");
         d.insert(0, format!("Strategy: *{}*", s));
+        // The Agent's own, where the trader was not asked.
+        if let Some(line) = alert_line(&s) {
+            d.insert(1, line);
+        }
     }
     d.join("\n")
 }
