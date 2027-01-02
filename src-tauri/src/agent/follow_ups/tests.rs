@@ -28,6 +28,7 @@ fn db() -> Connection {
     conversations::migrate(&c).unwrap();
     conversations::migrate_identity(&c).unwrap();
     conversations::beside_chart::migrate(&c).unwrap();
+    crate::agent::bots::setup::store::migrate(&c).unwrap();
     migrate(&c).unwrap();
     crate::agent::media::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();

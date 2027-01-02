@@ -8,6 +8,7 @@ fn db() -> Connection {
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
     beside_chart::migrate(&c).unwrap();
+    crate::agent::bots::setup::store::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::media::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
@@ -298,6 +299,7 @@ fn from_before_the_floor(named: &str) -> Connection {
     c.execute_batch(named).unwrap();
     migrate_identity(&c).unwrap();
     beside_chart::migrate(&c).unwrap();
+    crate::agent::bots::setup::store::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();
