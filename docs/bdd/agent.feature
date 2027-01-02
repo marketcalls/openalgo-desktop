@@ -431,6 +431,40 @@ Feature: The Agent and the chart Assistant
     Then it is called "Desk" and has its look
     And it cannot answer in the chat of another bot
 
+  # Source: src-tauri/src/agent/conversations/store/beside_chart.rs
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "it_is_listed_with_the_built_in_bots_chats"
+  # Test: src-tauri/src/agent/conversations/store/tests.rs "the_panels_chats_of_before_become_the_built_in_bots"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "tags a chat opened beside the chart on the Charts page"
+  # Test: src/components/trading/AgentPanel.test.tsx "opens its chat in the Agent page"
+  @FR-AI-318
+  Scenario: A chat begun beside the chart goes on in the Agent page
+    Given the trader asked about RELIANCE beside the chart
+    When they choose "Open this chat in the Agent page" in the panel's menu
+    Then the chat opens in the Agent page, and its row in the list says "Charts"
+    And the next answer knows that the chart is no longer there
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "it_has_the_tools_of_a_new_chat_where_it_goes_on"
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "the_panel_asks_approves_and_leaves_nothing_in_a_chat_of_the_agent_page"
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "a_message_typed_on_one_page_goes_into_no_answer_of_the_other"
+  # Test: src-tauri/src/agent/transfer/tests/import.rs "a_chat_from_beside_the_chart_is_moved_without_the_chart"
+  @FR-AI-319
+  Scenario: A chat gains nothing on the other page
+    Given a chat begun beside the chart is open in the Agent page
+    When the trader asks something there
+    Then the answer has the tools of a new chat in the Agent page, and none of the chart's
+    And beside the chart no chat begun in the Agent page can be asked anything
+
+  # Source: src-tauri/src/agent/chat/approval.rs
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "an_order_that_waits_is_approved_once_on_either_page"
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "an_order_asked_in_the_sandbox_stays_there_on_the_other_page"
+  @FR-AI-319
+  Scenario: An order that waits in a chat begun beside the chart
+    Given an order asked for beside the chart waits for the trader's approval
+    When they open the chat in the Agent page and approve it there
+    Then that order is placed once, where it was going when it was asked for
+    And the answer goes on without the chart's tools
+
   # Source: src-tauri/src/agent/tools/mod.rs
   # Test: src-tauri/src/agent/tools/chart/tests.rs "the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading"
   # Test: src-tauri/src/agent/skills/tests.rs "the_skills_section_lists_both_skills_on_chat_and_beside_the_chart"

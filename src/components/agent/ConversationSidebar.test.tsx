@@ -72,6 +72,9 @@ const shelf = {
   updated: [] as Array<[number, unknown]>,
 }
 
+/** Chats of the built-in bot begun in the panel on the Charts page. */
+let besideTheChart: Conversation[] = []
+
 const answering = new Set<number>()
 /** How many questions wait in a chat. */
 const waiting = new Map<number, number>()
@@ -100,7 +103,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     const rows =
       params?.bot_id === OPTIONS_DESK.id
         ? deskChats
-        : [chat(1, 'Nifty outlook'), chat(2, 'Weekly straddle')]
+        : [chat(1, 'Nifty outlook'), chat(2, 'Weekly straddle'), ...besideTheChart]
     return rows.map((row) => ({
       ...row,
       running: answering.has(row.id),
@@ -120,6 +123,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 beforeEach(() => {
   window.localStorage.setItem('oa-agent-sidebar-collapsed', '0')
   answering.clear()
+  besideTheChart = []
   waiting.clear()
   testSocket.reset()
   _resetLiveStatusForTests()
@@ -148,6 +152,16 @@ function renderSidebar(first: Partial<ConversationSidebarProps>) {
 }
 
 describe('ConversationSidebar bots', () => {
+  it('tags a chat opened beside the chart on the Charts page', async () => {
+    besideTheChart = [{ ...chat(3, 'Levels on RELIANCE'), opened_on: 'trading' }]
+    renderSidebar({})
+
+    const trading = await screen.findByRole('button', { name: /^Levels on RELIANCE/ })
+    expect(within(trading).getByText('Charts')).toBeInTheDocument()
+    const typed = screen.getByRole('button', { name: /^Nifty outlook/ })
+    expect(within(typed).queryByText('Charts')).toBeNull()
+  })
+
   it("lists the built-in bot first with its chats open, and a bot's chats once it is opened", async () => {
     const user = userEvent.setup()
     renderSidebar({})

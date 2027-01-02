@@ -7,7 +7,7 @@
 use super::build::internal;
 use super::{paused_state, Caller, Refusal};
 use crate::agent::contract::approval::{Decision, DecisionScope};
-use crate::agent::contract::tool::ToolCtx;
+use crate::agent::contract::tool::{Surface, ToolCtx};
 use crate::agent::conversations::store::{self, Claim};
 use crate::agent::inbox::{self, After};
 use crate::agent::run::{Decisions, PausedState};
@@ -26,6 +26,21 @@ pub struct AskedOfRun {
     pub words: String,
     /// The run options its question recorded.
     pub options: Value,
+    /// The surface it was asked on; empty when that is not known.
+    pub surface: String,
+}
+
+impl AskedOfRun {
+    /// Where the run goes on once it is approved on `here`. Beside the chart
+    /// only what was asked there: a chat begun there is open on the Agent
+    /// page too, and an approval gives a run no tools it was not asked with.
+    pub fn goes_on(&self, here: Surface) -> Surface {
+        let elsewhere = !self.surface.is_empty() && self.surface != Surface::Chart.as_str();
+        match here {
+            Surface::Chart if elsewhere => Surface::Chat,
+            here => here,
+        }
+    }
 }
 
 /// What a paused run was asked (the resume rebuilds the run from it); empty
@@ -38,13 +53,13 @@ pub async fn words_of_run(
     user: &str,
 ) -> AskedOfRun {
     let (run, user) = (run_id.to_string(), user.to_string());
-    let (rows, kept) = app
+    let (rows, paused) = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
             let paused = store::paused_of(&conn, &run, &user)?;
             Ok((
                 store::words_of_run(&conn, conversation, &run)?,
-                paused.and_then(|(pending, _)| paused_state(&pending)?.words),
+                paused.and_then(|(pending, _)| paused_state(&pending)),
             ))
         })
         .await
@@ -55,7 +70,9 @@ pub async fn words_of_run(
             );
             Default::default()
         });
+    let (surface, kept) = paused.map(|p| (p.surface, p.words)).unwrap_or_default();
     AskedOfRun {
+        surface,
         words: kept.unwrap_or_else(|| {
             let typed = rows.iter().filter(|m| m.typed());
             typed

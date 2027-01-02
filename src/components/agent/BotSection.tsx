@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { RunningLine } from './RunningLine'
+import { TradingTag } from './TradingTag'
 
 /** How many of a bot's chats show before "Show all". */
 const CHATS_SHOWN = 6
@@ -345,15 +346,18 @@ function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete 
         >
           {label}
         </span>
-        {conversation.running ? (
-          <RunningLine conversation={conversation} color={color} active={active} />
-        ) : (
-          <span className={cn('text-xs leading-none', quiet)}>
-            {conversation.queued
-              ? `${conversation.queued} queued`
-              : formatRelative(conversation.updated_at)}
-          </span>
-        )}
+        <span className="flex items-center gap-2">
+          {conversation.running ? (
+            <RunningLine conversation={conversation} color={color} active={active} />
+          ) : (
+            <span className={cn('text-xs leading-none', quiet)}>
+              {conversation.queued
+                ? `${conversation.queued} queued`
+                : formatRelative(conversation.updated_at)}
+            </span>
+          )}
+          <TradingTag conversation={conversation} />
+        </span>
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (

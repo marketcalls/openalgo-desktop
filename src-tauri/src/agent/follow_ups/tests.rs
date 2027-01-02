@@ -27,6 +27,7 @@ fn db() -> Connection {
     c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     conversations::migrate(&c).unwrap();
     conversations::migrate_identity(&c).unwrap();
+    conversations::beside_chart::migrate(&c).unwrap();
     migrate(&c).unwrap();
     crate::agent::media::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
@@ -124,11 +125,13 @@ fn open_card(c: &Connection, chat: i64) {
 const QUIET: Switches = Switches {
     trading: false,
     web_search: true,
+    beside_chart: false,
 };
 
 /// The web's `test_admission_steers_only_what_the_running_turn_can_take`,
 /// with the desktop's two rules: no approval is passed, whatever was chosen,
-/// and a message goes only into an answer with its own switches.
+/// and a message goes only into an answer with its own switches, on its own
+/// page.
 #[test]
 fn a_message_goes_into_an_answer_only_when_that_can_take_it() {
     let c = db();
@@ -158,7 +161,19 @@ fn a_message_goes_into_an_answer_only_when_that_can_take_it() {
             ..sent("What is on this chart?")
         },
     )];
+    let beside = vec![queue_it(
+        &c,
+        id,
+        Sent {
+            options: with(json!({"surface": "chart"})),
+            ..sent("And this one?")
+        },
+    )];
     let takes = Situation::Answering(Some(QUIET));
+    let takes_beside = Situation::Answering(Some(Switches {
+        beside_chart: true,
+        ..QUIET
+    }));
     let takes_none = Situation::Answering(None);
     let wait = Admission::Wait;
     for (choice, now, messages, expected) in [
@@ -169,6 +184,14 @@ fn a_message_goes_into_an_answer_only_when_that_can_take_it() {
         (FollowUp::Steer, takes, &files, wait(Some(Hold::Files))),
         (FollowUp::Steer, takes, &trading, wait(Some(Hold::Switches))),
         (FollowUp::Steer, takes, &offline, wait(Some(Hold::Switches))),
+        (FollowUp::Steer, takes, &beside, wait(Some(Hold::Page))),
+        (
+            FollowUp::Steer,
+            takes_beside,
+            &plain,
+            wait(Some(Hold::Page)),
+        ),
+        (FollowUp::Steer, takes_beside, &beside, Admission::Steer),
         (FollowUp::Steer, Situation::Free, &plain, wait(None)),
         (FollowUp::Restart, Situation::Free, &plain, wait(None)),
     ] {

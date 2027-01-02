@@ -7,6 +7,7 @@ fn db() -> Connection {
     c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
+    beside_chart::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::media::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
@@ -36,6 +37,10 @@ fn rows_read_back_as_the_web_writes_them() {
     let c = db();
     let conv = create_conversation(&c, "trader", None, "chart", t0()).unwrap();
     let v = conv.to_json();
+    assert_eq!(
+        (&v["surface"], &v["opened_on"]),
+        (&json!("chat"), &json!("trading"))
+    );
     assert_eq!(v["title"], Value::Null);
     assert_eq!(v["agno_session_id"], Value::Null);
     assert_eq!(v["created_at"], "2026-10-27T09:00:00+00:00");
@@ -59,7 +64,7 @@ fn rows_read_back_as_the_web_writes_them() {
         "2026-10-27T09:00:00.001500+00:00"
     );
     // Adding a message moves the conversation up.
-    let listed = list_conversations(&c, "trader", &[], OfBot::Any, 100).unwrap();
+    let listed = list_conversations(&c, "trader", &[], OfBot::Any, None, 100).unwrap();
     assert_eq!(listed[0].updated_at, stamp(later));
 }
 
@@ -124,21 +129,26 @@ fn listing_filters_surfaces_and_orders_newest_first() {
     let c = db();
     let a = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
     let b = create_conversation(&c, "trader", None, "voice", t0() + Duration::seconds(1)).unwrap();
-    create_conversation(&c, "trader", None, "chart", t0() + Duration::seconds(2)).unwrap();
+    let other = create_conversation(&c, "trader", None, "chart", t0() + Duration::seconds(2));
+    let other = other.unwrap();
+    let beside = Some(beside_chart::OPENED_BESIDE_CHART);
+    let listed = list_conversations(&c, "trader", &[], OfBot::One(None), beside, 100).unwrap();
+    assert_eq!(listed.iter().map(|x| x.id).collect::<Vec<_>>(), [other.id]);
     let both = list_conversations(
         &c,
         "trader",
         &["chat".into(), "voice".into()],
         OfBot::Any,
+        None,
         100,
     )
     .unwrap();
     assert_eq!(
         both.iter().map(|x| x.id).collect::<Vec<_>>(),
-        vec![b.id, a.id]
+        vec![other.id, b.id, a.id]
     );
     assert_eq!(
-        list_conversations(&c, "trader", &[], OfBot::Any, 2)
+        list_conversations(&c, "trader", &[], OfBot::Any, None, 2)
             .unwrap()
             .len(),
         2
@@ -254,7 +264,7 @@ fn a_paused_run_expires_after_ten_minutes() {
 fn deleting_a_conversation_takes_its_runs_and_paused_runs() {
     let c = db();
     paused(&c, "r1", t0());
-    let conv = list_conversations(&c, "trader", &[], OfBot::Any, 1).unwrap()[0].clone();
+    let conv = list_conversations(&c, "trader", &[], OfBot::Any, None, 1).unwrap()[0].clone();
     insert_run(&c, "r1", conv.id, "s", t0()).unwrap();
     assert!(delete_conversation(&c, conv.id, "trader").unwrap());
     assert_eq!(
@@ -287,6 +297,7 @@ fn from_before_the_floor(named: &str) -> Connection {
     .unwrap();
     c.execute_batch(named).unwrap();
     migrate_identity(&c).unwrap();
+    beside_chart::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();
@@ -461,5 +472,47 @@ fn a_paused_run_was_asked_its_question_and_what_was_sent_into_it() {
     ] {
         pause(pending);
         assert_eq!(asked("r1"), ["and why?"]);
+    }
+}
+
+/// The web's `test_the_migration_makes_the_panels_chats_the_builtin_bots_and_reverts`:
+/// on a database in use, and run again.
+#[test]
+fn the_panels_chats_of_before_become_the_built_in_bots() {
+    let c = Connection::open_in_memory().unwrap();
+    migrate(&c).unwrap();
+    migrate_identity(&c).unwrap();
+    for (surface, bot) in [
+        ("chart", None),
+        ("chat", None),
+        ("voice", None),
+        ("chat", Some(7)),
+    ] {
+        c.execute(
+            "INSERT INTO ag_conversation (user_id, surface, bot_id, created_at, updated_at)
+             VALUES ('trader', ?1, ?2, '2026-12-01 09:00:00.000000', '2026-12-01 09:00:00.000000')",
+            params![surface, bot],
+        )
+        .unwrap();
+    }
+    for _ in 0..2 {
+        beside_chart::migrate(&c).unwrap();
+        let mut read = c
+            .prepare("SELECT surface, opened_on, bot_id FROM ag_conversation ORDER BY id")
+            .unwrap();
+        let rows: Vec<(String, Option<String>, Option<i64>)> = read
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("chat".to_string(), Some("trading".to_string()), None),
+                ("chat".to_string(), None, None),
+                ("voice".to_string(), None, None),
+                ("chat".to_string(), None, Some(7)),
+            ]
+        );
     }
 }

@@ -19,13 +19,13 @@ use crate::agent::contract::tool::{
     AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup, TurnResults,
 };
 use crate::agent::contract::viz::VizSink;
+use crate::agent::conversations;
 use crate::agent::conversations::store::{self, Conversation};
-use crate::agent::conversations::{self, TRADING_PANEL_BOT};
 use crate::agent::follow_ups::{self, store::Asked};
 use crate::agent::inbox;
 use crate::agent::long_chats::store::{past, Past, Summary};
 use crate::agent::long_chats::summary::section as summary_section;
-use crate::agent::prompts::{self, turn_context, PromptSection, SystemPrompt};
+use crate::agent::prompts::{self, chart_away, turn_context, PromptSection, SystemPrompt};
 use crate::agent::quick_model;
 use crate::agent::routines;
 use crate::agent::run::client::{effective_effort, ModelClient};
@@ -323,8 +323,8 @@ struct Before {
 /// The bot of a turn (the one place it is read), what it narrows the run
 /// to, and what is taken over from the run that asked for what is approved.
 ///
-/// The chart's Assistant is the built-in bot, so it answers in no other's
-/// chat; a spoken question in a bot's chat is answered by that bot. An
+/// The chart's Assistant is the built-in bot and answers only in the chats
+/// begun there; a spoken question in a bot's chat is answered by that bot. An
 /// approval of a run that was bound to the sandbox stays there, and one of a
 /// run that was not goes there when its bot trades there now. What a bot
 /// asked for that was deleted since is not approved: its chat is the
@@ -335,8 +335,8 @@ fn bot_of(
     key: &Turnkey,
 ) -> Result<(Bot, BotScope, Before), Refusal> {
     let bot = of_turn(conn, key.conversation.bot_id, &key.caller.user)?;
-    if key.surface == Surface::Chart && bot.id.is_some() {
-        return Err(Refusal::bad_request(TRADING_PANEL_BOT));
+    if key.surface == Surface::Chart {
+        key.conversation.refuse_beside_chart()?;
     }
     bot.refuse_archived()?;
     let (mut bound, mut before) = (false, Before::default());
@@ -603,6 +603,8 @@ fn system_prompt(
     quick_keeps_out: bool,
 ) -> String {
     let mut extra = extra_sections(app, key.surface, caps, r);
+    let away = key.surface == Surface::Chat && key.conversation.begun_beside_chart();
+    extra.extend(away.then(chart_away::section));
     extra.extend(r.past.summary.as_ref().map(|s| summary_section(&s.text)));
     extra.extend(quick_keeps_out.then(quick_model::section));
     extra.extend(
@@ -651,6 +653,7 @@ fn steered_with(
     (surface != Surface::Voice && !quick).then_some(Switches {
         trading,
         web_search,
+        beside_chart: surface == Surface::Chart,
     })
 }
 

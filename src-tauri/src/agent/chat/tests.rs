@@ -20,6 +20,7 @@ use tower::ServiceExt;
 mod attachments;
 mod automation_events;
 mod automation_pages;
+mod beside_chart;
 mod bot_routines;
 mod bots;
 mod cards;

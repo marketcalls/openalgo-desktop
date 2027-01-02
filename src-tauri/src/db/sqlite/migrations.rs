@@ -233,6 +233,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "164_agent_routine_page",
         crate::agent::routines::store::pages::migrate,
     ),
+    (
+        "179_agent_chat_opened_on",
+        crate::agent::conversations::store::beside_chart::migrate,
+    ),
 ];
 
 /// Run all database migrations

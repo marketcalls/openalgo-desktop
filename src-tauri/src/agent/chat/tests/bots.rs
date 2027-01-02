@@ -74,7 +74,7 @@ async fn ask(h: &Harness, mut body: Value) -> (i64, Vec<Value>) {
 }
 
 /// The approval of what the last frame of `f` waits for.
-fn approval(f: &[Value]) -> Value {
+pub(super) fn approval(f: &[Value]) -> Value {
     let confirm = f.last().unwrap();
     assert_eq!(confirm["type"], "confirm", "{:?}", f);
     json!({"run_id": confirm["run_id"], "conversation_id": f[0]["conversation_id"],

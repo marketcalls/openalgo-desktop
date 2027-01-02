@@ -8,6 +8,7 @@ web's commits:
 | `fb89f3e65` (#2779), the colour of the trader's own messages | yes | `src/lib/agent/userBubble.ts`, `src/components/agent/config/ColorUserBubblesRow.tsx`, the setting in `agent/settings/schema.rs` |
 | `6601794f6` (#2795), one row at the top of the chat list | yes | `src/components/agent/SidebarTopRow.tsx` |
 | `701f3032f` (#2864), the column of 55rem, the model's menu and the page on a phone | yes | `src/pages/agent/AgentChat.tsx`, `src/index.css`, `src/components/agent/ModelPicker.tsx` |
+| `303d84780` (#2750), a chat begun beside the chart goes on in the Agent page | yes, stricter | `src-tauri/src/agent/conversations/store/beside_chart.rs`, `src/components/trading/AgentPanel.tsx`, `src/components/agent/TradingTag.tsx` |
 | the charts of the usage page, on the dashboard library | yes | `src/lib/agent/usageCharts.ts`, `src/components/agent/config/UsagePanel.tsx` |
 
 ## The colour of the trader's own messages
@@ -24,6 +25,22 @@ and scroll with a long one, pinned, and are gone while a search shows what it
 found. What a search finds still opens a chat again when the message is not among
 those loaded (the web only scrolls), and still names OpenAlgo for a question it
 asked itself.
+
+## A chat begun beside the chart
+
+Stored as on the web: a chat of the built-in bot (`surface` chat) with
+`opened_on` = `trading` (migration 179). What a turn may do hangs on the page it
+is asked on, never on that mark. Where the desktop is stricter than the web:
+
+- a message typed on one page waits for an answer of its own while the other
+  page's answer is written (`held` = `page`); the web steers it in;
+- a message of the panel in a chat that was not begun there is refused already
+  when it is queued;
+- an approval given beside the chart never hands the chart's tools to an answer
+  that was asked for in the Agent page.
+
+Search marks what was said in such a chat with the same word as the list does.
+The panel is named Agent, as on the web; it was Assistant here until now.
 
 ## The page's column, and the page on a phone
 

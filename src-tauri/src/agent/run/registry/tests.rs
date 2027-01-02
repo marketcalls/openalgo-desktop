@@ -332,6 +332,7 @@ fn message(session: &str) -> Steered {
 const ON: Switches = Switches {
     trading: false,
     web_search: true,
+    beside_chart: false,
 };
 
 #[tokio::test]

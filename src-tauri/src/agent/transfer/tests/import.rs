@@ -4,7 +4,9 @@
 use super::*;
 use crate::agent::bots::lasting::{Asker, Why};
 use crate::agent::bots::learned_skills::store as skills;
-use crate::agent::conversations::store::list_messages;
+use crate::agent::conversations::store::{
+    add_message, get_conversation, insert_conversation, list_messages, NewConversation,
+};
 use crate::agent::mcp::store as connectors;
 use crate::agent::transfer::store::is_from_file;
 
@@ -155,6 +157,49 @@ async fn a_bot_with_words_from_a_file_asks_before_it_keeps_anything() {
     assert_eq!(status, StatusCode::OK, "{}", body);
     let conn = h.ctx().sqlite.conn().unwrap();
     assert!(!is_from_file(&conn, &of(Some(id))).unwrap());
+}
+
+/// A chat begun beside the chart is moved as the built-in bot's chat it is:
+/// its file says nothing of the chart, and what a file says of one is not
+/// read, so a chat that came in is never the panel's.
+#[tokio::test]
+async fn a_chat_from_beside_the_chart_is_moved_without_the_chart() {
+    let h = desk().await;
+    let begun = NewConversation {
+        user: USER.into(),
+        title: Some("Levels".into()),
+        surface: "chart".into(),
+        bot_id: None,
+    };
+    let id = {
+        let conn = h.ctx().sqlite.conn().unwrap();
+        let chat = insert_conversation(&conn, &begun, h.ctx().now()).unwrap();
+        assert!(chat.begun_beside_chart());
+        add_message(&conn, chat.id, "user", "Levels?", None, None, h.ctx().now()).unwrap();
+        chat.id
+    };
+    let (_, file) = exported(&h, "?bot=builtin&chats=1").await;
+    let mut chats = part(&file, "bots/builtin/chats.json");
+    assert_eq!(chats[0]["surface"], "chat");
+    assert!(chats[0].get("opened_on").is_none(), "{chats}");
+
+    chats[0]["surface"] = json!("chart");
+    chats[0]["opened_on"] = json!("trading");
+    let builtin =
+        json!({"key": "builtin", "builtin": true, "profile": {"name": "OpenAlgo"}, "switches": {}});
+    let file = agent_file(&[
+        ("bots/builtin/bot.json", builtin),
+        ("bots/builtin/chats.json", chats),
+    ]);
+    imported(&h, &file, &json!({"bots": {"builtin": "builtin"}})).await;
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let moved: i64 = conn
+        .query_row("SELECT MAX(id) FROM ag_conversation", [], |r| r.get(0))
+        .unwrap();
+    assert_ne!(moved, id);
+    let moved = get_conversation(&conn, moved, USER).unwrap().unwrap();
+    assert_eq!(moved.surface, "chat");
+    assert!(!moved.begun_beside_chart());
 }
 
 /// What OpenAlgo wrote to start an answer is never the trader's own words,

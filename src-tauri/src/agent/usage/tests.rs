@@ -22,6 +22,7 @@ fn db() -> Connection {
     c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     store::migrate(&c).unwrap();
     store::migrate_identity(&c).unwrap();
+    store::beside_chart::migrate(&c).unwrap();
     ledger::migrate(&c).unwrap();
     crate::agent::bots::store::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();

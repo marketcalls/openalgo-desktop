@@ -20,6 +20,7 @@ import {
 } from '@/api/agent'
 import { formatRelative } from '@/lib/agent/relativeTime'
 import { cn } from '@/lib/utils'
+import { TradingTag } from './TradingTag'
 
 /** How long typing must pause before the search runs, in ms. */
 const SEARCH_DEBOUNCE_MS = 250
@@ -147,6 +148,7 @@ function HitRow({
       <span className="flex w-full min-w-0 items-baseline gap-1.5 text-xs leading-tight text-text-3">
         <span className="truncate font-medium text-foreground">{title}</span>
         <span className="shrink-0">{formatRelative(hit.created_at)}</span>
+        <TradingTag conversation={hit} className="shrink-0" />
       </span>
       <span
         className={cn(

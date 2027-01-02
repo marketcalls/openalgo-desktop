@@ -26,6 +26,10 @@ export const FILES_HELD =
 export const SWITCHES_HELD =
   'Trading or Web search is set differently from the running turn. Your message will be sent as the next turn.'
 
+/** Desktop: a chat begun beside the chart is on two pages, and only one has the chart's tools. */
+export const PAGE_HELD =
+  'The running turn was asked on the other page of this chat. Your message will be sent as the next turn.'
+
 /** Desktop: true while the approval is open and once it has run out. */
 export const APPROVAL_HELD =
   'An approval was open in this chat when this was sent. It goes out once you have answered that; if it has run out, press Send now.'
@@ -176,6 +180,7 @@ function Notes({
   const notes: string[] = []
   if (waiting.some((item) => item.held === 'files')) notes.push(FILES_HELD)
   if (waiting.some((item) => item.held === 'switches')) notes.push(SWITCHES_HELD)
+  if (waiting.some((item) => item.held === 'page')) notes.push(PAGE_HELD)
   if (running && waiting.some((item) => item.held === 'restart')) {
     notes.push(`Stopping ${who} to send this.`)
   }

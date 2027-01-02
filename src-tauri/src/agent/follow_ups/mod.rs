@@ -32,7 +32,7 @@ pub mod store;
 use crate::agent::bots::store as bots;
 use crate::agent::chat::{self, build, request, Caller, Refusal, Streaming, NOT_FOUND};
 use crate::agent::contract::tool::Surface;
-use crate::agent::conversations::store as conversations;
+use crate::agent::conversations::store::{self as conversations, Conversation};
 use crate::agent::events;
 use crate::agent::prompts::turn_context::{chart_context_lines, with_turn_context};
 use crate::agent::run::steering::Steered;
@@ -95,10 +95,13 @@ async fn db<T: Send + 'static>(
         })
 }
 
-async fn owned(app: &Arc<AppState>, caller: &Caller, conversation: i64) -> Result<(), Refusal> {
+async fn owned(
+    app: &Arc<AppState>,
+    caller: &Caller,
+    conversation: i64,
+) -> Result<Conversation, Refusal> {
     build::owned_conversation(app, conversation, &caller.user)
         .await?
-        .map(|_| ())
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))
 }
 
@@ -136,9 +139,9 @@ pub async fn send(
             other => return other.map(Sent::Answer),
         }
     }
-    owned(app, caller, conversation).await?;
+    let chat = owned(app, caller, conversation).await?;
     let choice = FollowUp::parse(body.get("follow_up"), usual_choice(app).await)?;
-    let kept = keep(app, caller, conversation, &body).await?;
+    let kept = keep(app, caller, &chat, &body).await?;
     let done = follow_up(app, caller, conversation, choice, vec![kept]).await?;
     Ok(Sent::FollowUp(json!({
         "status": "success",
@@ -184,9 +187,9 @@ pub async fn add(
     conversation: i64,
     body: &Map<String, Value>,
 ) -> Result<Value, Refusal> {
-    owned(app, caller, conversation).await?;
+    let chat = owned(app, caller, conversation).await?;
     let choice = FollowUp::parse(body.get("follow_up"), FollowUp::Queue)?;
-    let kept = keep(app, caller, conversation, body).await?;
+    let kept = keep(app, caller, &chat, body).await?;
     let (id, itself) = (kept.id, kept.to_json(false));
     let done = follow_up(app, caller, conversation, choice, vec![kept]).await?;
     let data = done.waiting.iter().find(|m| m["id"] == id).cloned();
@@ -283,9 +286,13 @@ async fn chosen(
 async fn keep(
     app: &Arc<AppState>,
     caller: &Caller,
-    conversation: i64,
+    chat: &Conversation,
     body: &Map<String, Value>,
 ) -> Result<Waiting, Refusal> {
+    let conversation = chat.id;
+    if request::surface_of(body).is_ok_and(|s| s == Surface::Chart) {
+        chat.refuse_beside_chart()?;
+    }
     let message = request::message_of(body)?;
     let options = options_of(body)?;
     let files: Vec<Value> = request::files_of(app, body)

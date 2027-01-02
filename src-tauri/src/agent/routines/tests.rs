@@ -640,6 +640,9 @@ async fn it_reports_into_a_chat_of_its_bot_only() {
     for not in [theirs, chart, a_run, 999] {
         let (s, v) = patch(&h, id, into(not)).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+        // The web's `test_no_routine_reports_into_a_panel_chat`.
+        let why = v["message"].as_str().unwrap();
+        assert_eq!(why.contains("on the Charts page"), not == chart, "{}", why);
     }
     let (s, v) = patch(&h, id, into(own)).await;
     assert_eq!(

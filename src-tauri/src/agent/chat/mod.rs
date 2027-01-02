@@ -460,9 +460,13 @@ pub async fn resume(
         return Err(Refusal::bad_request("At least one decision is required"));
     }
     let note = request::note_of(&body);
-    let surface = request::surface_of(&body)?;
+    let here = request::surface_of(&body)?;
+    if here == Surface::Chart {
+        conversation.refuse_beside_chart()?;
+    }
     let effort = request::effort_of(&body)?;
     let asked = approval::words_of_run(app, conversation.id, &run_id, &caller.user).await;
+    let surface = asked.goes_on(here);
     let (stored_effort, stored_web) = request::run_options_of(&asked.options);
     let model_id = build::model_id_of(&body)?;
     conversation.session_id = Some(session_id);

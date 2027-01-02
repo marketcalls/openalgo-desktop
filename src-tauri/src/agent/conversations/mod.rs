@@ -3,7 +3,8 @@
 //! conversation routes of `blueprints/agent.py`).
 //!
 //! - [`store`]: the tables and their SQL (migrations `097_agent_core` and
-//!   `117_agent_chat_identity`).
+//!   `117_agent_chat_identity`), and the chats begun beside the chart
+//!   ([`store::beside_chart`]).
 //! - [`search`]: finding a question or an answer in past chats.
 //! - The functions here are what the routes call: each reads its query or
 //!   body, runs the store on the blocking pool and answers the web's shape.
@@ -23,6 +24,7 @@ use crate::db::sqlite::write_transaction;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
+use store::beside_chart::OPENED_BESIDE_CHART;
 use store::OfBot;
 
 /// Messages a conversation answers with, newest kept (the web's
@@ -84,22 +86,38 @@ fn bot_of(asked: Option<&str>) -> Result<OfBot, Refusal> {
         .map_err(|_| Refusal::bad_request("bot_id must be a bot's id or builtin"))
 }
 
-/// `GET /agent/api/conversations?surface=chat,voice&bot_id=builtin&limit=100`.
-pub async fn list(
-    app: &Arc<AppState>,
-    user: &str,
-    surface: Option<&str>,
-    bot: Option<&str>,
-    limit: Option<&str>,
-) -> Result<Value, Refusal> {
-    let surfaces = surfaces_of(surface)?;
-    let bot = bot_of(bot)?;
-    let limit = limit_of(limit, 100, 200)?;
+/// Which chats a listing names, as its query does.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Listed<'a> {
+    pub surface: Option<&'a str>,
+    pub bot: Option<&'a str>,
+    /// Only those begun there: `trading` is the panel beside the chart.
+    pub opened_on: Option<&'a str>,
+    pub limit: Option<&'a str>,
+}
+
+/// `GET /agent/api/conversations?surface=chat,voice&bot_id=builtin&limit=100`,
+/// and `opened_on=trading` for those begun beside the chart.
+pub async fn list(app: &Arc<AppState>, user: &str, which: Listed<'_>) -> Result<Value, Refusal> {
+    let surfaces = surfaces_of(which.surface)?;
+    let bot = bot_of(which.bot)?;
+    if which.opened_on.is_some_and(|at| at != OPENED_BESIDE_CHART) {
+        return Err(Refusal::bad_request("opened_on must be one of: trading"));
+    }
+    let opened_on = which.opened_on.map(str::to_string);
+    let limit = limit_of(which.limit, 100, 200)?;
     let user = user.to_string();
     let (rows, waiting) = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
-            let rows = store::list_conversations(&conn, &user, &surfaces, bot, limit)?;
+            let rows = store::list_conversations(
+                &conn,
+                &user,
+                &surfaces,
+                bot,
+                opened_on.as_deref(),
+                limit,
+            )?;
             Ok((rows, follow_ups::store::counts(&conn)?))
         })
         .await
@@ -152,6 +170,10 @@ fn shown(c: &store::Conversation, running: bool) -> Value {
 /// What a chat of a bot other than the built-in one is told on a surface
 /// that is the built-in bot's (the web's `TRADING_PANEL_BOT`).
 pub const TRADING_PANEL_BOT: &str = "The agent panel on the Charts page is the OpenAlgo bot. Open this chat on the Agent page to ask its own bot.";
+
+/// What a chat begun on the Agent page is told beside the chart (the web's
+/// `NOT_A_PANEL_CHAT`).
+pub const NOT_A_PANEL_CHAT: &str = "This chat was opened on the Agent page. Continue it there; the agent panel on the Charts page continues only the chats opened beside the chart.";
 
 /// `POST /agent/api/conversations` `{surface, title, bot_id}` (201).
 pub async fn create(
