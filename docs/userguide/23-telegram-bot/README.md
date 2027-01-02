@@ -311,7 +311,8 @@ OpenAlgo and end its sessions in the app itself.
 
 What a bot answers goes through the servers of the app you ask from, like any
 message there. OpenAlgo takes keys, passwords and your broker's account number
-out first, but not your positions or figures.
+out first, but not your positions or figures. What was sent stays in that app,
+also after you delete the chat in OpenAlgo.
 
 ## After a forgotten password or an account reset
 
