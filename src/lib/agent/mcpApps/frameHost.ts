@@ -131,6 +131,8 @@ export interface AppFrameHostOptions {
   adapter: AppFrameAdapter
   /** The view loaded a page other than its own: the frame is closed. */
   onLeft(): void
+  /** The frame has a way to the app's own window left: it got no page and is closed. */
+  onUnsafe(): void
   log?(params: unknown): void
 }
 
@@ -190,10 +192,15 @@ export function createAppIframe(
 }
 
 /** Whether a message is the frame page saying it listens. */
-function isFrameReady(data: unknown): boolean {
+function isFrameReady(data: unknown): data is { ways?: unknown } {
   return (
     typeof data === 'object' && data !== null && (data as { type?: unknown }).type === FRAME_READY
   )
+}
+
+/** Whether the frame page looked for a way to the app's own window (`FRAME_PAGE` in Rust) and found none. */
+function isShut({ ways }: { ways?: unknown }): boolean {
+  return Array.isArray(ways) && ways.length === 0
 }
 
 export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
@@ -235,6 +242,11 @@ export function mountAppFrame(options: AppFrameHostOptions): AppFrameHost {
     if (event.source !== iframe.contentWindow) return
     if (!written && isFrameReady(event.data)) {
       written = true
+      if (!isShut(event.data)) {
+        destroy()
+        options.onUnsafe()
+        return
+      }
       iframe.contentWindow?.postMessage({ type: FRAME_PAGE, html: options.document }, '*')
       return
     }

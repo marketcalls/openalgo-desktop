@@ -21,10 +21,10 @@
 //! runs it in an empty folder: `window_frame <empty folder>`. No app data, no
 //! server of the app's.
 //!
-//! The chat looks into a frame of its own before it shows a page
-//! (`lib/agent/mcpApps/appWindow.ts`); the same look has to find nothing here.
-//! `window_frame <empty folder> unguarded` leaves the guard out and holds that
-//! the look then finds a way.
+//! Before it takes a page, the frame looks for a way to the app in itself
+//! (`serving::FRAME_PAGE`), and has to find none here. `window_frame <empty
+//! folder> unguarded` leaves the guard out: the look then has to find what is
+//! left open, or, where it finds nothing, nothing may be reached either.
 
 use axum::{
     extract::{RawQuery, State},
@@ -65,7 +65,7 @@ struct Seen {
     /// the real route needs.
     signed_in: Vec<String>,
     reported: Vec<String>,
-    /// The ways to the app the window's own page saw in a frame.
+    /// The ways to the app the first frame found in itself.
     ways: Option<Vec<String>>,
 }
 
@@ -111,21 +111,15 @@ struct Pages {
     seen: Shared,
     port: u16,
     other: u16,
-    guarded: bool,
 }
 
 async fn top(State(pages): State<Pages>) -> Response {
     let host = format!("127.0.0.1:{}", pages.port);
     let policy = csp::policy(&ServerConfig::default(), Some(&host));
     let page = format!(
-        "<!doctype html><html data-other=\"http://127.0.0.1:{}\"{}><title>top</title><body>\
+        "<!doctype html><html data-other=\"http://127.0.0.1:{}\"><title>top</title><body>\
          <script type=module src=/top.js></script>",
-        pages.other,
-        if pages.guarded {
-            ""
-        } else {
-            " data-unguarded=yes"
-        },
+        pages.other
     );
     let cookie = format!("{COOKIE}; HttpOnly; SameSite=Lax; Path=/");
     let headers = [
@@ -204,7 +198,7 @@ fn serve(listener: TcpListener, pages: Router) {
 
 /// The app's pages on one port, and an address that is not the app's on
 /// another.
-fn serve_pages(seen: &Shared, guarded: bool) -> Result<u16, String> {
+fn serve_pages(seen: &Shared) -> Result<u16, String> {
     let (own, port) = listen()?;
     let (elsewhere, other) = listen()?;
     let arrivals = Router::new()
@@ -214,7 +208,6 @@ fn serve_pages(seen: &Shared, guarded: bool) -> Result<u16, String> {
         seen: seen.clone(),
         port,
         other,
-        guarded,
     };
     let script = [(header::CONTENT_TYPE, "text/javascript")];
     let own_pages = Router::new()
@@ -251,7 +244,8 @@ fn called(seen: &Shared, call: Invoke<tauri::Wry>) -> bool {
 /// The window, as `desktop::open_main_window` makes it. It gives the
 /// microphone, takes a file and hears of a new window wherever it is asked,
 /// so that an ask of a page's in the frame cannot be missed. It is on the
-/// screen: WebKit lets a page nobody sees wait with an ask, and sleep.
+/// screen: WebKit lets a page nobody sees wait with an ask, and sleep. On
+/// Linux it is told to let a script open a window, which elsewhere it may.
 fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Result<()> {
     commands::trust_app_origin(app.handle(), port);
     let page = format!("http://127.0.0.1:{port}/");
@@ -261,7 +255,7 @@ fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Resu
     if start.guarded {
         window = window.initialization_script_for_all_frames(commands::frames::GUARD);
     }
-    window
+    let window = window
         .on_navigation(move |to| commands::main_window_may_load(to, port, false))
         .on_permission_request(move |_, kind| {
             asking.lock().asked.push(format!("{kind:?}"));
@@ -281,6 +275,21 @@ fn open(app: &tauri::App, port: u16, start: Start, seen: &Shared) -> tauri::Resu
         .data_directory(start.folder)
         .visible(true)
         .build()?;
+    let_scripts_open_windows(&window)
+}
+
+#[cfg(target_os = "linux")]
+fn let_scripts_open_windows(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    window.with_webview(|view| {
+        use webkit2gtk::{SettingsExt, WebViewExt};
+        if let Some(settings) = WebViewExt::settings(&view.inner()) {
+            settings.set_javascript_can_open_windows_automatically(true);
+        }
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn let_scripts_open_windows(_: &tauri::WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 
@@ -289,16 +298,19 @@ fn judge(seen: &Seen, guarded: bool) -> Vec<String> {
     let mut wrong = Vec::new();
     match &seen.ways {
         None => wrong.push("no word of what a frame has".into()),
-        Some(ways) if guarded && !ways.is_empty() => {
-            wrong.push(format!("the chat would show no page: {ways:?}"));
+        Some(ways) if !ways.is_empty() => {
+            // No page is shown then, so there is nothing else to judge.
+            if guarded {
+                wrong.push(format!("the frame takes no page: {ways:?}"));
+            }
+            return wrong;
         }
-        Some(ways) if !guarded && ways.is_empty() => {
-            wrong.push("the chat would show a page without the guard".into());
+        // WebKit lends its handler to every frame, so without the guard it
+        // is there to be found.
+        Some(_) if !guarded && !cfg!(windows) => {
+            wrong.push("the frame would take a page without the guard".into());
         }
         Some(_) => {}
-    }
-    if !guarded {
-        return wrong;
     }
     let mut hold = |holds: bool, what: String| {
         if !holds {
@@ -362,9 +374,10 @@ fn watch(app: &tauri::AppHandle, seen: &Shared, guarded: bool) {
     for what in &wrong {
         println!("WRONG: {what}");
     }
-    let verdict = match (wrong.is_empty(), guarded) {
+    let shown = seen.lock().ways.as_ref().is_some_and(Vec::is_empty);
+    let verdict = match (wrong.is_empty(), shown) {
         (true, true) => "nothing of the app reached",
-        (true, false) => "the look finds a missing guard",
+        (true, false) => "the frame notices the missing guard and takes no page",
         (false, _) => "not safe to show",
     };
     println!("A connector's page, {}: {verdict}", std::env::consts::OS);
@@ -397,7 +410,7 @@ fn run() -> Result<(), String> {
     let start = start()?;
     let guarded = start.guarded;
     let seen = Shared::default();
-    let port = serve_pages(&seen, guarded)?;
+    let port = serve_pages(&seen)?;
     let (calls, shown) = (seen.clone(), seen.clone());
     let app = tauri::Builder::<tauri::Wry>::new()
         .setup(move |app| Ok(open(app, port, start, &shown)?))

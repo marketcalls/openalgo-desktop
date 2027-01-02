@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # A connector's page in the chat reaches nothing of the app: builds and runs
 # src-tauri/examples/window_frame, a hostile page in a real window of this
-# system, then the same window without the guard, which the chat has to notice.
+# system, then the same window without the guard, which the frame has to notice
+# wherever that leaves it a way to the app.
 # On Linux it needs xvfb. Every exit code matters: the build's and each
 # check's.
 set -euo pipefail

@@ -26,7 +26,6 @@ import { ConnectorLogo } from '@/components/agent/config/ConnectorLogo'
 import { Button } from '@/components/ui/button'
 import { attachToComposer } from '@/lib/agent/composerFiles'
 import { appToolDefinition } from '@/lib/agent/mcpApps/app'
-import { framesAreShut } from '@/lib/agent/mcpApps/appWindow'
 import { APP_FRAME_LIMITS, type AppCall, type AppDisplayMode } from '@/lib/agent/mcpApps/bridge'
 import { appCsp, viewDocument } from '@/lib/agent/mcpApps/csp'
 import { type AppFrameHost, mountAppFrame } from '@/lib/agent/mcpApps/frameHost'
@@ -39,7 +38,7 @@ import {
 import { leadsToOpenAlgo, viewNetwork } from '@/lib/agent/mcpApps/network'
 import { API_BASE_URL } from '@/lib/agent/stream'
 import { useViewHost } from '@/lib/agent/viewHost'
-import { isDesktopShell, openExternal } from '@/lib/desktop'
+import { openExternal } from '@/lib/desktop'
 import { cn } from '@/lib/utils'
 import { AskToolDialog, OpenLinkDialog } from './McpAppDialogs'
 import { McpAppReport } from './McpAppReport'
@@ -88,6 +87,7 @@ interface FrameProps {
   onProblem(problem: string | null): void
   onLeft(): void
   onSilenced(): void
+  onUnsafe(): void
 }
 
 /** The view's frame and what it asks. It mounts once per page; everything else reaches it through the host. */
@@ -157,6 +157,7 @@ function ViewFrame(props: FrameProps) {
       }),
       hostVersion: HOST_VERSION,
       onLeft: () => latest.current.onLeft(),
+      onUnsafe: () => latest.current.onUnsafe(),
       adapter: {
         callRpc: (method, params) => rpc(method, params),
         async sendMessage(text) {
@@ -248,7 +249,12 @@ function ConnectorMark() {
   )
 }
 
-type Problem = { kind: 'refused'; text: string } | { kind: 'left' } | { kind: 'silenced' } | null
+type Problem =
+  | { kind: 'refused'; text: string }
+  | { kind: 'left' }
+  | { kind: 'silenced' }
+  | { kind: 'unsafe' }
+  | null
 
 /** Why the view is not showing, or what it was refused, with Open again where that can help. */
 function ViewStrip({ text, onReopen }: { text: string | null; onReopen: (() => void) | null }) {
@@ -271,7 +277,6 @@ function ViewStrip({ text, onReopen }: { text: string | null; onReopen: (() => v
 function stripText(
   title: string,
   state: {
-    unsafe: boolean
     gone: boolean
     off: boolean
     left: boolean
@@ -279,7 +284,7 @@ function stripText(
     failure: string | null
   }
 ): string | null {
-  if (state.unsafe) return WINDOW_OPEN
+  if (state.problem?.kind === 'unsafe') return WINDOW_OPEN
   if (state.gone) return CONNECTOR_GONE
   if (state.off) return `Views from ${title} are switched off in Settings.`
   if (state.left) return `${title}'s view opened another page, so OpenAlgo closed it.`
@@ -315,17 +320,8 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
   const connectors = useQuery({ queryKey: mcpQueryKeys.list(), queryFn: getMcpConnectors })
   const connector = connectors.data?.servers.find((item) => item.key === app.server)
   const gone = connectors.isSuccess && !connector
-  const inWindow = isDesktopShell()
-  const shut = useQuery({
-    queryKey: ['agent', 'mcp-app-window'],
-    queryFn: framesAreShut,
-    enabled: inWindow,
-    staleTime: Number.POSITIVE_INFINITY,
-  })
-  const unsafe = inWindow && shut.data === false
-  const off = unsafe || gone || connector?.show_views === false
-  const settled = !connectors.isPending && (!inWindow || shut.isSuccess)
-  const wanted = conversationId !== null && settled && !off
+  const off = problem?.kind === 'unsafe' || gone || connector?.show_views === false
+  const wanted = conversationId !== null && !connectors.isPending && !off
   const page = useQuery({
     queryKey: ['agent', 'mcp-app-page', conversationId, app.page],
     queryFn: ({ signal }) => getViewPage(conversationId as number, app.page, signal),
@@ -357,6 +353,7 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
     []
   )
   const onSilenced = useCallback(() => setProblem({ kind: 'silenced' }), [])
+  const onUnsafe = useCallback(() => setProblem({ kind: 'unsafe' }), [])
   const onLeft = useCallback(() => {
     setMode('inline')
     setProblem({ kind: 'left' })
@@ -440,12 +437,13 @@ export const McpAppCard = memo(function McpAppCard({ app }: { app: AgentMcpApp }
             onProblem={onProblem}
             onLeft={onLeft}
             onSilenced={onSilenced}
+            onUnsafe={onUnsafe}
           />
         ) : (page.isPending || data.isPending) && !off && !failure ? (
           <div className="w-full animate-pulse bg-muted" style={{ height }} aria-hidden />
         ) : null}
         <ViewStrip
-          text={stripText(title, { unsafe, gone, off, left, problem, failure })}
+          text={stripText(title, { gone, off, left, problem, failure })}
           onReopen={
             !off &&
             (left || problem?.kind === 'silenced' || (failure && !(error as ViewPageError).missing))

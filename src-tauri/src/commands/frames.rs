@@ -4,9 +4,12 @@
 //! Tauri gives its bridge to the window's own page. What is left in a frame
 //! differs by system: WebKit lends every frame the handler the bridge sends
 //! through, and WebView2 runs the bridge's own start script, with its key, in
-//! every frame. `examples/window_frame` puts a hostile page in the frame, in a
-//! real window of each system, and holds that no command of it reaches the
-//! app; a system where that fails shows no such page.
+//! a frame of our own origin, where nothing can take it away again. A
+//! connector's page has no origin and none of that is in its frame.
+//! `examples/window_frame` puts a hostile page in the frame, in a real window
+//! of each system, and holds that no command of it reaches the app. Before
+//! each page the frame looks for itself (`agent::apps::serving::FRAME_PAGE`),
+//! and where a way to the app is left no such page is shown.
 
 /// Runs before any script of a frame that shows a page of OpenAlgo's, or one
 /// with no address, and takes the ways to the app away. A frame on a broker's

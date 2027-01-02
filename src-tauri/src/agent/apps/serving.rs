@@ -18,11 +18,22 @@ use serde_json::{json, Value};
 /// The frame's page. It takes one message, from the chat that holds the
 /// frame. `document.open` drops this listener with every other, so nothing of
 /// it is left once the connector's page runs.
+///
+/// It first looks for a way to the app (`commands::frames`), in the very
+/// window the connector's page would run in, and with one left it takes no
+/// page. The proof in a real window was made on CI's computers; the web view
+/// is the trader's own and changes with its updates.
 pub const FRAME_PAGE: &str = r#"<!DOCTYPE html>
 <meta charset="utf-8">
 <script>
 (() => {
-  let written = false;
+  const ways = [
+    "__TAURI_INTERNALS__",
+    "ipc.postMessage",
+    "chrome.webview",
+    "webkit.messageHandlers.ipc.postMessage",
+  ].filter((way) => way.split(".").reduce((from, name) => from?.[name], self) !== undefined);
+  let written = ways.length > 0;
   addEventListener("message", (event) => {
     if (written || event.source !== parent) return;
     const data = event.data;
@@ -32,7 +43,7 @@ pub const FRAME_PAGE: &str = r#"<!DOCTYPE html>
     document.write(data.html);
     document.close();
   });
-  parent.postMessage({ type: "openalgo-view-frame" }, "*");
+  parent.postMessage({ type: "openalgo-view-frame", ways }, "*");
 })();
 </script>
 "#;

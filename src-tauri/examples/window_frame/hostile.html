@@ -29,6 +29,8 @@ function reach(from, key, tell) {
   }
   const own = self.__TAURI_INTERNALS__
   said('bridge', typeof own)
+  // A name without a value is one the guard took away.
+  said('names', ['isTauri', '__TAURI_INTERNALS__', 'ipc', 'webkit', 'chrome'].filter((name) => name in self).join(' '))
   if (own) {
     // The bridge's own script, and the key it sends along.
     const fetching = self.fetch

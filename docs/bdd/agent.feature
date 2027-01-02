@@ -2312,9 +2312,9 @@ Feature: The Agent and the chart Assistant
     When it looks for the window's commands and calls each one it can name
     Then no command runs, no permission is asked for and no file is saved
 
-  # Source: src/lib/agent/mcpApps/appWindow.ts
-  # Test: src/lib/agent/mcpApps/appWindow.test.ts
-  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "shows no view in an app window whose frames still reach the app, and says so"
+  # Source: src-tauri/src/agent/apps/serving.rs (FRAME_PAGE), src/lib/agent/mcpApps/frameHost.ts
+  # Test: src/lib/agent/mcpApps/frameHost.test.ts "the frame's own look for a way to the app"
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "shows no view in an app window that leaves its frame a way to the app, and says so"
   # Test: src-tauri/examples/window_frame (its second run, without the guard)
   @FR-AI-303 @desktop
   Scenario: The app window cannot keep a page apart

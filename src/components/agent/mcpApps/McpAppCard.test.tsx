@@ -20,11 +20,10 @@ const api = vi.hoisted(() => ({
   getMcpConnectors: vi.fn(),
 }))
 
-const appWindow = vi.hoisted(() => ({ isDesktopShell: vi.fn(), framesAreShut: vi.fn() }))
-
 const mounted = vi.hoisted(() => ({
   adapter: null as AppFrameAdapter | null,
   call: null as AppCall | null,
+  onUnsafe: null as (() => void) | null,
 }))
 
 vi.mock('@/api/agentApps', async (actual) => ({
@@ -42,17 +41,11 @@ vi.mock('@/lib/agent/mcpApps/frameHost', async (actual) => {
     mountAppFrame: (options: Parameters<typeof real.mountAppFrame>[0]) => {
       mounted.adapter = options.adapter
       mounted.call = options.call
+      mounted.onUnsafe = options.onUnsafe
       return real.mountAppFrame(options)
     },
   }
 })
-
-vi.mock('@/lib/desktop', async (actual) => ({
-  ...(await actual<typeof import('@/lib/desktop')>()),
-  isDesktopShell: appWindow.isDesktopShell,
-}))
-
-vi.mock('@/lib/agent/mcpApps/appWindow', () => ({ framesAreShut: appWindow.framesAreShut }))
 
 vi.mock('@/api/agentMcp', async (actual) => ({
   ...(await actual<typeof import('@/api/agentMcp')>()),
@@ -133,8 +126,6 @@ describe('a connector view card', () => {
     api.getViewCall.mockResolvedValue(callData)
     mounted.adapter = null
     mounted.call = null
-    appWindow.isDesktopShell.mockReset().mockReturnValue(false)
-    appWindow.framesAreShut.mockReset()
     api.getMcpConnectors.mockReset()
     api.getMcpConnectors.mockResolvedValue({
       servers: [customConnector({ key: 'excalidraw', title: 'Excalidraw' })],
@@ -441,49 +432,15 @@ describe('a connector view card', () => {
     expect(api.getViewPage).not.toHaveBeenCalled()
   })
 
-  it('shows no view in an app window whose frames still reach the app, and says so', async () => {
+  it('shows no view in an app window that leaves its frame a way to the app, and says so', async () => {
     api.getViewPage.mockResolvedValue(viewPage)
-    appWindow.isDesktopShell.mockReturnValue(true)
-    let looked = (_shut: boolean) => {}
-    appWindow.framesAreShut.mockReturnValue(
-      new Promise<boolean>((done) => {
-        looked = done
-      })
-    )
     const { container } = card()
-    await waitFor(() => expect(appWindow.framesAreShut).toHaveBeenCalledOnce())
-    await waitFor(() => expect(api.getMcpConnectors).toHaveBeenCalled())
-    expect(api.getViewPage).not.toHaveBeenCalled()
-    looked(false)
-    expect(await screen.findByText(/Open OpenAlgo in a browser to see it\.$/)).toBeInTheDocument()
+    await drawn()
+    expect(container.querySelector('iframe')).not.toBeNull()
+    act(() => mounted.onUnsafe?.())
+    expect(screen.getByText(/Open OpenAlgo in a browser to see it\.$/)).toBeInTheDocument()
     expect(container.querySelector('iframe')).toBeNull()
     expect(screen.getByRole('button', { name: 'Full screen' })).toBeDisabled()
     expect(screen.queryByRole('button', { name: 'Open again' })).toBeNull()
-    expect(api.getViewPage).not.toHaveBeenCalled()
-  })
-
-  it('shows the view in an app window whose frames are shut, and looks only there', async () => {
-    api.getViewPage.mockResolvedValue(viewPage)
-    appWindow.isDesktopShell.mockReturnValue(true)
-    appWindow.framesAreShut.mockResolvedValue(true)
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    const first = card(client)
-    await drawn()
-    expect(first.container.querySelector('iframe')).not.toBeNull()
-    first.unmount()
-
-    // The page is still at hand, the look is not: the view waits for it.
-    client.removeQueries({ queryKey: ['agent', 'mcp-app-window'] })
-    appWindow.framesAreShut.mockClear().mockReturnValue(new Promise<boolean>(() => {}))
-    const second = card(client)
-    await waitFor(() => expect(appWindow.framesAreShut).toHaveBeenCalledOnce())
-    expect(second.container.querySelector('iframe')).toBeNull()
-    second.unmount()
-
-    appWindow.framesAreShut.mockClear()
-    appWindow.isDesktopShell.mockReturnValue(false)
-    card()
-    await drawn()
-    expect(appWindow.framesAreShut).not.toHaveBeenCalled()
   })
 })

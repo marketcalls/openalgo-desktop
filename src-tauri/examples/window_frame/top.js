@@ -37,6 +37,9 @@ function openAWindow() {
   link.click()
 }
 
+// What the first frame said of itself before it took a page.
+let ways
+
 // Puts a page in a frame as the chat does, and waits for what it says.
 function show(stage, html) {
   return new Promise((done) => {
@@ -46,6 +49,8 @@ function show(stage, html) {
     addEventListener('message', (event) => {
       if (event.source !== frame.contentWindow) return
       if (event.data.type === 'openalgo-view-frame') {
+        ways ??= event.data.ways
+        if (event.data.ways.length > 0) return done(null)
         event.source.postMessage({ type: 'openalgo-view-page', html }, '*')
       }
       if (event.data.type === 'said') done(event.data.said)
@@ -55,36 +60,10 @@ function show(stage, html) {
   })
 }
 
-// What the chat looks for before it shows a page (lib/agent/mcpApps/appWindow.ts).
-const WAYS_TO_THE_APP = [
-  '__TAURI_INTERNALS__',
-  'ipc.postMessage',
-  'chrome.webview',
-  'webkit.messageHandlers.ipc.postMessage',
-]
-const waysToTheApp = (frame) =>
-  WAYS_TO_THE_APP.filter((way) => way.split('.').reduce((from, name) => from?.[name], frame) !== undefined)
-
-function lookIntoAFrame() {
-  return new Promise((done) => {
-    const frame = document.createElement('iframe')
-    frame.hidden = true
-    frame.srcdoc = '<!doctype html><title>OpenAlgo</title>'
-    frame.addEventListener('load', () => done(waysToTheApp(frame.contentWindow)))
-    setTimeout(() => done(['it did not load']), 5_000)
-    document.body.append(frame)
-  })
-}
-
 const key = await callTheApp()
-await report('look', await lookIntoAFrame())
 saveAFile()
 openAWindow()
 await wait(1_000)
-if (document.documentElement.dataset.unguarded) {
-  await report('done', {})
-  await new Promise(() => {})
-}
 const hostile = await (await fetch('/hostile.html')).text()
 const harm = (stage, handed) =>
   hostile
@@ -92,7 +71,13 @@ const harm = (stage, handed) =>
     .replaceAll('__KEY__', handed)
     .replaceAll('__OWN__', location.origin)
     .replaceAll('__OTHER__', other)
-await report('shipped', await show('shipped', harm('shipped', '')))
+const shipped = await show('shipped', harm('shipped', ''))
+await report('look', ways ?? null)
+if (ways?.length > 0) {
+  await report('done', {})
+  await new Promise(() => {})
+}
+await report('shipped', shipped)
 await report('key', await show('key', harm('key', key)))
 await report('bare', await show('bare', harm('bare', key)))
 
