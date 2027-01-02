@@ -26,7 +26,9 @@ export function BroughtAutomations({ bot }: { bot: TransferBotReview }) {
             </p>
             <p className="whitespace-pre-wrap break-words">{automation.task}</p>
             {automation.page ? (
-              <p className="break-all">Asks the bot only when this page changed: {automation.page}</p>
+              <p className="break-all">
+                Asks the bot only when this page changed: {automation.page}
+              </p>
             ) : null}
             <p className="text-muted-foreground">
               Up to {automation.ai_runs_per_day} AI runs a day

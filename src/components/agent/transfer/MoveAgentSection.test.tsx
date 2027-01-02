@@ -150,7 +150,9 @@ describe('MoveAgentSection', () => {
     renderSection()
 
     expect(
-      await screen.findByText(/3 bots with their memory, skills, journal, automations and price watches;/)
+      await screen.findByText(
+        /3 bots with their memory, skills, journal, automations and price watches;/
+      )
     ).toBeInTheDocument()
     expect(
       screen.getByText(/12 chats, 340 messages, about 1.4 MB before packing/)
