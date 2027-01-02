@@ -121,8 +121,8 @@ const SILVER: &str = "- 2026-12-03 \u{b7} Likes SILVER";
 /// The web's `test_a_chat_keeps_the_context_its_first_turn_read`,
 /// `test_each_turn_starts_the_quiet_hour_again` and
 /// `test_after_an_hour_without_a_turn_it_reads_again`.
-#[test]
-fn what_the_bot_saves_reaches_its_open_chat_after_a_quiet_hour() {
+#[tokio::test]
+async fn what_the_bot_saves_reaches_its_open_chat_after_a_quiet_hour() {
     let desk = Desk::new();
     desk.notes(Actor::Bot, &[NIFTY]);
     desk.skill(Actor::Bot, "plan", Some("A morning plan"));
@@ -143,8 +143,8 @@ fn what_the_bot_saves_reaches_its_open_chat_after_a_quiet_hour() {
 
 /// A note that is deleted, replaced, forgotten or undone is gone from the
 /// next answer of every chat, whoever did it.
-#[test]
-fn a_note_that_is_taken_away_is_never_told_again() {
+#[tokio::test]
+async fn a_note_that_is_taken_away_is_never_told_again() {
     for actor in [Actor::Bot, Actor::Person, Actor::Undo] {
         let desk = Desk::new();
         desk.notes(Actor::Bot, &[NIFTY, BANK]);
@@ -163,8 +163,8 @@ fn a_note_that_is_taken_away_is_never_told_again() {
 }
 
 /// One line more at the same time does not keep the one that went.
-#[test]
-fn a_note_that_went_while_another_came_is_gone_too() {
+#[tokio::test]
+async fn a_note_that_went_while_another_came_is_gone_too() {
     let desk = Desk::new();
     desk.notes(Actor::Bot, &[NIFTY, BANK]);
     desk.told(1, 0);
@@ -174,8 +174,8 @@ fn a_note_that_went_while_another_came_is_gone_too() {
 
 /// The web's `test_the_trader_s_own_edit_reaches_the_open_chat_at_once`; the
 /// bot's own later save does not hide it.
-#[test]
-fn what_the_trader_adds_is_told_at_once() {
+#[tokio::test]
+async fn what_the_trader_adds_is_told_at_once() {
     for actor in [Actor::Person, Actor::Undo] {
         let desk = Desk::new();
         desk.notes(Actor::Bot, &[NIFTY]);
@@ -188,8 +188,8 @@ fn what_the_trader_adds_is_told_at_once() {
 
 /// With its list of changes cleared nobody can say who wrote a line, so what
 /// stands now is told.
-#[test]
-fn a_change_nobody_can_answer_for_is_told_at_once() {
+#[tokio::test]
+async fn a_change_nobody_can_answer_for_is_told_at_once() {
     let desk = Desk::new();
     desk.notes(Actor::Bot, &[NIFTY]);
     desk.told(1, 0);
@@ -200,8 +200,8 @@ fn a_change_nobody_can_answer_for_is_told_at_once() {
 }
 
 /// The web's `test_a_new_day_reads_again_so_notes_kept_until_yesterday_drop_out`.
-#[test]
-fn a_note_kept_until_a_day_goes_with_that_day() {
+#[tokio::test]
+async fn a_note_kept_until_a_day_goes_with_that_day() {
     let desk = Desk::new();
     let trip = "- 2026-12-01 \u{b7} Short trip \u{b7} until 2026-12-07";
     desk.notes(Actor::Bot, &[NIFTY, trip]);
@@ -216,8 +216,8 @@ fn a_note_kept_until_a_day_goes_with_that_day() {
 
 /// A learned skill that is switched off, deleted or rewritten is not told
 /// again as it was, and one the trader switches on is told at once.
-#[test]
-fn a_skill_is_told_as_the_trader_has_it_now() {
+#[tokio::test]
+async fn a_skill_is_told_as_the_trader_has_it_now() {
     let desk = Desk::new();
     for name in ["plan", "report", "review"] {
         desk.skill(Actor::Bot, name, Some("First words"));
@@ -237,8 +237,8 @@ fn a_skill_is_told_as_the_trader_has_it_now() {
 }
 
 /// A bot whose memory is taken away is told none of it from its next answer.
-#[test]
-fn a_bot_that_loses_its_memory_is_told_nothing_of_it() {
+#[tokio::test]
+async fn a_bot_that_loses_its_memory_is_told_nothing_of_it() {
     let desk = Desk::new();
     desk.notes(Actor::Bot, &[NIFTY]);
     assert!(desk.told(1, 0).contains(NIFTY));
@@ -251,8 +251,8 @@ fn a_bot_that_loses_its_memory_is_told_nothing_of_it() {
 
 /// The web's `test_each_chat_and_each_bot_hold_their_own`. A chat that is
 /// given the number of a deleted one is another chat.
-#[test]
-fn each_chat_holds_its_own() {
+#[tokio::test]
+async fn each_chat_holds_its_own() {
     let desk = Desk::new();
     desk.notes(Actor::Bot, &[NIFTY]);
     desk.told(1, 0);
@@ -266,8 +266,8 @@ fn each_chat_holds_its_own() {
 /// A sign-out forgets what the chats were told, and lines read across it
 /// answer their own question and are not kept (the web's
 /// `test_a_release_from_another_thread_mid_read_is_not_lost`).
-#[test]
-fn lines_read_across_a_clear_are_not_kept() {
+#[tokio::test]
+async fn lines_read_across_a_clear_are_not_kept() {
     let desk = Desk::new();
     desk.notes(Actor::Bot, &[NIFTY]);
     desk.told(1, 0);
@@ -285,8 +285,8 @@ fn lines_read_across_a_clear_are_not_kept() {
 }
 
 /// It holds no more chats than it says.
-#[test]
-fn the_chats_held_are_bounded() {
+#[tokio::test]
+async fn the_chats_held_are_bounded() {
     let desk = Desk::new();
     desk.notes(Actor::Bot, &[NIFTY]);
     for chat in 0..(MAX_CHATS as i64 + 20) {

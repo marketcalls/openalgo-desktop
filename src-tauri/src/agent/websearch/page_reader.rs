@@ -429,7 +429,7 @@ mod tests {
     #[test]
     fn a_page_that_unpacks_to_a_great_deal_is_cut() {
         let packed = gzip(&vec![b'x'; MAX_BYTES * 20]);
-        assert!(packed.len() < MAX_BYTES / 10);
+        assert!(packed.len() < MAX_BYTES, "what is sent is within the limit");
         let (text, cut) = read(&packed, "text/plain", "gzip");
         assert_eq!((text.len(), cut), (MAX_BYTES, true));
     }
