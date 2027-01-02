@@ -15,6 +15,7 @@ pub mod store;
 use crate::agent::bots;
 use crate::agent::chat::{self, Caller};
 use crate::agent::contract::tool::Surface;
+use crate::agent::engines::{pins, rows};
 use crate::agent::follow_ups;
 use crate::agent::inbox;
 use crate::agent::models;
@@ -276,16 +277,24 @@ pub async fn get(
     if was_running && !running {
         read = read_one(app, user, id, through).await?;
     }
-    let (conv, messages, waiting) = read;
+    let mut data = shown(&read.conv, running);
+    data["engine_kind"] = json!(read.engine);
     Ok(json!({
         "status": "success",
-        "data": shown(&conv, running),
-        "messages": messages.iter().map(store::Message::to_json).collect::<Vec<_>>(),
-        "open_requests": waiting,
+        "data": data,
+        "messages": read.messages.iter().map(store::Message::to_json).collect::<Vec<_>>(),
+        "open_requests": read.waiting,
     }))
 }
 
-type Read = (store::Conversation, Vec<store::Message>, Vec<Value>);
+/// One conversation as it is opened.
+struct Read {
+    conv: store::Conversation,
+    /// The AI engine it runs on.
+    engine: Option<String>,
+    messages: Vec<store::Message>,
+    waiting: Vec<Value>,
+}
 
 async fn read_one(
     app: &Arc<AppState>,
@@ -306,16 +315,32 @@ async fn read_one(
         let messages = store::list_messages(&conn, id, rows)?;
         let waiting = inbox::store::waiting_in(&conn, id, now)?;
         let waiting = waiting.iter().map(inbox::store::Item::to_json).collect();
-        Ok(Some((conv, messages, waiting)))
+        Ok(Some(Read {
+            conv,
+            engine: pins::of(&conn, id)?.map(|pin| pin.kind),
+            messages,
+            waiting,
+        }))
     })
     .await
     .map_err(failed("Could not read the conversation"))?
     .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))
 }
 
+/// The model of a chat's bot, if it has one of its own.
+fn bot_model(
+    conn: &rusqlite::Connection,
+    bot: Option<i64>,
+    user: &str,
+) -> crate::error::Result<Option<models::store::ModelRow>> {
+    let model = bots::store::get(conn, bot, user)?.and_then(|bot| bot.model_id);
+    model.map_or(Ok(None), |id| models::store::get(conn, id))
+}
+
 /// `PUT /agent/api/conversations/{id}/model` `{model_id}`: move a chat to
 /// another model, or with null back to its bot's. The next question runs
-/// on it; an answer being written is not touched.
+/// on it; an answer being written is not touched. A chat that runs on an AI
+/// engine stays on it, and one that does not takes none.
 pub async fn set_model(
     app: &Arc<AppState>,
     user: &str,
@@ -332,12 +357,21 @@ pub async fn set_model(
     let moved = app
         .blocking(move |ctx| {
             let conn = ctx.sqlite.conn()?;
-            if store::get_conversation(&conn, id, &user)?.is_none() {
+            let Some(conv) = store::get_conversation(&conn, id, &user)? else {
                 return Ok(Err(Refusal::new(404, NOT_FOUND, None)));
+            };
+            let named = match model_id {
+                Some(model) => models::store::get(&conn, model)?.filter(|m| m.enabled),
+                None => bot_model(&conn, conv.bot_id, &user)?,
+            };
+            if model_id.is_some() && named.is_none() {
+                return Ok(Err(Refusal::bad_request("model_id names no enabled model")));
             }
-            if let Some(model) = model_id {
-                if !models::store::get(&conn, model)?.is_some_and(|m| m.enabled) {
-                    return Ok(Err(Refusal::bad_request("model_id names no enabled model")));
+            if let Some(model) = named {
+                let engine = rows::of(&model.provider_kind, &model.model_name);
+                let wanted = engine.map(|(engine, _)| engine.kind);
+                if let Some(why) = pins::refusal(&conn, id, wanted)? {
+                    return Ok(Err(Refusal::new(409, why, None)));
                 }
             }
             store::set_model(&conn, id, &user, model_id)

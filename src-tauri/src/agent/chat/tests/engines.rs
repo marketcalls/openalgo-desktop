@@ -322,6 +322,32 @@ async fn a_chat_keeps_its_kind_of_model() {
     };
     let (s, _, raw) = to(Some(on_engine), API_MODEL).await;
     assert_eq!(s, StatusCode::CONFLICT, "{raw}");
+    let there = format!("/agent/api/conversations/{on_engine}");
+    let (_, chat) = e.h.json("GET", &there, None).await;
+    assert_eq!(chat["data"]["engine_kind"], "claude_code");
+    let api = {
+        let new = models::NewModel {
+            provider_kind: "openai".into(),
+            model_name: "gpt-5.4".into(),
+            display_name: "An API model".into(),
+            enabled: Some(true),
+            ..models::NewModel::default()
+        };
+        let conn = e.h.ctx().sqlite.conn().unwrap();
+        models::create(&conn, &new, e.h.ctx().now()).unwrap().id
+    };
+    let move_to = |chat: i64, model: Value| {
+        let path = format!("/agent/api/conversations/{chat}/model");
+        let body = json!({ "model_id": model });
+        let h = &e.h;
+        async move { h.json("PUT", &path, Some(body)).await }
+    };
+    let (s, v) = move_to(on_engine, json!(api)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let why = "This conversation runs on Claude Code. Start a new conversation to use API models.";
+    assert_eq!(v["message"], why);
+    let (s, v) = move_to(on_engine, json!(e.model)).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
 
     e.h.fake.push(Reply::Text(vec!["Hi."]));
     let (s, f, raw) = to(None, API_MODEL).await;
@@ -330,6 +356,11 @@ async fn a_chat_keeps_its_kind_of_model() {
     let on_api = f[0]["conversation_id"].as_i64().unwrap();
     let (s, _, raw) = to(Some(on_api), e.model).await;
     assert_eq!(s, StatusCode::CONFLICT, "{raw}");
+    let (s, v) = move_to(on_api, json!(e.model)).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{v}");
+    let there = format!("/agent/api/conversations/{on_api}");
+    let (_, chat) = e.h.json("GET", &there, None).await;
+    assert_eq!(chat["data"]["engine_kind"], Value::Null);
     assert_eq!(e.questions().len(), 1);
 }
 
