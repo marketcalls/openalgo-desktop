@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 pub(crate) struct Desk {
     pub fake: Fake,
-    _root: tempfile::TempDir,
+    home: tempfile::TempDir,
 }
 
 /// Everything the program does: what it is asked beside answering, and
@@ -39,7 +39,23 @@ impl Desk {
         let path = fake.path.to_str().unwrap();
         let conn = app.sqlite.conn().unwrap();
         store::give_path(&conn, SPEC.kind, Some(path), app.now()).unwrap();
-        Self { fake, _root: root }
+        Self { fake, home: root }
+    }
+
+    /// Put it where its maker installs it, too: the first place looked in
+    /// once the trader gives no path.
+    pub fn is_installed(&self) -> std::path::PathBuf {
+        let folder = self.home.path().join(".local").join("bin");
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join(self.fake.path.file_name().unwrap());
+        std::fs::copy(&self.fake.path, &program).unwrap();
+        let plan = |program: &std::path::Path| {
+            let mut file = program.as_os_str().to_owned();
+            file.push(".plan");
+            file
+        };
+        std::fs::copy(plan(&self.fake.path), plan(&program)).unwrap();
+        program
     }
 
     /// How it answers from now on.

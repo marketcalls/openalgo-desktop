@@ -32,7 +32,7 @@ async fn a_look_is_kept_until_it_is_forgotten() {
     engines.known.forget();
     assert!(engines.known.of(SPEC.kind).is_none());
     // What the program of an earlier look said is not put on a later one.
-    engines.known.signed(SPEC.kind, &look, &SignIn::Out);
+    engines.known.seen(SPEC.kind, &look, &SignIn::Out, None);
     assert!(engines.known.of(SPEC.kind).is_none());
 }
 

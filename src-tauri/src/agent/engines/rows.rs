@@ -116,6 +116,22 @@ pub fn offered(_: &AppState, _: &Connection) -> crate::error::Result<Vec<&'stati
     Ok(Vec::new())
 }
 
+fn row_of(conn: &Connection, name: &str) -> crate::error::Result<Option<i64>> {
+    let sql = "SELECT id FROM ag_provider_model WHERE provider_kind = ?1 AND model_name = ?2";
+    let found = conn.query_row(sql, params![KIND, name], |r| r.get(0));
+    Ok(found.optional()?)
+}
+
+/// Whether one of an engine's models is among the trader's.
+#[cfg(feature = "desktop")]
+pub fn is_added(
+    conn: &Connection,
+    engine: &About,
+    model: Option<&str>,
+) -> crate::error::Result<bool> {
+    Ok(row_of(conn, &engine.row_name(model))?.is_some())
+}
+
 /// The row of one of an engine's models, added when there is none. The
 /// caller has made sure that the engine is ready, which is a row's test.
 /// Inside the caller's transaction.
@@ -132,15 +148,7 @@ pub fn add(
         ));
     };
     let name = engine.row_name(model);
-    let found: Option<i64> = conn
-        .query_row(
-            "SELECT id FROM ag_provider_model WHERE provider_kind = ?1 AND model_name = ?2",
-            params![KIND, name],
-            |r| r.get(0),
-        )
-        .optional()
-        .map_err(unread)?;
-    let id = match found {
+    let id = match row_of(conn, &name).map_err(unread)? {
         Some(id) => id,
         None => {
             let new = NewModel {

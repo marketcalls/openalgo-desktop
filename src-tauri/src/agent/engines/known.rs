@@ -3,6 +3,7 @@
 //! each program, so what was found is kept until the page asks again, the
 //! trader gives another path, or a question finds the program changed.
 
+use super::approved;
 use super::managed;
 use super::programs::env::Surroundings;
 use super::programs::find::{search_path, Around, Found, SearchPath};
@@ -22,6 +23,8 @@ const SIGN_IN_SECONDS: u64 = 8;
 pub struct Look {
     pub found: Found,
     pub sign_in: SignIn,
+    /// What a passed test would hold for, of a program that is signed in.
+    pub fingerprint: Option<String>,
     /// Why an administrator's rules keep it from being offered.
     pub managed: Option<String>,
     /// The folders it was looked for in, and is started with.
@@ -109,9 +112,16 @@ impl Known {
                 Found::Ready(program) => sign_in(&around, spec, &program.starts).await,
                 _ => SignIn::Unknown,
             };
+            let fingerprint = match (&found, &sign_in) {
+                (Found::Ready(program), SignIn::In(_)) => {
+                    approved::of(spec, program, &sign_in).await.ok()
+                }
+                _ => None,
+            };
             let look = Look {
                 found,
                 sign_in,
+                fingerprint,
                 managed,
                 path: path.clone(),
                 at: now,
@@ -130,12 +140,13 @@ impl Known {
         self.looks.lock().of.values().map(|look| look.at).max()
     }
 
-    /// Keep what the program of `look` said of its sign-in just now.
-    pub fn signed(&self, kind: &str, look: &Look, sign_in: &SignIn) {
+    /// Keep what the program of `look` is, and said of its sign-in, just now.
+    pub fn seen(&self, kind: &str, look: &Look, sign_in: &SignIn, fingerprint: Option<&str>) {
         let mut looks = self.looks.lock();
         let kept = looks.of.get_mut(kind).filter(|kept| kept.at == look.at);
         if let Some(kept) = kept {
             kept.sign_in = sign_in.clone();
+            kept.fingerprint = fingerprint.map(str::to_string);
         }
     }
 

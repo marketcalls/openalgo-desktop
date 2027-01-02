@@ -19,6 +19,7 @@
 //! - `rows`: an engine's models among the trader's.
 //! - `turn`: a chat's turn on an engine (`agent::run::engine` reads its
 //!   answer); `pins`: what a chat runs on.
+//! - `page`: the Engines page.
 //! - `owner`: [`Engines`], what the app holds of all this.
 //!
 //! Engines run in the desktop app only. The server build has the words for
@@ -39,6 +40,7 @@ mod known;
 mod managed;
 #[cfg(feature = "desktop")]
 mod owner;
+pub mod page;
 pub mod pins;
 #[cfg(feature = "desktop")]
 pub mod programs;

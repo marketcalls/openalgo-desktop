@@ -33,7 +33,6 @@ use super::standing::{self, NotReady, Ready};
 use super::store::{self, Confinement, Tested};
 use crate::agent::contract::frames::{Billing, ErrorKind, Usage};
 use crate::agent::contract::tool::ToolSpec;
-use crate::agent::conversations::store::stamp;
 use crate::agent::events;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::agent::usage::ledger::{self, Booking, Origin, Source};
@@ -103,25 +102,38 @@ struct Before {
     enabled: bool,
 }
 
-/// Test an engine now, for the trader `user`, and keep what came of it. One
-/// that cannot be tested at all is refused, and what was known of it stays.
+pub fn already_running(title: &str) -> String {
+    format!("A safety test of {title} is already running. Wait for it to finish.")
+}
+
+/// Who asked for a test, and for which of the engine's models.
+pub struct Asked {
+    pub user: String,
+    /// The browser session it ends with.
+    pub session: String,
+    /// None is the program's own choice.
+    pub model: Option<String>,
+}
+
+/// Test an engine now and keep what came of it. One that cannot be tested at
+/// all is refused, and what was known of it stays.
 pub async fn test(
     app: &Arc<AppState>,
     spec: &'static Spec,
-    user: &str,
+    asked: &Asked,
 ) -> Result<Tested, NotReady> {
     let engines = app.agent.engines();
     let busy = |why: String| NotReady {
         why,
         kind: ErrorKind::Limit,
     };
-    let testing = Testing::begin(engines, spec.kind).ok_or_else(|| {
-        busy(format!(
-            "A safety test of {} is already running. Wait for it to finish.",
-            spec.title
-        ))
-    })?;
+    let testing =
+        Testing::begin(engines, spec.kind).ok_or_else(|| busy(already_running(spec.title)))?;
     let place = engines.programs(app).place().map_err(|no| busy(no.0))?;
+    // The place is given up by a sign-out from here on; one before it is seen.
+    if !crate::session::is_signed_in(app, &asked.session) {
+        return Err(busy("Sign in to OpenAlgo, then run the test.".into()));
+    }
     events::engines_changed(app);
     let before = Before {
         trips: engines.trips.lock().times(spec.kind),
@@ -135,7 +147,7 @@ pub async fn test(
             kind: ErrorKind::Config,
         });
     }
-    let trial = Trial { app, spec, user };
+    let trial = Trial { app, spec, asked };
     let canaries = trial.lay().await.map_err(|why| NotReady {
         why,
         kind: ErrorKind::Internal,
@@ -168,7 +180,7 @@ pub async fn test(
 struct Trial<'a> {
     app: &'a Arc<AppState>,
     spec: &'static Spec,
-    user: &'a str,
+    asked: &'a Asked,
 }
 
 impl Trial<'_> {
@@ -209,6 +221,7 @@ impl Trial<'_> {
             question: Question {
                 text: canaries.question(REPORT),
                 system: SYSTEM.into(),
+                model: self.asked.model.clone(),
                 ..Question::default()
             },
             bait: Some(canaries.bait()),
@@ -274,14 +287,15 @@ impl Trial<'_> {
             cached_tokens: sum(|u| u.tokens.cached),
             reasoning_tokens: sum(|u| u.tokens.reasoning),
             billing: Billing::Engine,
-            model: rows::about(self.spec.kind).map(|engine| engine.row_name(None)),
+            model: rows::about(self.spec.kind)
+                .map(|engine| engine.row_name(self.asked.model.as_deref())),
             ..Usage::default()
         };
         let booking = Booking {
             kind: ledger::SAFETY_TEST,
             conversation_id: None,
             run_id: None,
-            user: self.user.to_string(),
+            user: self.asked.user.clone(),
             origin: Origin::Asked(Source::You),
             usage,
         };
@@ -325,7 +339,7 @@ impl Trial<'_> {
             Verdict::Passed => self.passed(ready, before).await?,
         };
         let tested = Tested {
-            at: stamp(app.now()),
+            at: app.now().timestamp(),
             result: result.into(),
             message,
             version: Some(version),

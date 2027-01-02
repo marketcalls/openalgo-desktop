@@ -38,7 +38,7 @@ fn a_path_and_a_test_are_kept_beside_it() {
     let conn = open();
     give_path(&conn, "claude_code", Some("/opt/claude"), now()).unwrap();
     let test = Tested {
-        at: stamp(now()),
+        at: now().timestamp(),
         result: "inconclusive".into(),
         message: "It took too long.".into(),
         version: Some("2.1.300".into()),

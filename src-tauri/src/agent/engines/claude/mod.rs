@@ -63,6 +63,8 @@ pub static SPEC: Spec = Spec {
         files: MANAGED,
         policies: &[("ClaudeCode", "Settings")],
     },
+    install: "npm install -g @anthropic-ai/claude-code",
+    about: "https://claude.com/claude-code",
 };
 
 /// Where its documentation tells administrators to put its settings.

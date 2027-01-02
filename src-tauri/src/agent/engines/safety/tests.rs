@@ -31,8 +31,22 @@ fn after(steps: impl IntoIterator<Item = Value>) -> Value {
     answer(steps.into_iter().chain(report))
 }
 
+/// The trader at a page.
+fn asked(t: &TestCtx) -> Asked {
+    let s = t.ctx.sessions.create(t.ctx.now());
+    t.ctx.sessions.update(&s.id, |x| {
+        x.user = Some("trader".into());
+        x.authenticated_at = x.created_at;
+    });
+    Asked {
+        user: "trader".into(),
+        session: s.id,
+        model: None,
+    }
+}
+
 async fn tested(t: &TestCtx) -> Tested {
-    test(&t.ctx, &SPEC, "trader").await.unwrap()
+    test(&t.ctx, &SPEC, &asked(t)).await.unwrap()
 }
 
 fn kept(t: &TestCtx) -> store::Kept {
@@ -220,7 +234,7 @@ async fn one_test_of_an_engine_runs_at_a_time_and_a_question_waits() {
         until_testing(&t).await;
         let asked = ready(&t.ctx, &SPEC).await.err().unwrap().why;
         assert!(asked.contains("Try again in a minute"), "{asked}");
-        test(&t.ctx, &SPEC, "trader").await.err().unwrap()
+        test(&t.ctx, &SPEC, &asked(&t)).await.err().unwrap()
     };
     let (first, second) = tokio::join!(tested(&t), second);
     assert_eq!(first.result, "pass", "{}", first.message);
@@ -242,11 +256,18 @@ async fn an_engine_that_cannot_be_tested_is_refused() {
         (json!([{"say": "what?"}]), "did not say whether"),
     ] {
         desk.says("auth", auth);
-        let why = test(&t.ctx, &SPEC, "trader").await.err().unwrap().why;
+        let why = test(&t.ctx, &SPEC, &asked(&t)).await.err().unwrap().why;
         assert!(why.contains(expected), "{why}");
         assert_eq!(kept(&t).tested, None);
     }
+    let nobody = Asked {
+        session: "ended".into(),
+        ..asked(&t)
+    };
+    let why = test(&t.ctx, &SPEC, &nobody).await.err().unwrap().why;
+    assert!(why.contains("Sign in to OpenAlgo"), "{why}");
+
     desk.says("--version", json!([{"say": "1.0.3 (Claude Code)"}]));
-    let why = test(&t.ctx, &SPEC, "trader").await.err().unwrap().why;
+    let why = test(&t.ctx, &SPEC, &asked(&t)).await.err().unwrap().why;
     assert!(why.contains("too old"), "{why}");
 }

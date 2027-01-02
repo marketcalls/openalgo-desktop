@@ -74,6 +74,10 @@ pub struct Spec {
     /// How it is asked whether it is signed in.
     pub asks: Asks,
     pub managed: Managed,
+    /// What installs it, for the trader to type: OpenAlgo runs no installer.
+    pub install: &'static str,
+    /// Its maker's page.
+    pub about: &'static str,
 }
 
 #[cfg(test)]

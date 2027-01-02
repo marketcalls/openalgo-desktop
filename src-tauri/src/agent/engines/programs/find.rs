@@ -66,7 +66,7 @@ const SECRET_NAMES: &[&str] = &[
 
 /// The folders programs are looked for in, which is also the `PATH` every
 /// one of them gets.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SearchPath(pub Vec<PathBuf>);
 
 impl SearchPath {

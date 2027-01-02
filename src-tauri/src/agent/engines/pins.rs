@@ -27,7 +27,7 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             confinement_reason TEXT,
             confined_fingerprint TEXT,
             confined_at TEXT,
-            tested_at TEXT,
+            tested_at INTEGER,
             test_result TEXT,
             test_message TEXT,
             test_version TEXT,

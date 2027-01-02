@@ -59,6 +59,12 @@ async fn every_config_route_is_the_webs_and_needs_the_trader() {
         "PUT /agent/api/settings",
         "GET /agent/api/kill-switch",
         "PUT /agent/api/kill-switch",
+        "GET /agent/api/engines",
+        "POST /agent/api/engines/refresh",
+        "PUT /agent/api/engines/{kind}",
+        "POST /agent/api/engines/{kind}/test",
+        "POST /agent/api/engines/{kind}/set-up",
+        "POST /agent/api/engines/{kind}/models",
     ] {
         assert!(agent.iter().any(|r| r == route), "{} is not routed", route);
     }
@@ -68,6 +74,7 @@ async fn every_config_route_is_the_webs_and_needs_the_trader() {
         "/agent/api/models",
         "/agent/api/model-catalog",
         "/agent/api/settings",
+        "/agent/api/engines",
     ] {
         let (s, v) = h.json(get(path)).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED, "{}", path);
@@ -486,4 +493,40 @@ async fn a_credential_test_reaches_the_provider_once_and_records_the_result() {
         v["message"],
         "Rate limit exceeded. Please slow down your requests."
     );
+}
+
+/// A page reads the engines, and a write of one that is not there says so. No
+/// test here has an engine: none of the computer it runs on is looked for.
+#[tokio::test]
+async fn the_engines_answer_the_page() {
+    let (h, c, t) = harness();
+    let (s, v) = h
+        .json(call(Method::GET, "/agent/api/engines", None, &c, &t))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(v["status"], "success");
+    assert_eq!(v["data"]["engines"], json!([]));
+    assert_eq!(v["data"]["refreshing"], false);
+    for (method, path) in [
+        (Method::PUT, "/agent/api/engines/claude_code"),
+        (Method::POST, "/agent/api/engines/claude_code/test"),
+        (Method::POST, "/agent/api/engines/claude_code/set-up"),
+        (Method::POST, "/agent/api/engines/claude_code/models"),
+    ] {
+        let (s, v) = h.json(call(method, path, Some(json!({})), &c, &t)).await;
+        let (status, message) = match cfg!(feature = "desktop") {
+            true => (StatusCode::NOT_FOUND, "Unknown engine."),
+            false => (StatusCode::BAD_REQUEST, crate::agent::engines::DESKTOP_ONLY),
+        };
+        assert_eq!((s, &v["message"]), (status, &json!(message)), "{path}");
+    }
+    let again = call(
+        Method::POST,
+        "/agent/api/engines/refresh",
+        Some(json!({})),
+        &c,
+        &t,
+    );
+    let (s, _) = h.json(again).await;
+    assert_eq!(s.is_success(), cfg!(feature = "desktop"));
 }

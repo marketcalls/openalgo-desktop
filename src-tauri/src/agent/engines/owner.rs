@@ -8,8 +8,10 @@ use super::spec::Spec;
 use super::store;
 use crate::state::AppState;
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
+use tokio_util::task::AbortOnDropHandle;
 
 /// What the engines are started in: this app's own, or a test's.
 pub(super) struct Setting {
@@ -28,7 +30,9 @@ impl Setting {
         Self {
             programs: Arc::new(Programs::new(own, root)),
             here,
-            specs: super::ALL,
+            // A test that brings no engine of its own never looks for the
+            // ones of the computer it runs on.
+            specs: if cfg!(test) { &[] } else { super::ALL },
         }
     }
 }
@@ -87,6 +91,13 @@ pub struct Engines {
     pub(super) trips: parking_lot::Mutex<Trips>,
     /// Engines whose safety test runs now.
     pub(super) testing: Arc<parking_lot::Mutex<HashSet<&'static str>>>,
+    /// The page's look and its safety tests, one of each engine.
+    looking: parking_lot::Mutex<Option<AbortOnDropHandle<()>>>,
+    tests: parking_lot::Mutex<HashMap<&'static str, AbortOnDropHandle<()>>>,
+}
+
+fn runs(task: Option<&AbortOnDropHandle<()>>) -> bool {
+    task.is_some_and(|task| !task.is_finished())
 }
 
 impl Engines {
@@ -139,8 +150,37 @@ impl Engines {
         Ok(self.known.of(spec.kind))
     }
 
-    /// End every engine's program now.
+    /// Look for the page, unless a look for it is under way: then it gets
+    /// what that one finds.
+    pub(super) fn begin_look(&self, look: impl Future<Output = ()> + Send + 'static) {
+        let mut looking = self.looking.lock();
+        if !runs(looking.as_ref()) {
+            *looking = Some(AbortOnDropHandle::new(tokio::spawn(look)));
+        }
+    }
+
+    pub(super) fn is_looking(&self) -> bool {
+        runs(self.looking.lock().as_ref()) || self.known.is_looking()
+    }
+
+    /// Test an engine for the page; false while it is being tested.
+    pub(super) fn begin_test(
+        &self,
+        kind: &'static str,
+        test: impl Future<Output = ()> + Send + 'static,
+    ) -> bool {
+        let mut tests = self.tests.lock();
+        let free = !runs(tests.get(kind));
+        if free {
+            tests.insert(kind, AbortOnDropHandle::new(tokio::spawn(test)));
+        }
+        free
+    }
+
+    /// End every engine's program now, and what the page began.
     pub fn stop_all(&self) {
+        *self.looking.lock() = None;
+        self.tests.lock().clear();
         if let Some(setting) = self.setting.get() {
             setting.programs.end_all();
         }

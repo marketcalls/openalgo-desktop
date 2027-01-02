@@ -37,7 +37,8 @@ impl Confinement {
 /// How a safety test ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tested {
-    pub at: String,
+    /// In seconds since 1970.
+    pub at: i64,
     /// `pass`, `fail` or `inconclusive`.
     pub result: String,
     pub message: String,
@@ -62,7 +63,7 @@ pub fn read(conn: &Connection, kind: &str) -> Result<Kept> {
                   tested_at, test_result, test_message, test_version
                FROM ag_engine WHERE kind = ?1";
     let of = |r: &rusqlite::Row<'_>| {
-        let (at, result): (Option<String>, Option<String>) = (r.get(5)?, r.get(6)?);
+        let (at, result): (Option<i64>, Option<String>) = (r.get(5)?, r.get(6)?);
         let tested = match at.zip(result) {
             None => None,
             Some((at, result)) => Some(Tested {

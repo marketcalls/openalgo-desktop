@@ -35,6 +35,8 @@ pub(crate) static SPEC: Spec = Spec {
         files: &["fake-administrator"],
         policies: &[],
     },
+    install: "install fake-cli",
+    about: "https://example.com",
 };
 pub(crate) static SPECS: &[&Spec] = &[&SPEC];
 

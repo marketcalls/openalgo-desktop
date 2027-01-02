@@ -14,8 +14,15 @@ use std::io::{self, Read};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+/// [`fingerprint`] off the runtime.
+pub async fn of(spec: &'static Spec, program: &Program, sign_in: &SignIn) -> io::Result<String> {
+    let (program, sign_in) = (program.clone(), sign_in.clone());
+    let read = tokio::task::spawn_blocking(move || fingerprint(spec, &program, &sign_in));
+    read.await.unwrap_or_else(|e| Err(io::Error::other(e)))
+}
+
 /// Reads the program's files whole, so it takes up to a second. Blocks.
-pub fn fingerprint(spec: &Spec, program: &Program, sign_in: &SignIn) -> io::Result<String> {
+fn fingerprint(spec: &Spec, program: &Program, sign_in: &SignIn) -> io::Result<String> {
     let files: io::Result<Vec<String>> = program.starts.iter().map(|file| of_file(file)).collect();
     let all = json!([
         files?,

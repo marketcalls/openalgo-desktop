@@ -8,7 +8,7 @@
 //! its summary and fresh start ([`long_chats`]), the configuration routes
 //! ([`config`]: status, catalogue, models, settings), the ChatGPT plan
 //! ([`chatgpt`]), web search ([`websearch`]), the voice routes ([`voice`]),
-//! the connectors ([`external`]) and signing in to one
+//! the AI engines ([`engines`]), the connectors ([`external`]) and signing in to one
 //! ([`connector_sign_in`]), what the answers used ([`usage`]), the Agent as a
 //! file ([`transfer`]), and two desktop additions: the audit trail's read route
 //! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
@@ -38,6 +38,7 @@ pub mod check_backs;
 pub mod config;
 pub mod connector_sign_in;
 pub mod conversations;
+pub mod engines;
 pub mod external;
 pub mod follow_ups;
 pub mod inbox;
@@ -94,6 +95,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(chatgpt::table());
     routes.extend(websearch::table());
     routes.extend(voice::table());
+    routes.extend(engines::table());
     routes.extend(external::table());
     routes.extend(connector_sign_in::table());
     routes.extend(usage::table());

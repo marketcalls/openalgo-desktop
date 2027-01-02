@@ -81,7 +81,7 @@ pub fn sign_in_unsaid(title: &str) -> String {
     format!("{title} did not say whether it is signed in. Try again in a minute.")
 }
 
-fn being_tested(title: &str) -> String {
+pub fn being_tested(title: &str) -> String {
     format!("OpenAlgo is running {title}'s safety check. Try again in a minute.")
 }
 
@@ -149,14 +149,14 @@ pub async fn found(app: &Arc<AppState>, spec: &'static Spec) -> Result<(Ready, S
         path: &look.path,
     };
     let sign_in = known::sign_in(&around, spec, &program.starts).await;
-    engines.known.signed(spec.kind, &look, &sign_in);
     if sign_in == SignIn::Out {
+        engines.known.seen(spec.kind, &look, &sign_in, None);
         let (why, kind) = Failure::SignedOut.told(spec.title, &command(spec, spec.sign_in));
         return Err(NotReady { why, kind });
     }
-    let (of, state) = (program.clone(), sign_in.clone());
-    let read = tokio::task::spawn_blocking(move || approved::fingerprint(spec, &of, &state));
-    let read = read.await.unwrap_or_else(|e| Err(std::io::Error::other(e)));
+    let read = approved::of(spec, &program, &sign_in).await;
+    let known = read.as_deref().ok().filter(|_| sign_in != SignIn::Unknown);
+    engines.known.seen(spec.kind, &look, &sign_in, known);
     let fingerprint = read.map_err(|e| {
         tracing::warn!("The program of {} could not be read: {}", spec.title, e);
         NotReady::config(format!(
