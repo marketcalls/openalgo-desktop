@@ -262,6 +262,12 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-233 | `src-tauri/src/agent/bots/lasting.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-300 | `src-tauri/src/agent/mcp/apps.rs`, `src-tauri/src/agent/mcp/listing.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 | FR-AI-301 | `src-tauri/src/agent/tools/mcp/call.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-302 | `src-tauri/src/agent/tools/mcp/page.rs`, `src/components/agent/mcpApps/McpAppCard.tsx` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-303 | `src-tauri/src/agent/apps/policy.rs`, `src-tauri/src/agent/apps/serving.rs`, `src-tauri/src/commands/frames.rs`, `src/lib/agent/mcpApps/appWindow.ts` | [agent](../bdd/agent.feature) | 4 of 4 |
+| FR-AI-304 | `src-tauri/src/agent/apps/requests.rs`, `src-tauri/src/agent/apps/approvals.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-305 | `src/components/agent/mcpApps/McpAppCard.tsx`, `src/lib/agent/mcpApps/network.ts` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-306 | `src-tauri/src/agent/apps/reach.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-307 | `src-tauri/src/agent/apps/store.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 
