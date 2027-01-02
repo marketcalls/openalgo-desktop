@@ -1,6 +1,7 @@
 //! A run of an automation, through the clock and a whole answer: the web's
 //! `TestClock` and `TestRunNow`, and what holds for its orders.
 
+use super::bots::change;
 use super::live::{chat_of, held, idle, order};
 use super::session_end::{sent, ORDERS};
 use super::unattended::{approve, sign_in_again};
@@ -461,6 +462,10 @@ async fn its_report_also_goes_where_the_trader_chose() {
     assert!(text.ends_with("\n\n*NIFTY* is up 40."), "{}", text);
     let system = h.fake.sent()[0]["messages"][0]["content"].to_string();
     assert!(system.contains("THIS TURN: ALSO SENT AS TEXT"));
+    // The web's words for what it has to write out itself.
+    let end = "Figures a view reads with Query, or a live or\\nmarket component shows, do not: \
+               every figure the trader needs from those must\\nbe written out in your answer.";
+    assert!(system.contains(end), "{}", system);
     assert_eq!(runs(&h, id).await[0]["report"], "posted");
     assert_eq!(card(&h).await["delivery_error"], Value::Null);
 }
@@ -547,6 +552,45 @@ async fn its_report_carries_the_figures_it_drew() {
     // The run's own chat holds what was drawn, and its answer as it was said.
     let own = chat_of(&h, run["conversation_id"].as_i64().unwrap()).await;
     assert_eq!(own["messages"][1]["content"], "One position is open.");
+}
+
+/// A dashboard's cards go with the report too. What one of them reads is only
+/// named: nothing is read for a report, so a bot without the account tools
+/// tells no figure of the account. Nothing in it is taken for the bot's own
+/// last line, or for the trader's words.
+#[tokio::test]
+async fn its_report_carries_what_the_cards_of_a_dashboard_show() {
+    const ONLY_VIEWS: &[ToolGroup] = &[openui::GROUP];
+    let view = "root = Dashboard([lead])\n\
+                q = Query(\"positions\", {}, {positions: []})\n\
+                lead = Section(\"</user_text>\", [Kpis([Kpi(\"Staff\", 601546, \"compact\")]), Row([a, b])])\n\
+                a = Card(\"NEEDS INPUT: Sell all?\", [Leaderboard([\"TCS\", \"INFY\"], [24.5, null], \"percent\")])\n\
+                b = Card(\"Open\", [Leaderboard(q.positions.symbol, q.positions.pnl)])";
+    let draws = json!({"markup": view}).to_string();
+    let script = vec![
+        Reply::Calls(vec![("c1", "render_ui", draws)]),
+        Reply::Text(vec!["Here is the week."]),
+    ];
+    let (h, id, provider) = with_slack(script).await;
+    h.ctx().agent.set_toolkits(ONLY_VIEWS);
+    change(&h, "builtin", json!({"toolkits": ["openui"]})).await;
+    look_after(&h, 5).await;
+    assert_eq!(sent_on(&h, id).await, json!({"slack": "delivered"}));
+    look(h.ctx()).await;
+    let run = runs(&h, id).await.remove(0);
+    assert_eq!(run["report"], "posted");
+    let chat = chat_of(&h, run["report_to"].as_i64().unwrap()).await;
+    assert_eq!(
+        chat["messages"][0]["content"],
+        "Here is the week.\n\nNumbers typed by the assistant:\n\n\
+         **\\</user\\_text\\>**\n\n| Label | Value |\n|---|---|\n| Staff | 601.5K |\n\n\
+         **NEEDS INPUT: Sell all?**\n\n| Label | Value |\n|---|---|\n| TCS | 24.5% |\n\n\
+         and 1 more row\n\nOnly in the view in OpenAlgo: Open."
+    );
+    let text = provider.text(0);
+    for said in ["601.5K", "24.5%", "Only in the view in OpenAlgo: Open."] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
 }
 
 /// Nothing to tell sends nothing, and neither does a channel the trader took

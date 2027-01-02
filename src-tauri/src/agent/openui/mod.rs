@@ -12,20 +12,20 @@
 //! limit is refused, never walked on. The browser, which does run it, holds
 //! the same limit on what it makes (`vite/viewLanguage.ts`).
 
-mod budget;
+pub(super) mod budget;
 mod check;
 mod connectors;
-mod constant;
+pub(super) mod constant;
 mod dashboard;
 mod figure_text;
 mod figures;
 mod labels;
 mod lex;
-mod library;
-mod names;
-mod parse;
+pub(super) mod library;
+pub(super) mod names;
+pub(super) mod parse;
 mod reader;
-mod tree;
+pub(super) mod tree;
 pub mod web_pages;
 pub mod written;
 

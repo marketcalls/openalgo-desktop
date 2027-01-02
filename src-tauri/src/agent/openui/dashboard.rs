@@ -10,8 +10,8 @@
 use super::budget::{Budget, TooLarge};
 use super::check::{listed_calls, refuse, WEB_SOURCES};
 use super::constant::{constant, scalar, Constant};
-use super::figures::{argument, Figures, Refusal};
-use super::library::{Library, Parameter};
+use super::figures::{Figures, Refusal};
+use super::library::{argument, Library, Parameter};
 use super::names::{resolved, without_loops};
 use super::parse::{Program, Statements};
 use super::tree::{identity, Node, N};
@@ -45,7 +45,7 @@ pub(super) fn check(program: &Program, library: &Library, budget: &Budget) -> Ch
         return Err(refused);
     }
     for (_, _, call) in program.calls() {
-        let args = figures.arguments(call);
+        let args = library.arguments(call);
         match &*call.name {
             "Column" => check_column(&figures, &args)?,
             "TimeSeries" => check_time_series(&program.statements, &args, budget)?,

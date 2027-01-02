@@ -3,8 +3,15 @@
 
 use super::*;
 
+fn view(program: &str) -> View {
+    match written(program) {
+        Written::View(view) => view,
+        Written::Dashboard(_) => panic!("a dashboard: {program}"),
+    }
+}
+
 fn rows(program: &str) -> Vec<Value> {
-    let tables = written(program).tables.into_iter();
+    let tables = view(program).tables.into_iter();
     tables.map(|table| table["rows"].clone()).collect()
 }
 
@@ -48,7 +55,7 @@ fn a_chart_draws_what_the_browser_picks() {
         let data =
             "[{day: \"Mon\", up: 1, note: \"a\", down: 2}, {day: \"Tue\", up: null, down: 3}]";
         let program = format!("root = Col([c])\nc = Chart(\"bar\", {data}{rest})");
-        written(&program).tables.pop().map(|table| {
+        view(&program).tables.pop().map(|table| {
             let heads = table["columns"].as_array().unwrap().iter();
             let heads: Vec<Value> = heads.map(|c| c["label"].clone()).collect();
             (json!(heads), table["rows"].clone())
@@ -66,6 +73,9 @@ fn a_chart_draws_what_the_browser_picks() {
         Some((json!(["Up", "Falls"]), json!([[1, 2], [null, 3]])))
     );
     assert_eq!(chart(", \"day\", [\"volume\"]"), None);
+    let looped = "root = Col([Chart(\"bar\", @Each(items, \"i\", {name: i.name, staff: i.n}))])\n\
+                  items = [{name: \"TCS\", n: 5}, {name: \"INFY\", n: 7}]";
+    assert_eq!(rows(looped), [json!([["TCS", 5], ["INFY", 7]])]);
 }
 
 /// A program made to multiply a text without end is given up, and nothing of
@@ -83,7 +93,27 @@ fn a_program_made_to_be_large_gives_nothing() {
         }
         program
     };
-    assert_eq!(written(&program("s7")), Written::default());
+    assert_eq!(view(&program("s7")), View::default());
     assert_eq!(rows(&program("s1")).len(), 2);
-    assert_eq!(written(""), Written::default());
+    assert_eq!(view(""), View::default());
+}
+
+/// The web's `test_a_dashboard_too_large_to_read_leaves_one_line`.
+#[test]
+fn a_dashboard_too_large_to_read_says_so() {
+    let program = "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\n\
+                   c = Card(\"Now\", [Stat(1), Stat(2), Stat(3)])";
+    let read = |steps: usize| {
+        let budget = Budget::default();
+        budget.spend(600_000 - steps).unwrap();
+        match written_within(program, &budget) {
+            Written::Dashboard(text) => (text.tables.len(), text.unread),
+            Written::View(view) => panic!("{view:?}"),
+        }
+    };
+    assert_eq!(read(100_000), (3, vec![]));
+    for steps in [1, 10, 30] {
+        let told = (0, vec!["the whole dashboard".to_string()]);
+        assert_eq!(read(steps), told, "{steps}");
+    }
 }

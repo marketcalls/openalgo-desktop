@@ -3,82 +3,101 @@
 //! web's `data_text._Typed`).
 //!
 //! They are the rows of its `Table`s and `Chart`s that the model wrote into
-//! the program, read the way the browser draws them. What the view shows but
-//! does not write out, a Query's rows or what depends on a choice, is not
-//! here: no figure is made up for it, and none is given that the view may not
-//! show.
+//! the program, read the way the browser draws them, and what the cards of a
+//! dashboard show of such figures ([`crate::agent::data::dashboard`]). What
+//! the view shows but does not write out, a Query's rows or what depends on a
+//! choice, is not here: no figure is made up for it, and none is given that
+//! the view may not show.
 
 use super::budget::{Budget, TooLarge};
-use super::constant::{constant, Constant};
-use super::library::{library, COL, DASHBOARD};
-use super::names::{resolved, settled, without_loops};
+use super::check::is_dashboard;
+use super::constant::{with_fields, Constant};
+use super::library::{library, COL};
+use super::names::{settled, without_loops};
 use super::parse::{parse, Fault, Kind, Program};
 use super::tree::{children, Call, Node, Text, N};
+use crate::agent::data::dashboard::{read_dashboard, DashboardText};
 use crate::agent::data::table::{number, read_table};
 use crate::agent::indicators::json::Json;
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 /// What a view's program writes out.
+#[derive(Debug)]
+pub enum Written {
+    View(View),
+    Dashboard(DashboardText),
+}
+
 #[derive(Debug, Default, PartialEq)]
-pub struct Written {
+pub struct View {
     pub title: String,
     /// Each with its `columns` and `rows`, as the table of a drawn view has
     /// them.
     pub tables: Vec<Map<String, Value>>,
-    /// The titles of a dashboard's cards: what they show is in the view alone.
-    pub only_in_view: Vec<String>,
 }
 
 /// What the program `text` writes out; nothing for one that cannot be read.
 pub fn written(text: &str) -> Written {
-    let Some(known) = library(COL) else {
-        return Written::default();
+    written_within(text, &Budget::default())
+}
+
+fn written_within(text: &str, budget: &Budget) -> Written {
+    let program = match library(COL) {
+        Some(known) => parse(text, known, budget),
+        None => Program::default(),
     };
-    let budget = Budget::default();
-    let program = parse(text, known, &budget);
-    if program.has(Fault::TooDeep) || program.has(Fault::TooLarge) {
-        return Written::default();
+    if program.has(Fault::TooDeep) {
+        return Written::View(View::default());
     }
-    Reader::of(&program, &budget)
-        .and_then(Reader::read)
-        .unwrap_or_else(|TooLarge| {
-            tracing::info!("A view is too large to be written out as text");
-            Written::default()
-        })
+    let is_dashboard = is_dashboard(&program);
+    let read = || {
+        if program.has(Fault::TooLarge) {
+            return Err(TooLarge);
+        }
+        let program = Program {
+            statements: without_loops(&program, budget)?,
+            entry: program.entry.clone(),
+            ..Program::default()
+        };
+        if is_dashboard {
+            return read_dashboard(&program, budget).map(Written::Dashboard);
+        }
+        Reader::of(program, budget).read().map(Written::View)
+    };
+    read().unwrap_or_else(|TooLarge| {
+        tracing::info!("A view is too large to be written out as text");
+        match is_dashboard {
+            true => Written::Dashboard(DashboardText {
+                unread: vec!["the whole dashboard".into()],
+                ..DashboardText::default()
+            }),
+            false => Written::View(View::default()),
+        }
+    })
 }
 
 struct Reader<'a> {
     /// The program with its loops over written lists written out.
     program: Program,
     budget: &'a Budget,
-    out: Written,
+    out: View,
 }
 
 type Read<T> = Result<T, TooLarge>;
 
 impl<'a> Reader<'a> {
-    fn of(program: &Program, budget: &'a Budget) -> Read<Reader<'a>> {
-        Ok(Reader {
-            program: Program {
-                statements: without_loops(program, budget)?,
-                entry: program.entry.clone(),
-                ..Program::default()
-            },
+    fn of(program: Program, budget: &'a Budget) -> Reader<'a> {
+        Reader {
+            program,
             budget,
-            out: Written::default(),
-        })
+            out: View::default(),
+        }
     }
 
-    fn read(mut self) -> Read<Written> {
+    fn read(mut self) -> Read<View> {
         let shown = self.shown()?;
-        let statements = &self.program.statements;
-        let root = self.program.entry_value().map(|n| resolved(statements, n));
-        let is_dashboard = |root: &N| root.call().is_some_and(|call| &*call.name == DASHBOARD);
-        if root.as_ref().is_some_and(is_dashboard) {
-            self.name_cards(&shown)?;
-            return Ok(self.out);
-        }
         for call in shown.iter().filter_map(|node| node.call()) {
             match &*call.name {
                 "Title" if self.out.title.is_empty() => self.out.title = self.title(call)?,
@@ -90,22 +109,11 @@ impl<'a> Reader<'a> {
         Ok(self.out)
     }
 
-    fn name_cards(&mut self, shown: &[N]) -> Read<()> {
-        let calls = shown.iter().filter_map(|node| node.call());
-        for card in calls.filter(|call| &*call.name == "Card") {
-            let title = self.title(card)?;
-            if !title.is_empty() && !self.out.only_in_view.contains(&title) {
-                self.out.only_in_view.push(title);
-            }
-        }
-        Ok(())
-    }
-
     fn value(&self, node: &N) -> Read<Option<Constant>> {
-        constant(node, Some(&self.program.statements), self.budget)
+        with_fields(node, &self.program.statements, self.budget)
     }
 
-    /// What a name, or a field of a written value, stands for.
+    /// The part a name, or a field of a written value, stands for.
     fn settled(&self, node: &N) -> Read<N> {
         settled(&self.program.statements, self.budget, node)
     }
@@ -169,7 +177,7 @@ impl<'a> Reader<'a> {
         let Some(text) = call.args.first() else {
             return Ok(String::new());
         };
-        let text = self.value(&self.settled(text)?)?;
+        let text = self.value(text)?;
         Ok(text.as_ref().and_then(Constant::text).unwrap_or("").into())
     }
 
@@ -232,7 +240,7 @@ impl<'a> Reader<'a> {
         let mut shown = self.settled(cell)?;
         let drawn = shown.call().filter(|call| call.is_component());
         if let Some(given) = drawn.and_then(|call| call.args.first()) {
-            shown = self.settled(given)?;
+            shown = Rc::clone(given);
         }
         Ok(match self.value(&shown)? {
             None | Some(Constant::List(_) | Constant::Object(_)) => None,
@@ -242,7 +250,7 @@ impl<'a> Reader<'a> {
 
     fn add_chart(&mut self, call: &Call) -> Read<()> {
         let argument = |at: usize| match call.args.get(at) {
-            Some(node) => self.value(&self.settled(node)?),
+            Some(node) => self.value(node),
             None => Ok(Some(Constant::Null)),
         };
         let all = (argument(1)?, argument(2)?, argument(3)?, argument(7)?);
