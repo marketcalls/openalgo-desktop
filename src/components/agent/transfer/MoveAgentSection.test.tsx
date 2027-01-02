@@ -96,6 +96,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
           name: 'Options desk',
           new: false,
           counts: { facts: 4, skills: 0, routines: 1, watches: 0, calls: 0, chats: 0, archive: 0 },
+          watch_chat: null,
           renamed: [],
         },
       ],
