@@ -455,7 +455,7 @@ fn a_deleted_model_is_no_bots_choice_any_more() {
         let b = with(&conn, &bot(&conn, "Desk"), of(chosen)).unwrap();
         ids.push(store::save(&conn, USER, b, at(1)).unwrap().id);
     }
-    models::delete(&conn, gone).unwrap();
+    models::delete(&conn, gone, at(2)).unwrap();
     let chosen = |id| store::get(&conn, id, USER).unwrap().unwrap().model_id;
     assert_eq!(
         (chosen(None), chosen(ids[0]), chosen(ids[1])),
