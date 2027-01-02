@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UsageWeek } from '@/api/agentUsage'
-import { billingChart, sourceChart, type UsageChart, usageTraces } from '@/lib/agent/usageCharts'
+import { dashboardMarkup } from '@/lib/agent/dataView'
+import { billingChart, sourceChart } from '@/lib/agent/usageCharts'
 import { UsagePanel } from './UsagePanel'
-import { UsageStack } from './UsageStack'
 
 const getUsageWeek = vi.fn<(weeksAgo: number) => Promise<UsageWeek>>()
 
@@ -14,12 +15,14 @@ vi.mock('@/api/agentUsage', async (importOriginal) => ({
   getUsageWeek: (weeksAgo: number) => getUsageWeek(weeksAgo),
 }))
 
-// The charting library, which draws nothing in jsdom: the traces it was given.
+// The dashboard library, which draws nothing in jsdom: the chart it was given.
 const drawing = vi.hoisted(() => ({ fails: false }))
-vi.mock('@/lib/Plot2D', () => ({
-  default: ({ data }: { data: unknown }) => {
-    if (drawing.fails) throw new Error('no canvas')
-    return <pre data-testid="chart">{JSON.stringify(data)}</pre>
+vi.mock('@/components/agent/viz/DashboardChart', () => ({
+  DashboardChart: ({ markup, onError }: { markup: string; onError: () => void }) => {
+    useEffect(() => {
+      if (drawing.fails) onError()
+    }, [onError])
+    return <pre data-testid="chart">{markup}</pre>
   },
 }))
 
@@ -151,11 +154,12 @@ describe('UsagePanel', () => {
     show()
 
     const [bySource, byBilling] = await screen.findAllByTestId('chart')
+    expect(bySource.textContent).toContain('TimeSeries')
     expect(bySource.textContent).toContain('"bar"')
     for (const name of ['You', 'Routines', 'Chat apps', 'Bots', 'Not recorded']) {
       expect(bySource.textContent).toContain(`"${name}"`)
     }
-    expect(byBilling.textContent).toContain('"stackgroup":"tokens"')
+    expect(byBilling.textContent).toContain('"area"')
     expect(byBilling.textContent).toContain('"Billed per token"')
     expect(byBilling.textContent).toContain('"On your plan"')
   })
@@ -212,13 +216,12 @@ describe('UsagePanel', () => {
   })
 
   it('shows the figures as a table when a chart cannot be drawn', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
     drawing.fails = true
     getUsageWeek.mockResolvedValue(WEEK)
     show()
     const bySource = await screen.findByRole('figure', { name: 'Tokens by source, per day' })
     expect(await within(bySource).findByRole('table')).toBeInTheDocument()
-    vi.mocked(console.error).mockRestore()
+    expect(within(bySource).queryByTestId('chart')).not.toBeInTheDocument()
   })
 
   it('reads an earlier week from the week picker', async () => {
@@ -256,36 +259,34 @@ describe('usage charts', () => {
     }
     const full = sourceChart(WEEK)
     const partial = sourceChart(withoutYou)
-    const names = (chart: UsageChart) => chart.series.map((series) => series.name)
 
-    expect(names(full)).toEqual(['You', 'Routines', 'Chat apps', 'Bots', 'Not recorded'])
-    expect(names(partial)[0]).toBe('Routines')
-    expect(partial.series[0].mark).toEqual(full.series[1].mark)
+    expect(full.chart.series.map((series) => series.name)).toEqual([
+      'You',
+      'Routines',
+      'Chat apps',
+      'Bots',
+      'Not recorded',
+    ])
+    expect(partial.chart.series[0].name).toBe('Routines')
+    expect(partial.marks.light.series1).toBe(full.marks.light.series2)
+    expect(partial.marks.dark.series1).toBe(full.marks.dark.series2)
   })
 
   it('draws billing in a form whose upper layer cannot dip below the lower one', () => {
-    for (const trace of usageTraces(billingChart(WEEK), true)) {
-      expect(trace).toMatchObject({ stackgroup: 'tokens', line: { shape: 'linear' } })
-    }
+    const { chart } = billingChart(WEEK)
+    const markup = dashboardMarkup(chart, false, { title: 'Tokens by billing, per day' }) ?? ''
+
+    expect(chart.stacked).toBe(true)
+    expect(chart.type === 'bar' || chart.curve === 'linear').toBe(true)
+    if (chart.type !== 'bar') expect(markup).toContain('"linear"')
   })
 
   it('gives billing its own two colours, apart from the sources', () => {
-    const colours = (chart: UsageChart) => chart.series.map((series) => series.mark.light)
-    const [billed, plan] = colours(billingChart(WEEK))
+    const sources = Object.values(sourceChart(WEEK).marks.light)
+    const billing = billingChart(WEEK).marks.light
 
-    expect(billed).not.toBe(plan)
-    expect(colours(sourceChart(WEEK))).not.toContain(billed)
-    expect(colours(sourceChart(WEEK))).not.toContain(plan)
-  })
-
-  it('takes the colour of the look that is on', () => {
-    const chart = sourceChart(WEEK)
-    const colour = (light: boolean) => usageTraces(chart, light)[0].marker?.color
-    expect([colour(true), colour(false)]).toEqual([
-      chart.series[0].mark.light,
-      chart.series[0].mark.dark,
-    ])
-    render(<UsageStack usage={chart} />)
-    expect(screen.getByTestId('chart')).toHaveTextContent('"You"')
+    expect(billing.series1).not.toBe(billing.series2)
+    expect(sources).not.toContain(billing.series1)
+    expect(sources).not.toContain(billing.series2)
   })
 })
