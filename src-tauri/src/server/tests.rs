@@ -634,10 +634,14 @@ async fn every_user_route_rejects_without_a_signed_in_session() {
     h.connect_broker();
     let (anon_cookie, anon_csrf) = h.session(false);
     let mut checked = 0;
+    let limiter = &h.ctx().limiter;
     for spec in routes::table() {
         if !matches!(spec.access, Access::User | Access::UserJson) {
             continue;
         }
+        // Two requests a second: all routes in one go are more than one
+        // caller may send in a second.
+        limiter.freeze(Some(limiter.now() + std::time::Duration::from_secs(1)));
         let path = concrete(spec.path);
         let build = || {
             Request::builder()
@@ -986,13 +990,13 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /chart-sync/api/instrument",
             // Secret-verified Chartink webhook (the URL id is the credential).
             "POST /chartink/webhook/{webhook_id}",
-            // The address of an automation (the URL token is the credential;
-            // only its digest is kept).
-            "POST /agent/webhook/{token}",
             // The browser comes back from a connector's sign-in: the
             // sign-in's state, the computer or session it began in, one use
             // (agent::mcp::oauth::flow).
             "GET /agent/mcp/oauth/callback",
+            // The address of an automation (the URL token is the credential;
+            // only its digest is kept).
+            "POST /agent/webhook/{token}",
             // Secret-verified Flow webhook (the URL token is the credential,
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",

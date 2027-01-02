@@ -73,7 +73,7 @@ async fn a_report_comes_back_as_a_report_and_as_nobodys_words() {
     // And so it goes on to the next computer.
     let bot = bots_of(h.ctx()).last().unwrap().id.unwrap();
     let (_, again) = exported(&h, &format!("?bot={}&chats=1", bot)).await;
-    let again = part(&again, &format!("bots/bot-{}/chats.json", bot));
+    let again = part(&again, "bots/bot-0/chats.json");
     assert_eq!(again[0]["messages"][1]["report"], "Morning brief");
 }
 
