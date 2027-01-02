@@ -222,4 +222,9 @@ and the dialogs that export and import one bot. Refusals are `{status, message}`
   refused (400). When it is no longer that review, the answer is 409 with the new
   one in `data`, and nothing is stored.
 
+Desktop only, beside the web's fields: a bot of the review has `automations`
+(`name`, `task`, `trigger`, `when`, `page`, `ai_runs_per_day`, `web_search`,
+`notes`) and `price_watches` (`symbol`, `exchange`, `when`, `note`,
+`expires_at`), and the summary has `forgotten_in_automations`.
+
 `check` and `import` share 20 requests a minute.
