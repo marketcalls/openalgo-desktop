@@ -177,9 +177,10 @@ export function webServerRows(runtime: SystemRuntime): RuntimeRow[] {
   }
   if (isNumber(runtime.active_threads)) add('Process threads', String(runtime.active_threads))
 
-  const working = runtime.agent_background_runs?.running?.ai
-  if (isNumber(working)) {
-    const waiting = runtime.agent_background_runs?.queued?.ai ?? 0
+  const runs = runtime.agent_background_runs
+  if (isNumber(runs?.running?.ai)) {
+    const working = runs.running.ai + (runs.running.code ?? 0)
+    const waiting = (runs.queued?.ai ?? 0) + (runs.queued?.code ?? 0)
     add('Agent background runs', `${working} working, ${waiting} waiting`)
   }
 

@@ -199,6 +199,9 @@ describe('the runs the Agent starts itself', () => {
     const runs = { running: { ai: 1 }, queued: { ai: 2 }, caps: { ai: 2 } }
     const rows = asMap({ ...EVENTLET_DEFAULT, agent_background_runs: runs })
     expect(rows['Agent background runs']).toBe('1 working, 2 waiting')
+    const both = { running: { ai: 1, code: 2 }, queued: { ai: 0, code: 3 } }
+    const counted = asMap({ ...EVENTLET_DEFAULT, agent_background_runs: both })
+    expect(counted['Agent background runs']).toBe('3 working, 3 waiting')
     for (const none of [null, undefined, {}]) {
       const untold = asMap({ ...EVENTLET_DEFAULT, agent_background_runs: none })
       expect(untold).not.toHaveProperty('Agent background runs')

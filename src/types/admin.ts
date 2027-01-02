@@ -211,11 +211,12 @@ export interface SystemRuntime {
   thread_pool?: RuntimeThreadPool | null
   thread_budget?: RuntimeThreadBudget | null
   streams?: RuntimeStreams | null
-  /** The runs the Agent starts itself: how many work and how many wait for their turn. */
+  /** The runs the Agent starts itself, answers and the code of automations: how many work and
+   * how many wait for their turn. */
   agent_background_runs?: {
-    running?: { ai?: number }
-    queued?: { ai?: number }
-    caps?: { ai?: number }
+    running?: { ai?: number; code?: number }
+    queued?: { ai?: number; code?: number }
+    caps?: { ai?: number; code?: number }
   } | null
   /** Where the market data proxy runs: `subprocess`, `thread`, `external`, or null. */
   websocket_proxy_mode?: string | null
