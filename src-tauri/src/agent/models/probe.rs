@@ -19,6 +19,7 @@ use super::service::model_json;
 use super::store::{self, ModelRow, NOT_FOUND};
 use super::success;
 use crate::agent::contract::model::{Pricing, ResolvedModel};
+use crate::agent::engines::rows;
 use crate::agent::providers::validate_provider_config;
 use crate::agent::redact::redact_text;
 use crate::agent::reply::Refusal;
@@ -58,6 +59,8 @@ fn internal(e: impl std::fmt::Display) -> Refusal {
 enum Prepared {
     Answered(Value),
     Ready(Box<(ModelRow, ResolvedModel)>),
+    /// An AI engine, which is not asked.
+    Engine(Box<ModelRow>),
 }
 
 /// The web's order: a configuration the gate refuses is a failed test with
@@ -68,6 +71,9 @@ fn prepare(app: &Arc<AppState>, c: &AppState, id: i64) -> Result<Prepared, Refus
     let row = store::get(&conn, id)
         .map_err(internal)?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    if row.provider_kind == rows::KIND {
+        return Ok(Prepared::Engine(Box::new(row)));
+    }
     let found = secrets::describe(&conn, &row.secret_names()).map_err(internal)?;
     let has_key = row.answering_key(&found).is_some();
     if let Some(problem) = validate_provider_config(
@@ -154,6 +160,7 @@ pub async fn test_within(app: &Arc<AppState>, id: i64, limit: Duration) -> Resul
         .map_err(internal)??;
     let (tested, model) = match prepared {
         Prepared::Answered(body) => return Ok(body),
+        Prepared::Engine(row) => return test_engine(app, *row).await,
         Prepared::Ready(ready) => *ready,
     };
     let (model, sent) = SentKey::watch(model);
@@ -177,12 +184,19 @@ pub async fn test_within(app: &Arc<AppState>, id: i64, limit: Duration) -> Resul
             c,
             &tested,
             sent.as_deref(),
-            error,
+            error.map_or_else(|| Ok(PASSED.into()), Err),
             latency_ms,
         ))
     })
     .await
     .map_err(internal)?
+}
+
+async fn test_engine(app: &Arc<AppState>, row: ModelRow) -> Result<Value, Refusal> {
+    let said = rows::test(app, &row).await;
+    app.blocking(move |c| Ok(finish(&*c.sqlite.conn()?, c, &row, None, said, 0)))
+        .await
+        .map_err(internal)?
 }
 
 /// Record what the provider said, and answer with it and the model as it is
@@ -192,15 +206,16 @@ fn finish(
     c: &AppState,
     tested: &ModelRow,
     sent: Option<&SentKey>,
-    error: Option<String>,
+    said: Result<String, String>,
     latency_ms: u64,
 ) -> Result<Value, Refusal> {
-    let kept = record(conn, c, tested, sent, error.as_deref())?;
+    let error = said.as_ref().err().map(String::as_str);
+    let kept = record(conn, c, tested, sent, error)?;
     let data = model_json(conn, &row_now(conn, tested.id)?)?;
-    let (ok, message) = match &error {
+    let (ok, message) = match &said {
         _ if !kept => (false, CHANGED),
-        Some(error) => (false, error.as_str()),
-        None => (true, PASSED),
+        Err(error) => (false, error.as_str()),
+        Ok(passed) => (true, passed.as_str()),
     };
     Ok(answer(ok, message, latency_ms, Some(data)))
 }

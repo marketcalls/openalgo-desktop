@@ -229,6 +229,31 @@ async fn an_approved_order_is_not_sent_once_its_session_has_ended() {
     }
 }
 
+/// Stopped while the order was on its way: the model is not told that it was
+/// not placed, which nobody knows.
+#[tokio::test]
+async fn an_order_that_was_cut_off_is_not_known_to_the_model() {
+    let (h, _, approve) = with_a_card().await;
+    let resp = crate::server::app(h.ctx().clone())
+        .oneshot(h.request("POST", "/agent/api/chat/confirm", Some(approve)))
+        .await
+        .unwrap();
+    let mut body = resp.into_body();
+    let mut text = String::new();
+    while !text.contains("tool_start") {
+        let chunk = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        text.push_str(&String::from_utf8_lossy(&chunk));
+    }
+    h.ctx().agent.stop_all();
+    idle(&h).await;
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let kept: String = conn
+        .query_row("SELECT messages FROM ag_run", [], |r| r.get(0))
+        .unwrap();
+    assert!(kept.contains("what became of it is not known"), "{kept}");
+    assert!(!kept.contains("was not executed"), "{kept}");
+}
+
 /// Reads how many sessions are signed in when the answers are stopped.
 struct AtStop {
     app: Weak<AppState>,

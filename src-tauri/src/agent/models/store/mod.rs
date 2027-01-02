@@ -10,6 +10,7 @@
 use super::key_server::server_of;
 use super::secrets::{model_secret_name, provider_secret_name, SecretInfo};
 use crate::agent::conversations::store::{iso, stamp};
+use crate::agent::engines::rows;
 use crate::agent::mcp::address::same_server;
 use crate::agent::providers::{BASE_URL_KINDS, PROVIDER_KINDS};
 use crate::agent::settings::schema::REASONING_EFFORTS;
@@ -194,7 +195,7 @@ fn validate(
     base_url: Option<&str>,
     effort: &str,
 ) -> Answer<()> {
-    if !PROVIDER_KINDS.contains(&kind) {
+    if !PROVIDER_KINDS.contains(&kind) && kind != rows::KIND {
         return Err(format!("Unknown provider kind '{}'", kind));
     }
     if name.trim().is_empty() {

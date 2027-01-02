@@ -28,6 +28,8 @@ mod cards;
 mod check_backs;
 mod directory;
 mod drawn_views;
+#[cfg(feature = "desktop")]
+mod engines;
 mod follow_ups;
 mod inbox;
 mod kept;

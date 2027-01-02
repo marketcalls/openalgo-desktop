@@ -2,6 +2,7 @@
 //! and `agent_status` decide them.
 
 use super::*;
+use crate::agent::contract::frames::Billing;
 use crate::agent::contract::model::NoCredentials;
 use crate::agent::models::store::NewModel;
 use crate::agent::plan::{PlanSignIn, NOT_SIGNED_IN};
@@ -225,7 +226,7 @@ async fn a_plan_model_runs_on_the_sign_in_and_is_never_priced() {
     );
     t.ctx.agent.set_plan(Arc::new(SignedIn));
     let r = resolve(&t, Some(m.id)).await.unwrap();
-    assert!(r.pricing.is_subscription());
+    assert_eq!(r.pricing.billing(), Billing::Subscription);
     assert_eq!(r.adapter, AdapterKind::OpenAIResp);
     assert!(r.capabilities.reasoning, "the plan entry says it reasons");
     assert_eq!(

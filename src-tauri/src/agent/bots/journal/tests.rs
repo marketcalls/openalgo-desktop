@@ -103,7 +103,7 @@ fn replied(t: &TestCtx, at: DateTime<Utc>, chat: i64, text: &str, tools: Value) 
 fn spent(t: &TestCtx, at: DateTime<Utc>, chat: i64, cost: Option<f64>) {
     let answer = Booking {
         kind: ledger::TURN,
-        conversation_id: chat,
+        conversation_id: Some(chat),
         run_id: Some("r".into()),
         user: USER.into(),
         origin: Origin::Asked(Source::You),

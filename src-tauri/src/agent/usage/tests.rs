@@ -73,7 +73,7 @@ fn plan(input_tokens: u64, output_tokens: u64) -> Usage {
 fn answer(conversation_id: i64, run_id: &str, origin: Origin, usage: Usage) -> Booking {
     Booking {
         kind: TURN,
-        conversation_id,
+        conversation_id: Some(conversation_id),
         run_id: Some(run_id.into()),
         user: USER.into(),
         origin,

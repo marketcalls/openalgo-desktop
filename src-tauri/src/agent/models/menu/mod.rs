@@ -22,6 +22,7 @@ use super::store::{self, ModelRow, NewModel};
 use super::{service, success};
 use crate::agent::catalog::{self, brands, Catalog, ModelInfo};
 use crate::agent::chatgpt::models::{plan_models, PROVIDER as PLAN_PROVIDER};
+use crate::agent::engines::rows::{self, About};
 use crate::agent::providers::{is_subscription, target};
 use crate::agent::reply::Refusal;
 use crate::db::sqlite::write_transaction;
@@ -34,6 +35,7 @@ use url::Url;
 
 const PLAN: &str = "plan";
 const PLAN_TITLE: &str = "ChatGPT plan";
+const ITS_DEFAULT: &str = "Its default model";
 
 /// The kinds whose saved key is one vendor's.
 const ONE_VENDOR: &[&str] = &["openai", "anthropic"];
@@ -112,7 +114,7 @@ impl Offered {
 /// One connected AI and every model it offers.
 #[derive(Debug, Clone, PartialEq)]
 struct Ai {
-    /// `plan`, `api:<kind>`, `litellm:<provider>` or `local:<kind>`.
+    /// `engine:<kind>`, `plan`, `api:<kind>`, `litellm:<provider>` or `local:<kind>`.
     key: String,
     title: String,
     section: Section,
@@ -120,6 +122,8 @@ struct Ai {
     kind: String,
     /// Whether it lists models beyond the trader's own, which a pick adds.
     adds: bool,
+    /// The model it uses when none is chosen.
+    default: Option<String>,
     models: Vec<Offered>,
 }
 
@@ -142,7 +146,7 @@ impl Ai {
             "title": self.title,
             "section": self.section.name(),
             "addable": self.adds,
-            "default": null,
+            "default": self.default,
             "models": models,
             "typed": null,
         })
@@ -255,6 +259,7 @@ fn api_key_ais(catalog: &Catalog, registry: &Registry) -> Vec<Ai> {
             section: Section::Api,
             kind: kind.to_string(),
             adds: true,
+            default: None,
             models: catalogue_models(catalog, kind, |m| m.id.clone()),
         })
         .collect();
@@ -265,6 +270,7 @@ fn api_key_ais(catalog: &Catalog, registry: &Registry) -> Vec<Ai> {
             section: Section::Api,
             kind: PREFIXED.into(),
             adds: true,
+            default: None,
             models: catalogue_models(catalog, provider, ModelInfo::qualified_id),
         });
     }
@@ -334,6 +340,7 @@ fn plan_home() -> Ai {
         section: Section::Cloud,
         kind: PREFIXED.into(),
         adds: false,
+        default: None,
         models: Vec::new(),
     }
 }
@@ -355,6 +362,9 @@ fn home_of(row: &ModelRow) -> Ai {
     if is_subscription(&row.model_name) {
         return plan_home();
     }
+    if let Some((engine, _)) = rows::of(&row.provider_kind, &row.model_name) {
+        return engine_home(engine);
+    }
     let kind = row.provider_kind.clone();
     let provider = provider_of(&row.model_name).filter(|_| kind == PREFIXED);
     let section = if runs_here(row) {
@@ -372,6 +382,7 @@ fn home_of(row: &ModelRow) -> Ai {
         section,
         kind,
         adds: false,
+        default: None,
         models: Vec::new(),
     }
 }
@@ -399,6 +410,10 @@ fn with_rows(mut ais: Vec<Ai>, rows: &[ModelRow]) -> Vec<Ai> {
     for row in rows.iter().filter(|row| row.enabled) {
         let home = home_of(row);
         let at = ais.iter().position(|ai| ai.key == home.key);
+        // An engine is listed while it may answer, and its rows with it.
+        if at.is_none() && row.provider_kind == rows::KIND {
+            continue;
+        }
         let at = at.unwrap_or_else(|| {
             ais.push(home);
             ais.len() - 1
@@ -412,10 +427,44 @@ fn with_rows(mut ais: Vec<Ai>, rows: &[ModelRow]) -> Vec<Ai> {
     ais
 }
 
+/// An AI engine, signed in to by its own program.
+fn engine_home(engine: &About) -> Ai {
+    Ai {
+        key: format!("{}:{}", rows::KIND, engine.kind),
+        title: engine.title.into(),
+        section: Section::Cloud,
+        kind: rows::KIND.into(),
+        adds: true,
+        default: Some(engine.row_name(None)),
+        models: Vec::new(),
+    }
+}
+
+/// An engine with the model its program chooses first, then those it has.
+fn engine_ai(engine: &About) -> Ai {
+    let named = engine.models.iter().map(|(id, _)| Some(*id));
+    let offered = |model: Option<&str>| Offered {
+        name: engine.row_name(model),
+        label: match model {
+            None => ITS_DEFAULT.into(),
+            Some(_) => engine.label(model).unwrap_or_default().into(),
+        },
+        reasoning: engine.efforts,
+        vision: true,
+        row: None,
+    };
+    Ai {
+        models: [None].into_iter().chain(named).map(offered).collect(),
+        ..engine_home(engine)
+    }
+}
+
 /// Every AI the trader can pick from, in the menu's order.
-fn connected(conn: &Connection, plan: Option<Ai>) -> crate::error::Result<Vec<Ai>> {
+fn connected(app: &AppState, conn: &Connection, plan: Option<Ai>) -> crate::error::Result<Vec<Ai>> {
     let registry = Registry::read(conn)?;
-    let mut ais: Vec<Ai> = plan.into_iter().collect();
+    let engines = rows::offered(app, conn)?;
+    let mut ais: Vec<Ai> = engines.into_iter().map(engine_ai).collect();
+    ais.extend(plan);
     ais.extend(api_key_ais(&catalog::current(), &registry));
     Ok(with_rows(ais, &registry.rows))
 }
@@ -433,7 +482,7 @@ fn not_added(e: impl std::fmt::Display) -> Refusal {
 /// `GET /agent/api/model-catalog`.
 pub async fn answer(app: &Arc<AppState>) -> Result<Value, Refusal> {
     let plan = plan_ai(app).await;
-    let ais = app.blocking(move |c| connected(&*c.sqlite.conn()?, plan));
+    let ais = app.blocking(move |c| connected(c, &*c.sqlite.conn()?, plan));
     let ais = ais.await.map_err(unreadable)?;
     Ok(success(
         json!({ "data": ais.iter().map(Ai::to_json).collect::<Vec<_>>() }),
@@ -458,7 +507,7 @@ pub async fn pick(app: &Arc<AppState>, body: &Map<String, Value>) -> Result<Valu
 fn picked(app: &AppState, plan: Option<Ai>, ai: &str, model: &str) -> Result<Value, Refusal> {
     let conn = app.sqlite.conn().map_err(unreadable)?;
     let tx = write_transaction(&conn).map_err(not_added)?;
-    let ais = connected(&tx, plan).map_err(unreadable)?;
+    let ais = connected(app, &tx, plan).map_err(unreadable)?;
     let ai = ais
         .iter()
         .find(|a| a.key == ai)
@@ -482,6 +531,9 @@ fn picked(app: &AppState, plan: Option<Ai>, ai: &str, model: &str) -> Result<Val
 }
 
 fn add(conn: &Connection, app: &AppState, ai: &Ai, model: &Offered) -> Result<ModelRow, Refusal> {
+    if let Some((engine, model)) = rows::of(&ai.kind, &model.name) {
+        return rows::add(conn, engine, model, app.now()).map_err(not_added);
+    }
     let new = NewModel {
         provider_kind: ai.kind.clone(),
         model_name: model.name.clone(),

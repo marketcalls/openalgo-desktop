@@ -13,6 +13,7 @@ use crate::agent::contract::model::{
     ModelCapabilities, ModelError, ModelResolver, Prices, Pricing, ProviderAuth,
     ProviderCredentials, ResolvedModel, NOT_CONFIGURED_MESSAGE,
 };
+use crate::agent::engines::rows;
 use crate::agent::mcp::address::same_server;
 use crate::agent::models::secrets;
 use crate::agent::models::store::{self, ModelRow};
@@ -33,6 +34,9 @@ mod tests;
 
 /// The config lane's [`ModelResolver`], installed at startup.
 pub struct RegistryResolver;
+
+/// What everything but a chat is told of an AI engine.
+const CHATS_ALONE: &str = "AI engines answer in the Agent chat only. Choose an API model for this.";
 
 fn internal(e: impl std::fmt::Display) -> ModelError {
     tracing::error!("The Agent's model could not be read: {}", e);
@@ -90,6 +94,9 @@ fn key_source(app: &AppState, row: &ModelRow) -> Result<Option<String>, ModelErr
 /// target, the capabilities the catalogue allows, the price. Used by a run
 /// and by a credential test.
 pub fn resolve_row(app: &Arc<AppState>, row: &ModelRow) -> Result<ResolvedModel, ModelError> {
+    if row.provider_kind == rows::KIND {
+        return Err(ModelError::InvalidConfig(CHATS_ALONE.into()));
+    }
     let shown = {
         let d = if row.display_name.trim().is_empty() {
             row.model_name.trim()
@@ -177,22 +184,24 @@ pub fn resolve_row(app: &Arc<AppState>, row: &ModelRow) -> Result<ResolvedModel,
     Ok(resolved)
 }
 
-/// What the model may be asked to do. A row left at `off` takes the
-/// Agent's default reasoning effort (the web's `_reasoning_effort`: the
-/// column's `off` is indistinguishable from "never chosen").
-fn capabilities(app: &AppState, catalog: &Catalog, row: &ModelRow, id: &str) -> ModelCapabilities {
+/// How hard a model thinks unless a question says. A row left at `off` takes
+/// the Agent's default (the web's `_reasoning_effort`: the column's `off` is
+/// indistinguishable from "never chosen").
+fn effort_of(app: &AppState, row: &ModelRow) -> String {
     const LEVELS: [&str; 3] = ["low", "medium", "high"];
     let own = row.default_reasoning_effort.trim().to_lowercase();
-    let effort = if LEVELS.contains(&own.as_str()) {
-        own
-    } else {
-        Snapshot::read(app)
-            .text(DEFAULT_REASONING_EFFORT)
-            .to_string()
-    };
+    if LEVELS.contains(&own.as_str()) {
+        return own;
+    }
+    let default = Snapshot::read(app);
+    default.text(DEFAULT_REASONING_EFFORT).to_string()
+}
+
+/// What the model may be asked to do.
+fn capabilities(app: &AppState, catalog: &Catalog, row: &ModelRow, id: &str) -> ModelCapabilities {
     ModelCapabilities {
         reasoning: capable(catalog, id, row.supports_reasoning, Probe::Reasoning),
-        default_reasoning_effort: effort,
+        default_reasoning_effort: effort_of(app, row),
         vision: capable(catalog, id, row.supports_vision, Probe::Vision),
         pdf: capable(catalog, id, false, Probe::Pdf),
         tools_unreliable: row.tools_unreliable,
@@ -335,6 +344,21 @@ impl ModelResolver for RegistryResolver {
     ) -> Result<ResolvedModel, ModelError> {
         let ctx = app.clone();
         app.blocking(move |c| Ok(pick(c, requested).and_then(|row| resolve_row(&ctx, &row))))
+            .await
+            .map_err(internal)?
+    }
+
+    async fn resolve_for_chat(
+        &self,
+        app: &Arc<AppState>,
+        requested: Option<i64>,
+    ) -> Result<ResolvedModel, ModelError> {
+        let ctx = app.clone();
+        let of_chat = move |row: ModelRow| match row.provider_kind == rows::KIND {
+            true => rows::resolved(&row, effort_of(&ctx, &row)),
+            false => resolve_row(&ctx, &row),
+        };
+        app.blocking(move |c| Ok(pick(c, requested).and_then(of_chat)))
             .await
             .map_err(internal)?
     }

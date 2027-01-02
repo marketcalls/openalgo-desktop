@@ -3,6 +3,8 @@
 
 use super::env::Surroundings;
 use super::*;
+use crate::agent::engines::managed::Managed;
+use crate::agent::engines::sign_in::{self, Asks};
 use crate::agent::engines::spec::{Spec, Version};
 use futures_util::FutureExt;
 use serde_json::{json, Value};
@@ -24,6 +26,15 @@ pub(crate) static SPEC: Spec = Spec {
     own_folders: &[".fake"],
     speaks: &crate::agent::engines::answer::tests::Plain,
     sign_in: "login",
+    sign_out: "logout",
+    asks: Asks {
+        args: &["status"],
+        read: sign_in::of_claude,
+    },
+    managed: Managed {
+        files: &["fake-administrator"],
+        policies: &[],
+    },
 };
 pub(crate) static SPECS: &[&Spec] = &[&SPEC];
 

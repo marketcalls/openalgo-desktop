@@ -44,6 +44,7 @@ use crate::agent::contract::frames::CompactedBy;
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::Surface;
 use crate::agent::conversations::store::{awaits_trader, Conversation, Message};
+use crate::agent::engines::{pins, title};
 use crate::agent::follow_ups;
 use crate::agent::quick_model;
 use crate::agent::reply::{Refusal, NOT_FOUND};
@@ -250,7 +251,7 @@ async fn ask(
     if let Some(usage) = said.usage {
         let booking = Booking {
             kind: ledger::COMPACTION,
-            conversation_id: job.conversation,
+            conversation_id: Some(job.conversation),
             run_id: None,
             user: job.user.clone(),
             origin: match job.by {
@@ -285,6 +286,22 @@ pub async fn wait(app: &AppState, conversation: i64, stop: &CancellationToken) {
     }
 }
 
+/// Refused in a chat of an AI engine, which keeps its own record of it.
+async fn shortens_itself(app: &Arc<AppState>, conversation: i64) -> Result<(), Refusal> {
+    let pinned = app.blocking(move |c| pins::of(&*c.sqlite.conn()?, conversation));
+    let pinned = pinned.await.map_err(|e| {
+        unwritten(conversation, &e);
+        Refusal::new(500, COMPACT_FAILED, None)
+    })?;
+    let Some(pin) = pinned else {
+        return Ok(());
+    };
+    Err(not_now(&format!(
+        "{} keeps its own record of this chat and shortens it by itself.",
+        title(&pin.kind)
+    )))
+}
+
 /// `POST /agent/api/conversations/{id}/compact` `{model_id}`: summarise all
 /// but the last exchange now, and answer the stored row. It waits for one
 /// model call, which goes on and is kept when the page is left.
@@ -296,6 +313,7 @@ pub async fn compact(
 ) -> Result<Value, Refusal> {
     let chat = owned(app, caller, conversation).await?;
     let asked = build::model_id_of(body)?;
+    shortens_itself(app, conversation).await?;
     let bot = bots::of_chat(app, &chat).await?;
     let model_id = build::model_of_turn(&chat, &bot, asked);
     if app.agent.runs().is_running(conversation) {
@@ -454,8 +472,9 @@ pub async fn undo_fresh_start(
         writing: "A summary of this chat is being written. Undo once it is done.",
         failed: UNDO_FAILED,
     };
+    let now = app.now();
     let undone = change(app, caller, conversation, occupied, move |c| {
-        store::undo_fresh_start(c, conversation, divider)
+        store::undo_fresh_start(c, conversation, divider, now)
     })
     .await?;
     if !undone {

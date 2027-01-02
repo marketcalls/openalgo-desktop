@@ -2,7 +2,9 @@
 //! vendor installs it, which version will do, and what its programs are told
 //! through their environment. Fixed data, one value per engine.
 
+use super::managed::Managed;
 use super::protocol::Speaks;
+use super::sign_in::Asks;
 use std::fmt;
 
 /// A program's version, as far as it is compared.
@@ -68,6 +70,10 @@ pub struct Spec {
     pub speaks: &'static dyn Speaks,
     /// What signs it in, after the program's name, in the trader's terminal.
     pub sign_in: &'static str,
+    pub sign_out: &'static str,
+    /// How it is asked whether it is signed in.
+    pub asks: Asks,
+    pub managed: Managed,
 }
 
 #[cfg(test)]

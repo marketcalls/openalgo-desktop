@@ -14,6 +14,7 @@
 use super::bridge::{Launch, Mount};
 use super::programs::env::Surroundings;
 use super::programs::folder::Folders;
+use super::safety::Bait;
 use super::spec::Spec;
 use crate::agent::contract::frames::ErrorKind;
 use crate::agent::redact::redact_secrets;
@@ -22,6 +23,7 @@ use crate::clock::ist_offset;
 use chrono::DateTime;
 use std::ffi::OsString;
 use std::io;
+use std::path::Path;
 
 /// A file that rides with a question, for an engine that reads such files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,11 @@ pub trait Speaks: Sync + std::fmt::Debug {
     /// Write the files the program is given and say how it is started.
     /// Blocks.
     fn start(&self, given: &Given<'_>) -> io::Result<Started>;
+
+    /// Write into the working folder what a project of the trader's could hold
+    /// that acts by itself or is read: each thing that runs leaves the marker,
+    /// each text has the token. For a safety test. Blocks.
+    fn bait(&self, work: &Path, bait: &Bait) -> io::Result<()>;
 
     /// Every switch OpenAlgo sets, with nothing of one answer in it. A safety
     /// test holds for these alone: other switches need another test.
@@ -188,7 +195,7 @@ impl Failure {
                 ErrorKind::Limit,
             ),
             Self::SessionGone => (
-                format!("{title} no longer has this conversation. Start a new conversation."),
+                format!("{title} no longer has its own record of this conversation. Send your message again: OpenAlgo then gives it what was said."),
                 provider,
             ),
             Self::NoTools => (

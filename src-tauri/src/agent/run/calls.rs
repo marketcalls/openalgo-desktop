@@ -87,6 +87,9 @@ pub struct Calls<'a> {
     pub made: usize,
     /// Calls made again and again since the trader last said something.
     pub repeats: Repeats,
+    /// The change a call is making now. Still set when the turn was stopped
+    /// before its outcome was known.
+    pub at_work: Option<String>,
 }
 
 fn limit_reached(name: &str) -> String {
@@ -253,7 +256,9 @@ impl Calls<'_> {
             });
         }
         let started = Instant::now();
+        self.at_work = tool.changes(&args).then(|| call_id.to_string());
         let (outcome, loaded) = self.answer(tool, &args, mark).await;
+        self.at_work = None;
         if is_from_outside(outcome.text()) {
             self.ctx.outside.note();
         }

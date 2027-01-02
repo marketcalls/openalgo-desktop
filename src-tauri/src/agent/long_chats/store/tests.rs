@@ -304,18 +304,24 @@ fn a_fresh_start_is_taken_back_only_while_nothing_follows_it() {
         other => panic!("{:?}", other),
     };
     let line = started(&c);
-    assert!(!undo_fresh_start(&c, chat, line - 1).unwrap(), "an answer");
-    assert!(!undo_fresh_start(&c, chat + 1, line).unwrap(), "elsewhere");
-    assert!(undo_fresh_start(&c, chat, line).unwrap());
+    assert!(
+        !undo_fresh_start(&c, chat, line - 1, now()).unwrap(),
+        "an answer"
+    );
+    assert!(
+        !undo_fresh_start(&c, chat + 1, line, now()).unwrap(),
+        "elsewhere"
+    );
+    assert!(undo_fresh_start(&c, chat, line, now()).unwrap());
     assert_eq!(reads(&c, chat).runs, runs(0..3), "all read again");
     let line = started(&c);
     exchange(&c, chat, 3, "completed");
-    assert!(!undo_fresh_start(&c, chat, line).unwrap());
+    assert!(!undo_fresh_start(&c, chat, line, now()).unwrap());
     let summary = fold(&c, chat, 1, SUMMARY);
     assert!(summary.is_none(), "one turn since the line");
     exchange(&c, chat, 4, "completed");
     let summary = fold(&c, chat, 1, SUMMARY).unwrap();
-    assert!(!undo_fresh_start(&c, chat, summary.id).unwrap());
+    assert!(!undo_fresh_start(&c, chat, summary.id, now()).unwrap());
 }
 
 /// A card the model put to the trader still waits when only a summary

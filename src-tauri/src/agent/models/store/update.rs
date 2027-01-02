@@ -49,6 +49,15 @@ impl ModelChanges {
             && self.model_name.is_none()
     }
 
+    /// Whether it changes what only a provider's model has: its address, or
+    /// what the trader says it can do.
+    pub fn changes_server(&self) -> bool {
+        self.base_url.is_some()
+            || self.supports_reasoning.is_some()
+            || self.supports_vision.is_some()
+            || self.tools_unreliable.is_some()
+    }
+
     /// The identity refusal: a value that is present, not null and not the
     /// row's own.
     fn changes_identity(&self, row: &ModelRow) -> bool {

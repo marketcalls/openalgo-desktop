@@ -10,16 +10,21 @@
 //! - Its lines are read while a tool of ours runs too ([`Answer::meanwhile`]),
 //!   so a tool of its own is seen when it is used and not later.
 //! - A breach ends the program before it is reported. So does a failure.
+//! - The bridge's key, which the program was given, is taken out of whatever
+//!   it writes.
 
-use super::bridge::{Asked, Bridge};
+use super::bridge::{Asked, Bridge, Mount};
 use super::programs::env::{self, Surroundings};
 use super::programs::find::Program;
 use super::programs::lines::Bounds;
 use super::programs::{Command, Did, Ended, Limits, NotStarted, Place, Programs, Running, Why};
 use super::protocol::{Breach, Failure, Given, Question, Reader, Said, Started, Used};
+use super::safety::Bait;
 use super::spec::Spec;
 use crate::agent::contract::tool::ToolSpec;
+use crate::agent::run::sent_key::Cover;
 use crate::agent::run::MAX_TURN;
+use serde_json::{Map, Value};
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::future::Future;
@@ -77,12 +82,17 @@ pub struct Setup<'a> {
     pub chat: &'a str,
     pub tools: Vec<&'a ToolSpec>,
     pub question: Question,
+    /// What a safety test lays into the working folder.
+    pub bait: Option<Bait>,
 }
 
 pub struct Answer {
     /// None once it is over.
     running: Option<Running>,
-    _bridge: Bridge,
+    bridge: Bridge,
+    /// Its prose and its thinking, without the bridge's key.
+    prose: Cover,
+    thinking: Cover,
     asked: mpsc::Receiver<Asked>,
     reader: Box<dyn Reader>,
     events: VecDeque<Event>,
@@ -97,11 +107,22 @@ impl Answer {
         let (bridge, asked) = opened.map_err(|e| no_bridge("opened", &e))?;
         let room = programs.room(setup.place, Some(setup.chat.into())).await?;
         let (own, here) = (programs.app().to_path_buf(), setup.here.clone());
-        let (path, question) = (setup.path.to_os_string(), setup.question);
+        let (path, bait) = (setup.path.to_os_string(), setup.bait);
+        let question = Question {
+            system: format!(
+                "{}\n\n{}",
+                setup.question.system,
+                full_names(bridge.mount())
+            ),
+            ..setup.question
+        };
         let prepared = tokio::task::spawn_blocking(move || {
             let folders = room.folders().ok_or(io::ErrorKind::NotFound)?;
             let environment =
                 env::for_program(Some(spec), &here, &path, &folders.temporary(), room.mark());
+            if let Some(bait) = &bait {
+                spec.speaks.bait(&folders.work, bait)?;
+            }
             let started = spec.speaks.start(&Given {
                 spec,
                 question: &question,
@@ -128,7 +149,9 @@ impl Answer {
         let first = reader.begin();
         let mut answer = Self {
             running: Some(running),
-            _bridge: bridge,
+            prose: bridge.cover(),
+            thinking: bridge.cover(),
+            bridge,
             asked,
             reader,
             events: VecDeque::new(),
@@ -143,8 +166,10 @@ impl Answer {
     /// is said again. Nothing is lost when this is dropped while it waits.
     pub async fn next(&mut self) -> Event {
         loop {
-            if let Some(event) = self.events.pop_front() {
-                return event;
+            match self.events.pop_front() {
+                Some(Event::Prose(text) | Event::Thinking(text)) if text.is_empty() => continue,
+                Some(event) => return event,
+                None => {}
             }
             let Some(running) = &mut self.running else {
                 return Event::Over(Over::Failed(Failure::Left));
@@ -157,7 +182,10 @@ impl Answer {
                 () = sleep_until(self.confirm_by), if !self.confirmed => {
                     self.over(Over::Failed(Failure::Silent));
                 }
-                Some(call) = self.asked.recv(), if self.confirmed => return Event::Called(call),
+                Some(mut call) = self.asked.recv(), if self.confirmed => {
+                    call.args = self.without_key(call.args);
+                    self.happened(Event::Called(call));
+                }
             }
         }
     }
@@ -258,7 +286,30 @@ impl Answer {
                 Said::Used(used) => Event::Used(used),
                 Said::Finished => Event::Finished,
             };
-            self.events.push_back(event);
+            self.happened(event);
+        }
+    }
+
+    /// Hand an event on, its text without the key. What was held back of a
+    /// text, as it could have been the beginning of the key, goes before it.
+    fn happened(&mut self, event: Event) {
+        let event = match event {
+            Event::Prose(text) => Event::Prose(self.prose.push(&text)),
+            Event::Thinking(text) => Event::Thinking(self.thinking.push(&text)),
+            other => {
+                let thought = Event::Thinking(self.thinking.finish());
+                let said = Event::Prose(self.prose.finish());
+                self.events.extend([thought, said, other]);
+                return;
+            }
+        };
+        self.events.push_back(event);
+    }
+
+    fn without_key(&self, args: Map<String, Value>) -> Map<String, Value> {
+        match self.bridge.cover().value(Value::Object(args)) {
+            Value::Object(args) => args,
+            _ => Map::new(),
         }
     }
 
@@ -275,8 +326,16 @@ impl Answer {
     fn over(&mut self, over: Over) {
         self.running = None;
         self.confirmed = false;
-        self.events.push_back(Event::Over(over));
+        self.happened(Event::Over(over));
     }
+}
+
+/// The prompt names OpenAlgo's tools as OpenAlgo does.
+fn full_names(mount: &Mount) -> String {
+    format!(
+        "Call OpenAlgo's tools by their full names, which begin with {}, as your list has them.",
+        mount.prefix()
+    )
 }
 
 fn no_bridge(what: &str, why: &io::Error) -> NotStarted {

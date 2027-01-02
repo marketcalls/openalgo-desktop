@@ -330,6 +330,7 @@ fn launch(
     let RunParts {
         ctx,
         model,
+        engine,
         quick,
         effort,
         system_prompt,
@@ -363,6 +364,7 @@ fn launch(
         history,
         user_message_id,
         start,
+        engine,
         asked_under,
     };
     if let Some(switches) = switches {

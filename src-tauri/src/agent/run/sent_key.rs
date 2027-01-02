@@ -187,6 +187,15 @@ pub struct Cover {
 }
 
 impl Cover {
+    /// For a text that may hold this key.
+    #[cfg(feature = "desktop")]
+    pub fn of(key: Secret) -> Self {
+        Self {
+            forms: vec![key],
+            held: String::new(),
+        }
+    }
+
     fn cut(&self, text: &str) -> String {
         self.forms.iter().fold(text.to_string(), |text, form| {
             text.replace(form.expose(), REDACTED)
@@ -220,7 +229,7 @@ impl Cover {
         shown
     }
 
-    fn value(&self, value: Value) -> Value {
+    pub fn value(&self, value: Value) -> Value {
         match value {
             Value::String(s) => Value::String(self.cut(&s)),
             Value::Array(items) => items.into_iter().map(|v| self.value(v)).collect(),

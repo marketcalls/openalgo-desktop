@@ -435,7 +435,7 @@ async fn it_asks_nothing_at_the_monthly_spend_limit() {
     let chat = chat_with(&h, None, &SAID);
     let spent = Booking {
         kind: ledger::TURN,
-        conversation_id: chat.id,
+        conversation_id: Some(chat.id),
         run_id: None,
         user: USER.into(),
         origin: Origin::Asked(Source::You),

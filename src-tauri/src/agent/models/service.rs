@@ -13,6 +13,7 @@ use super::secrets::{self, model_secret_name, provider_secret_name, SecretInfo};
 use super::store::{self, ModelChanges, ModelRow, NewModel, NOT_FOUND};
 use super::{success, text_field, truthy};
 use crate::agent::catalog::{self, Catalog};
+use crate::agent::engines::rows;
 use crate::agent::providers::base_url::validate_base_url;
 use crate::agent::providers::{capable, catalog_id, Probe, PROVIDER_KINDS};
 use crate::agent::reply::Refusal;
@@ -62,6 +63,10 @@ fn row_json(catalog: &Catalog, row: &ModelRow, secrets: &HashMap<String, SecretI
         ));
         out["supports_pdf"] = Value::Bool(capable(catalog, &id, false, Probe::Pdf));
         out["context_window"] = json!(catalog.input_window(&id));
+    }
+    if let Some((engine, _)) = rows::of(&row.provider_kind, &row.model_name) {
+        out["supports_pdf"] = Value::Bool(engine.pdfs);
+        out["context_window"] = Value::Null;
     }
     out
 }
@@ -231,6 +236,9 @@ fn checked_base_url(body: &Map<String, Value>, kind: &str) -> Result<Option<Stri
 /// The registration as the web reads it, checked in its order.
 fn new_model(body: &Map<String, Value>) -> Result<NewModel, Refusal> {
     let kind = text_field(body, "provider_kind");
+    if kind == rows::KIND {
+        return Err(Refusal::bad_request(rows::ADDED_ELSEWHERE));
+    }
     if !PROVIDER_KINDS.contains(&kind.as_str()) {
         return Err(Refusal::bad_request(format!(
             "provider_kind must be one of: {}",
@@ -328,6 +336,9 @@ pub fn update(app: &AppState, id: i64, body: &Map<String, Value>) -> Result<Valu
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
     let changes = changes_of(body, &row)?;
     let key = pasted_key(body)?;
+    if row.provider_kind == rows::KIND && (changes.changes_server() || !key.value.is_empty()) {
+        return Err(Refusal::bad_request(rows::ONLY_THESE));
+    }
     if changes.is_empty() && key.value.is_empty() {
         return Err(Refusal::bad_request("Nothing to update"));
     }

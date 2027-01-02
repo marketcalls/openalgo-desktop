@@ -9,6 +9,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 pub struct Tools {
     /// The name the server has in the configuration.
     name: String,
+    /// The key it was given for them.
+    key: String,
     _server: Child,
     to: ChildStdin,
     from: Lines<BufReader<ChildStdout>>,
@@ -37,6 +39,7 @@ impl Tools {
             .unwrap();
         let mut tools = Self {
             name: name.clone(),
+            key: env["OPENALGO_BRIDGE_KEY"].as_str().unwrap().to_string(),
             to: child.stdin.take().unwrap(),
             from: BufReader::new(child.stdout.take().unwrap()).lines(),
             _server: child,
@@ -80,12 +83,16 @@ impl Tools {
     }
 
     /// A line with the tools in it as an engine names them: `"$TOOLS"` in a
-    /// list is all of them, `$SERVER` the server's name.
+    /// list is all of them, `$SERVER` the server's name, `$KEY` the key,
+    /// `$CUT` and `$REST` its two halves.
     pub fn named_in(&mut self, line: &Value) -> String {
         let all = self.names();
         let full = |tool: &String| format!("\"mcp__{}__{tool}\"", self.name);
         let all: Vec<String> = all.iter().map(full).collect();
         let line = line.to_string().replace("\"$TOOLS\"", &all.join(","));
         line.replace("$SERVER", &self.name)
+            .replace("$KEY", &self.key)
+            .replace("$CUT", &self.key[..self.key.len() / 2])
+            .replace("$REST", &self.key[self.key.len() / 2..])
     }
 }

@@ -13,7 +13,7 @@ use crate::agent::bots::{self, setup, Bot};
 use crate::agent::chat_apps;
 use crate::agent::check_backs;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
-use crate::agent::contract::model::{ModelError, ResolvedModel};
+use crate::agent::contract::model::{ModelError, Pricing, ResolvedModel};
 use crate::agent::contract::outside::OutsideText;
 use crate::agent::contract::policy::RunSettings;
 use crate::agent::contract::tool::{
@@ -22,6 +22,7 @@ use crate::agent::contract::tool::{
 use crate::agent::contract::viz::VizSink;
 use crate::agent::conversations;
 use crate::agent::conversations::store::{self, Conversation};
+use crate::agent::engines::turn::{self as engine_turn, EngineTurn};
 use crate::agent::follow_ups::{self, store::Asked};
 use crate::agent::inbox;
 use crate::agent::long_chats::store::{past, Past, Summary};
@@ -276,6 +277,8 @@ pub struct Turnkey {
 pub struct RunParts {
     pub ctx: ToolCtx,
     pub model: ResolvedModel,
+    /// The AI engine that answers in its place.
+    pub engine: Option<EngineTurn>,
     /// That model is the quick one.
     pub quick: bool,
     pub effort: Option<&'static str>,
@@ -519,7 +522,7 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answ
     let model = app
         .agent
         .resolver()
-        .resolve(app, model_of_turn(&key.conversation, &r.bot, key.model_id))
+        .resolve_for_chat(app, model_of_turn(&key.conversation, &r.bot, key.model_id))
         .await
         .map_err(model_refusal)?;
     if let Some(why) = unread_file(key, &model) {
@@ -545,8 +548,9 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answ
             notice: None,
         });
     }
-    // A bot sets itself up with the model it will run on (the web's order).
-    let quick = match r.scope.setting_up {
+    // A bot sets itself up with the model it will run on (the web's order), and
+    // an engine keeps its own record of its chats.
+    let quick = match r.scope.setting_up || model.pricing == Pricing::Engine {
         true => None,
         false => {
             let (chat, files) = (key.conversation.id, key.files.count);
@@ -697,6 +701,9 @@ pub async fn run_parts(
     };
     let r = reads(app, &key).await.map_err(failed)?;
     let answerer = model_for(app, &key, &r).await?;
+    let chat = key.conversation.id;
+    let engine = engine_turn::prepare(app, &answerer.model, chat, key.surface, resuming).await;
+    let engine = engine.map_err(failed)?;
     let client = app
         .agent
         .client()
@@ -768,6 +775,7 @@ pub async fn run_parts(
             told_first(r.past.summary.filter(|s| s.unseen), &answerer)
         },
         model: answerer.model,
+        engine,
         quick,
         system_prompt,
         tools,

@@ -4,7 +4,8 @@ use super::*;
 use crate::agent::engines::answer::tests::{bench_of, next, over};
 use crate::agent::engines::answer::{Event, Over};
 use crate::agent::engines::bridge::Answer as Reply;
-use serde_json::{json, Value};
+use crate::agent::engines::testkit::{answer, calls, init, text};
+use serde_json::json;
 
 #[test]
 fn its_version_is_read_and_another_programs_is_not() {
@@ -14,40 +15,11 @@ fn its_version_is_read_and_another_programs_is_not() {
     }
 }
 
-/// Its first line, with the tools the bridge really listed.
-fn init() -> Value {
-    json!({"say_tools": {
-        "type": "system", "subtype": "init", "session_id": "s-1",
-        "tools": ["$TOOLS"],
-        "mcp_servers": [{"name": "$SERVER", "status": "connected"}],
-    }})
-}
-
-fn text(text: &str) -> Value {
-    json!({"say_json": {"type": "assistant", "message": {"content": [
-        {"type": "text", "text": text},
-    ]}}})
-}
-
 #[tokio::test]
 async fn it_answers_with_a_tool_of_ours() {
-    let call = json!({"type": "tool_use", "id": "c1", "name": "mcp__$SERVER__get_quote"});
-    let bench = bench_of(
-        &SPEC,
-        json!([
-            {"hear": 1},
-            "start_tools",
-            init(),
-            {"say_tools": {"type": "assistant", "message": {"content": [call]}}},
-            {"ask": {"name": "get_quote", "arguments": {"symbol": "SBIN"}}},
-            {"say_json": {"type": "user", "message": {"content": [
-                {"type": "tool_result", "tool_use_id": "c1", "content": "800"},
-            ]}}},
-            text("SBIN is at 800."),
-            {"say_json": {"type": "result", "is_error": false, "usage": {"output_tokens": 3}}},
-            "read_rest",
-        ]),
-    );
+    let mut steps = calls("get_quote", json!({"symbol": "SBIN"})).to_vec();
+    steps.push(text("SBIN is at 800."));
+    let bench = bench_of(&SPEC, answer(steps));
     let mut answer = bench.begin().await.unwrap();
     assert!(matches!(next(&mut answer).await, Event::Session(id) if id == "s-1"));
     let Event::Called(call) = next(&mut answer).await else {

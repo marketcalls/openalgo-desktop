@@ -27,6 +27,7 @@ mod http;
 mod rpc;
 
 use crate::agent::contract::tool::ToolSpec;
+use crate::agent::run::sent_key::Cover;
 use crate::security::Secret;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -65,7 +66,13 @@ impl Asked {
         drop(self.answer.send(answer));
     }
 
+    /// Whether nobody waits for it any more.
+    pub fn is_withdrawn(&self) -> bool {
+        self.answer.is_closed()
+    }
+
     /// Wait until the engine withdraws the call, or is gone.
+    #[cfg(test)]
     pub async fn withdrawn(&mut self) {
         self.answer.closed().await;
     }
@@ -118,6 +125,11 @@ impl Bridge {
 
     pub fn mount(&self) -> &Mount {
         &self.mount
+    }
+
+    /// Takes the key out of a text the engine writes: it was given it.
+    pub fn cover(&self) -> Cover {
+        Cover::of((*self.key).clone())
     }
 
     /// Our program (`own`), for the engine to start. `system_root` is the
@@ -191,7 +203,7 @@ impl Mount {
         &self.name
     }
 
-    fn prefix(&self) -> String {
+    pub fn prefix(&self) -> String {
         format!("mcp__{}__", self.name)
     }
 

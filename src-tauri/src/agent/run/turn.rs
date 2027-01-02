@@ -114,7 +114,7 @@ impl Turn<'_> {
     /// Record a batch's answers; a batch that left calls pending or asked
     /// the trader something ends the loop there. What the trader sent in
     /// meanwhile was not written for the question, so it waits in the chat.
-    fn settle(&mut self, batch: BatchOutcome) -> Option<LoopEnd> {
+    pub(super) fn settle(&mut self, batch: BatchOutcome) -> Option<LoopEnd> {
         if !batch.responses.is_empty() {
             // A resumed batch answers the same assistant turn as the calls
             // that ran before the pause: one tool message holds them all,
@@ -248,26 +248,26 @@ pub(super) fn broke_off(end: &StreamEnd) -> bool {
 
 /// Which of a model's two texts a piece belongs to.
 #[derive(Clone, Copy, PartialEq)]
-enum Kind {
+pub(super) enum Kind {
     Prose,
     Reasoning,
 }
 
 /// The model's words on their way to the page, the key taken out.
-struct Words {
+pub(super) struct Words {
     cover: Cover,
     kind: Kind,
 }
 
 impl Words {
-    fn new(cover: Cover) -> Words {
+    pub(super) fn new(cover: Cover) -> Words {
         Words {
             cover,
             kind: Kind::Prose,
         }
     }
 
-    fn say(&mut self, kind: Kind, piece: &str, out: &mut FrameOut) {
+    pub(super) fn say(&mut self, kind: Kind, piece: &str, out: &mut FrameOut) {
         if kind != self.kind {
             self.end(out);
             self.kind = kind;
@@ -277,7 +277,7 @@ impl Words {
     }
 
     /// The text has ended, or the other one goes on.
-    fn end(&mut self, out: &mut FrameOut) {
+    pub(super) fn end(&mut self, out: &mut FrameOut) {
         let held = self.cover.finish();
         self.send(held, out);
     }
@@ -304,9 +304,17 @@ pub fn declare(specs: &[&ToolSpec]) -> Vec<Tool> {
         .collect()
 }
 
+const NOT_RUN: &str = "Tool call was not executed: the turn was stopped.";
+/// What a model reads of a call that changes something and was cut off.
+pub const NOT_KNOWN: &str =
+    "This was cut off while it was being carried out, so what became of it \
+is not known. Read the order book and the positions before anything else, and do not try it again \
+unless the trader asks for it.";
+
 /// The answers to calls that never ran because the run ended first (a
-/// stop during a batch), so the stored run stays a valid conversation.
-pub fn unanswered(messages: &[ChatMessage]) -> Option<ChatMessage> {
+/// stop during a batch), so the stored run stays a valid conversation. What
+/// became of the change `at_work`, a call that had begun, is not known.
+pub fn unanswered(messages: &[ChatMessage], at_work: Option<&str>) -> Option<ChatMessage> {
     let asked: Vec<&ToolCall> = messages.last()?.content.tool_calls();
     if asked.is_empty() {
         return None;
@@ -315,10 +323,8 @@ pub fn unanswered(messages: &[ChatMessage]) -> Option<ChatMessage> {
         asked
             .iter()
             .map(|c| {
-                ToolResponse::new(
-                    &c.call_id,
-                    "Tool call was not executed: the turn was stopped.",
-                )
+                let cut_off = at_work == Some(c.call_id.as_str());
+                ToolResponse::new(&c.call_id, if cut_off { NOT_KNOWN } else { NOT_RUN })
             })
             .collect::<Vec<_>>(),
     )))

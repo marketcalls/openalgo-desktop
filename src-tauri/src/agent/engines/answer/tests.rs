@@ -38,6 +38,10 @@ impl Speaks for Plain {
         })
     }
 
+    fn bait(&self, _: &std::path::Path, _: &Bait) -> io::Result<()> {
+        Ok(())
+    }
+
     fn switches(&self) -> String {
         "plain".into()
     }
@@ -125,6 +129,7 @@ impl Bench {
                 text: "How is SBIN?".into(),
                 ..Question::default()
             },
+            bait: None,
         })
         .await
     }
@@ -174,9 +179,7 @@ async fn an_engine_answers_with_a_tool_and_is_asked_on() {
         text: "{\"ltp\": 800}".into(),
         failed: false,
     });
-    // The fake says what its tool answered, which its small language has no
-    // word for.
-    assert_eq!(prose(&mut answer).await, "");
+    // What the fake says its tool answered is no word of its small language.
     assert!(matches!(next(&mut answer).await, Event::Finished));
     answer.go_on("And INFY?");
     // "heard And INFY?" is no line of its language.
@@ -302,6 +305,36 @@ async fn an_answer_that_is_dropped_or_ended_leaves_nothing() {
     timeout(LONG, signed_out.programs.none_runs())
         .await
         .unwrap();
+}
+
+/// The program was given the bridge's key, and can say it: whole, in two
+/// pieces, in its thoughts or in a call.
+#[tokio::test]
+async fn the_key_is_taken_out_of_what_an_engine_says() {
+    let bench = bench(json!([
+        "start_tools",
+        {"say_tools": {"tools": [NAMED]}},
+        {"say_tools": {"text": "My key is $KEY."}},
+        {"say_tools": {"text": "Again: $CUT"}},
+        {"say_tools": {"text": "$REST, and so on"}},
+        {"call_and_go_on": {"name": "get_quote", "arguments": {"symbol": "SBIN $KEY"}}},
+        "never_end",
+    ]));
+    let mut answer = bench.begin().await.unwrap();
+    let key = answer.bridge.launch(bench.programs.app(), None).env[1]
+        .1
+        .clone();
+    let mut said = String::new();
+    while !said.ends_with("so on") {
+        said.push_str(&prose(&mut answer).await);
+    }
+    assert!(!said.contains(&key) && !said.contains(&key[..16]), "{said}");
+    assert!(said.starts_with("My key is ") && said.contains("Again: "));
+    let Event::Called(call) = next(&mut answer).await else {
+        panic!("no call");
+    };
+    let symbol = call.args["symbol"].as_str().unwrap();
+    assert!(symbol.starts_with("SBIN ") && !symbol.contains(&key));
 }
 
 /// It dies, or floods, or writes a line too long to look at.

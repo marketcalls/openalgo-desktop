@@ -44,7 +44,7 @@ fn switch_off(t: &TestCtx, id: i64) {
 }
 
 fn ais(t: &TestCtx) -> Vec<Ai> {
-    connected(&t.ctx.sqlite.conn().unwrap(), None).unwrap()
+    connected(&t.ctx, &t.ctx.sqlite.conn().unwrap(), None).unwrap()
 }
 
 fn ai(t: &TestCtx, key: &str) -> Ai {

@@ -6,6 +6,7 @@
 use super::summary::{self, Transcript, KEEP_BY_HAND};
 use crate::agent::contract::frames::CompactedBy;
 use crate::agent::conversations::store::{insert_message, open_approvals, Message, NewMessage};
+use crate::agent::engines::pins;
 use crate::agent::run::history::HISTORY_RUNS;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
@@ -127,6 +128,10 @@ pub fn past(conn: &Connection, conversation: i64, session: Option<&str>) -> Resu
 /// How many turns a summary written now leaves word for word, or none when
 /// none is due ([`summary::keep_after`]).
 pub fn due(conn: &Connection, conversation: i64) -> Result<Option<usize>> {
+    // An AI engine shortens its own record of a chat.
+    if pins::of(conn, conversation)?.is_some() {
+        return Ok(None);
+    }
     let from = reads_from(newest_divider(conn, conversation)?.as_ref());
     let turns: i64 = conn.query_row(
         &format!("SELECT COUNT(*) FROM ({} GROUP BY 1)", RUNS_FROM),
@@ -346,18 +351,30 @@ pub fn start_fresh(conn: &Connection, conversation: i64, now: DateTime<Utc>) -> 
     }
     let meta = json!({"type": ROLE, "by": CompactedBy::Fresh});
     let row = insert_divider(&tx, conversation, "", meta, now)?;
+    pins::messages_removed(&tx, conversation, now)?;
     tx.commit()?;
     Ok(row.map_or(Fresh::NoChat, Fresh::Started))
 }
 
 /// Take a fresh start back, while nothing follows it; false otherwise.
-pub fn undo_fresh_start(conn: &Connection, conversation: i64, divider: i64) -> Result<bool> {
-    Ok(conn.execute(
+pub fn undo_fresh_start(
+    conn: &Connection,
+    conversation: i64,
+    divider: i64,
+    now: DateTime<Utc>,
+) -> Result<bool> {
+    let tx = crate::db::sqlite::write_transaction(conn)?;
+    let undone = tx.execute(
         "DELETE FROM ag_message
          WHERE id = ?2 AND conversation_id = ?1 AND role = ?3 AND content = ''
            AND id = (SELECT MAX(id) FROM ag_message WHERE conversation_id = ?1)",
         params![conversation, divider, ROLE],
-    )? == 1)
+    )? == 1;
+    if undone {
+        pins::messages_removed(&tx, conversation, now)?;
+    }
+    tx.commit()?;
+    Ok(undone)
 }
 
 #[cfg(test)]

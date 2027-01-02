@@ -24,6 +24,7 @@ pub mod beside_chart;
 
 use crate::agent::bots::{notice, store::Owner};
 use crate::agent::check_backs;
+use crate::agent::engines::pins;
 use crate::agent::inbox::{self, WrotePast};
 use crate::agent::routines::{self, store::reports::NOTICE as REPORT};
 use crate::agent::unattended::TurnOrigin;
@@ -753,6 +754,7 @@ pub fn truncate_from(
         "DELETE FROM ag_message WHERE conversation_id = ?1 AND id >= ?2",
         params![conversation_id, message_id],
     )?;
+    pins::messages_removed(&tx, conversation_id, now)?;
     let past = inbox::trader_wrote(&tx, conversation_id, now)?;
     tx.commit()?;
     Ok(Truncated::Removed(removed, past))

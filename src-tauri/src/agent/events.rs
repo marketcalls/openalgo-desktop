@@ -17,7 +17,8 @@
 //! a bot comes back to that chat changed. `agent_watches`
 //! `{"conversation_id": int}`: what a bot watches for there changed. `agent_routines`
 //! `{}`: an automation or a run of one changed. `agent_channels` `{}`: a chat
-//! app was paired, switched or unpaired. The web's other events come with the
+//! app was paired, switched or unpaired. `agent_engines` `{}`: what is known of
+//! an AI engine, or its safety test, changed. The web's other events come with the
 //! parts they speak of.
 
 use crate::agent::contract::frames::Step;
@@ -107,4 +108,15 @@ pub const STATUS: &str = "agent_status";
 pub fn status_changed(app: &AppState, conversation: i64, step: Step) {
     let what = json!({"conversation_id": conversation, "step": step});
     app.ui.emit_signed_in(None, STATUS, &what);
+}
+
+/// The web's `events.ENGINES`.
+#[cfg(feature = "desktop")]
+pub const ENGINES: &str = "agent_engines";
+
+/// An AI engine was looked for, tested, switched or given a path, or broke
+/// the rules.
+#[cfg(feature = "desktop")]
+pub fn engines_changed(app: &AppState) {
+    app.ui.emit_signed_in(None, ENGINES, &json!({}));
 }

@@ -5,6 +5,8 @@ mod launch;
 mod stream;
 mod words;
 
+use super::managed::Managed;
+use super::sign_in::{self, Asks};
 use super::spec::{Spec, Version};
 
 pub static SPEC: Spec = Spec {
@@ -52,7 +54,38 @@ pub static SPEC: Spec = Spec {
     own_folders: &[".claude"],
     speaks: &launch::Claude,
     sign_in: "auth login",
+    sign_out: "auth logout",
+    asks: Asks {
+        args: &["auth", "status", "--json"],
+        read: sign_in::of_claude,
+    },
+    managed: Managed {
+        files: MANAGED,
+        policies: &[("ClaudeCode", "Settings")],
+    },
 };
+
+/// Where its documentation tells administrators to put its settings.
+#[cfg(target_os = "macos")]
+const MANAGED: &[&str] = &[
+    "Library/Application Support/ClaudeCode/managed-settings.json",
+    "Library/Application Support/ClaudeCode/managed-settings.d",
+    "Library/Application Support/ClaudeCode/managed-mcp.json",
+    "Library/Managed Preferences/com.anthropic.claudecode.plist",
+    "Library/Managed Preferences/*/com.anthropic.claudecode.plist",
+];
+#[cfg(windows)]
+const MANAGED: &[&str] = &[
+    "Program Files/ClaudeCode/managed-settings.json",
+    "Program Files/ClaudeCode/managed-settings.d",
+    "Program Files/ClaudeCode/managed-mcp.json",
+];
+#[cfg(not(any(target_os = "macos", windows)))]
+const MANAGED: &[&str] = &[
+    "etc/claude-code/managed-settings.json",
+    "etc/claude-code/managed-settings.d",
+    "etc/claude-code/managed-mcp.json",
+];
 
 #[cfg(test)]
 mod tests;

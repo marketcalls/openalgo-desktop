@@ -61,7 +61,7 @@ pub struct UsageMeter {
     began: Instant,
     ttft_ms: Option<f64>,
     model: String,
-    subscription: bool,
+    billing: Billing,
 }
 
 impl UsageMeter {
@@ -73,7 +73,7 @@ impl UsageMeter {
             began: Instant::now(),
             ttft_ms: None,
             model: model.catalog_id.clone(),
-            subscription: model.pricing.is_subscription(),
+            billing: model.pricing.billing(),
         }
     }
 
@@ -91,31 +91,41 @@ impl UsageMeter {
         if call.input > 0 {
             self.context = Some(call.input.saturating_add(call.output));
         }
+        self.frame(model, model.context_window)
+    }
+
+    /// Add what an AI engine says an answer used; the frame to send, if any.
+    /// It counts several requests in one, so what the last one held of the
+    /// chat is its own word.
+    #[cfg(feature = "desktop")]
+    pub fn record_engine(
+        &mut self,
+        used: crate::agent::engines::protocol::Used,
+        model: &ResolvedModel,
+    ) -> Option<Frame> {
+        self.totals.add(used.tokens);
+        self.context = used.context.or(self.context);
+        self.frame(model, used.window)
+    }
+
+    fn frame(&mut self, model: &ResolvedModel, window: Option<u32>) -> Option<Frame> {
         if self.totals.is_empty() || self.last == Some(self.totals) {
             return None;
         }
         self.last = Some(self.totals);
         let t = self.totals;
-        let (billing, cost) = if self.subscription {
-            (Billing::Subscription, None)
-        } else {
-            (
-                Billing::Metered,
-                model.pricing.cost(t.input, t.output, t.cached),
-            )
-        };
         Some(Frame::Usage(Usage {
             input_tokens: t.input,
             output_tokens: t.output,
             total_tokens: t.total,
             cached_tokens: t.cached,
             reasoning_tokens: t.reasoning,
-            cost_usd: cost,
-            billing,
+            cost_usd: model.pricing.cost(t.input, t.output, t.cached),
+            billing: self.billing,
             model: Some(self.model.clone()),
             ttft_ms: self.ttft_ms,
             context_tokens: self.context,
-            context_window: model.context_window,
+            context_window: window,
         }))
     }
 }

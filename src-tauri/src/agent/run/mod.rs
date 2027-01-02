@@ -6,6 +6,7 @@
 //!   reqwest client).
 //! - [`turn`]: the model loop; [`calls`]: a batch of tool calls and the
 //!   trader's decisions on a paused one.
+//! - `engine`: the turn of an AI engine instead of a model.
 //! - [`history`]: earlier turns replayed; [`usage`]: tokens and cost;
 //!   [`errors`]: a failure in the trader's words; [`once`]: one call outside
 //!   an answer.
@@ -30,6 +31,8 @@
 
 pub mod calls;
 pub mod client;
+#[cfg(feature = "desktop")]
+mod engine;
 pub mod errors;
 pub mod failures;
 pub mod history;
@@ -50,6 +53,7 @@ use crate::agent::contract::frames::{DoneReason, ErrorKind, Frame, Requirement, 
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::contract::tool::{AgentTool, ToolCtx};
 use crate::agent::conversations::store;
+use crate::agent::engines::turn::EngineTurn;
 use crate::agent::inbox::{self, After, AskedBy, Left};
 use crate::agent::tools::directory::Directory;
 use crate::agent::unattended::ties::AskedUnder;
@@ -188,6 +192,8 @@ pub struct RunSpec {
     pub history: Vec<ChatMessage>,
     pub user_message_id: WireId,
     pub start: Start,
+    /// The AI engine that answers in the model's place.
+    pub engine: Option<EngineTurn>,
     /// What an approval this run asks for holds under.
     pub asked_under: AskedUnder,
 }
@@ -257,6 +263,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
             directory: &directory,
             made: calls_made,
             repeats: repeats::Repeats::default(),
+            at_work: None,
         },
         meter: usage::UsageMeter::new(&model),
         messages: start_messages,
@@ -269,7 +276,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
         // nothing the trader approved.
         biased;
         _ = cancel.cancelled() => None,
-        end = live.kept_current(go(&mut turn, resume, &mut out)) => Some(end),
+        end = live.kept_current(go(&mut turn, spec.engine, resume, &mut out)) => Some(end),
         _ = tokio::time::sleep(turn_limit) => {
             cancel.cancel();
             Some(LoopEnd::Failed(Frame::Error { message: TURN_TOO_LONG_MESSAGE.into(), kind: ErrorKind::Internal }))
@@ -277,6 +284,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
     };
     out.turn().ending();
     let calls_made = turn.calls.made;
+    let at_work = turn.calls.at_work.take();
     let mut messages = std::mem::take(&mut turn.messages);
     drop(turn);
     let unfinished = PausedState {
@@ -285,7 +293,7 @@ pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: Fra
         ..PausedState::of(&spec.ctx, spec.user_message_id.clone(), spec.asked_under)
     };
     let ending = finish(outcome, &spec.ctx, unfinished, &mut out).await;
-    if let Some(answer) = turn::unanswered(&messages) {
+    if let Some(answer) = turn::unanswered(&messages, at_work.as_deref()) {
         if matches!(ending, Ending::Done(_)) {
             messages.push(answer);
         }
@@ -317,7 +325,19 @@ fn start_frame(ctx: &ToolCtx, question: &WireId) -> Frame {
     }
 }
 
-async fn go(turn: &mut Turn<'_>, resume: Option<Answered>, out: &mut FrameOut) -> LoopEnd {
+async fn go(
+    turn: &mut Turn<'_>,
+    engine: Option<EngineTurn>,
+    resume: Option<Answered>,
+    out: &mut FrameOut,
+) -> LoopEnd {
+    match engine {
+        #[cfg(feature = "desktop")]
+        Some(engine) => return turn.run_engine(engine, resume, out).await,
+        #[cfg(not(feature = "desktop"))]
+        Some(engine) => match engine {},
+        None => {}
+    }
     match resume {
         None => turn.run(out).await,
         Some((pending, decisions, note)) => {
@@ -518,7 +538,7 @@ async fn persist(
             &app,
             ledger::Booking {
                 kind: ledger::TURN,
-                conversation_id,
+                conversation_id: Some(conversation_id),
                 run_id: Some(run_id),
                 user,
                 origin: asked.origin,

@@ -10,7 +10,7 @@
 //! [`ProviderCredentials`], held only for that request and never cached on
 //! a long-lived object, logged, or placed in the model's context.
 
-use crate::agent::contract::frames::ErrorKind;
+use crate::agent::contract::frames::{Billing, ErrorKind};
 use crate::security::Secret;
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -108,6 +108,8 @@ pub enum Pricing {
     Metered(Option<Prices>),
     /// Out of a ChatGPT Plus or Pro plan: tokens, never a cost.
     Subscription,
+    /// By an AI engine, on its own sign-in: tokens, never a cost.
+    Engine,
 }
 
 /// Rounding of a computed cost (the web's `COST_DECIMALS`).
@@ -120,7 +122,7 @@ impl Pricing {
     /// cost unknown. A plan turn has no cost.
     pub fn cost(&self, input: u64, output: u64, cached: u64) -> Option<f64> {
         let p = match self {
-            Pricing::Subscription | Pricing::Metered(None) => return None,
+            Pricing::Subscription | Pricing::Engine | Pricing::Metered(None) => return None,
             Pricing::Metered(Some(p)) => p,
         };
         let cached = cached.min(input);
@@ -142,8 +144,13 @@ impl Pricing {
         Some((total * scale).round() / scale)
     }
 
-    pub fn is_subscription(&self) -> bool {
-        matches!(self, Pricing::Subscription)
+    /// How a turn on it is booked.
+    pub fn billing(&self) -> Billing {
+        match self {
+            Pricing::Metered(_) => Billing::Metered,
+            Pricing::Subscription => Billing::Subscription,
+            Pricing::Engine => Billing::Engine,
+        }
     }
 }
 
@@ -241,6 +248,17 @@ pub trait ModelResolver: Send + Sync {
         app: &Arc<AppState>,
         requested: Option<i64>,
     ) -> Result<ResolvedModel, ModelError>;
+
+    /// The same for a turn of a chat, which an AI engine can answer too
+    /// ([`Pricing::Engine`]). Everything else that asks a model asks an API
+    /// model: an engine answers chats alone.
+    async fn resolve_for_chat(
+        &self,
+        app: &Arc<AppState>,
+        requested: Option<i64>,
+    ) -> Result<ResolvedModel, ModelError> {
+        self.resolve(app, requested).await
+    }
 }
 
 /// The resolver before any model is configured: every run is refused with

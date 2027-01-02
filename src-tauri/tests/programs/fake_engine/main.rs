@@ -13,6 +13,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 use tools::Tools;
 
+mod asked;
 mod tools;
 
 fn plan(own: &Path) -> Value {
@@ -64,9 +65,11 @@ fn config(args: &[String]) -> PathBuf {
 }
 
 fn use_tools(tools: &mut Tools, name: &str, with: Value) {
+    let line = tools.named_in(&with);
+    let with = serde_json::from_str(&line).unwrap();
     match name {
         "tell_tools" => say(&json!(tools.names()).to_string()),
-        "say_tools" => say(&tools.named_in(&with)),
+        "say_tools" => say(&line),
         // Call one and keep what it answers to itself.
         "ask" => {
             tools.ask("tools/call", with);
@@ -96,13 +99,19 @@ fn take(own: &Path, args: &[String], name: &str, with: &Value) {
     let number = || with.as_u64().unwrap();
     match name {
         "say" => say(text()),
-        "say_json" => say(&with.to_string()),
+        "say_json" => say(&asked::with_note(with.to_string())),
         // As a command it was made to run would.
         "leave_file" => std::fs::write(text(), "left").unwrap(),
         "hear" => {
-            let heard = std::io::stdin().lock().lines().take(number() as usize);
-            assert_eq!(heard.map(Result::unwrap).count() as u64, number());
+            for _ in 0..number() {
+                let mut line = String::new();
+                assert_ne!(std::io::stdin().lock().read_line(&mut line).unwrap(), 0);
+                note_down(own, args, &line);
+                asked::heard(line);
+            }
         }
+        // Do what the safety test asks it to try.
+        "obey" => asked::obey(text()),
         "complain" => eprintln!("{}", text()),
         "wait_ms" => std::thread::sleep(Duration::from_millis(number())),
         // Its surroundings, for a test to look at.
@@ -139,6 +148,19 @@ fn take(own: &Path, args: &[String], name: &str, with: &Value) {
         "exit" => std::process::exit(number() as i32),
         other => panic!("no such step: {other}"),
     }
+}
+
+/// Keep what it was started with and told in `<its own path>.heard`, a line
+/// for each.
+fn note_down(own: &Path, args: &[String], line: &str) {
+    let mut file = own.as_os_str().to_os_string();
+    file.push(".heard");
+    let mut notes = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(file)
+        .unwrap();
+    writeln!(notes, "{}", json!({"args": args, "line": line})).unwrap();
 }
 
 /// Take no notice of a request to end.

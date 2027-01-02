@@ -28,6 +28,11 @@ pub const COMPACTION: &str = "compaction";
 /// The kind of the row of a noticing pass ([`crate::agent::bots::notice`]).
 pub const MEMORY: &str = "memory";
 
+/// The kind of the row of an AI engine's safety test
+/// ([`crate::agent::engines`]).
+#[cfg(feature = "desktop")]
+pub const SAFETY_TEST: &str = "safety_test";
+
 /// Migration `118_agent_usage`. No foreign key: a deleted chat keeps its
 /// rows.
 pub fn migrate(conn: &Connection) -> Result<()> {
@@ -103,9 +108,10 @@ pub enum Origin {
 /// One answer, or one summary, to book.
 #[derive(Debug, Clone)]
 pub struct Booking {
-    /// [`TURN`] or [`COMPACTION`].
+    /// [`TURN`], or another of these.
     pub kind: &'static str,
-    pub conversation_id: i64,
+    /// None for what belongs to no chat.
+    pub conversation_id: Option<i64>,
     /// None for a summary, which is no run.
     pub run_id: Option<String>,
     pub user: String,
@@ -124,7 +130,7 @@ pub async fn book_use(app: &Arc<AppState>, booking: Booking) {
         .await
     {
         tracing::error!(
-            "Could not book the Agent usage of conversation {}: {}",
+            "Could not book the Agent usage of conversation {:?}: {}",
             conversation,
             e
         );
@@ -188,7 +194,7 @@ pub fn book(conn: &Connection, booking: &Booking, now: DateTime<Utc>) -> Result<
 /// answer; none when neither is booked (it reads as not recorded).
 fn followed_source(
     conn: &Connection,
-    conversation: i64,
+    conversation: Option<i64>,
     run_id: Option<&str>,
 ) -> Result<Option<String>> {
     let first: Option<String> = conn

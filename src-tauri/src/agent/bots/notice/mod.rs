@@ -208,7 +208,7 @@ async fn ask(
     };
     let booking = Booking {
         kind: ledger::MEMORY,
-        conversation_id: chat.id,
+        conversation_id: Some(chat.id),
         run_id: None,
         user: chat.owner.user.clone(),
         origin: Origin::Follows,

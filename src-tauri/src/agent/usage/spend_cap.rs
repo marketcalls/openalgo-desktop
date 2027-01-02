@@ -7,6 +7,7 @@
 //! is not checked: it finishes work the trader has already started.
 
 use super::ledger;
+use crate::agent::contract::frames::Billing;
 use crate::agent::contract::model::ResolvedModel;
 use crate::agent::reply::Refusal;
 use crate::agent::settings::{schema, Snapshot};
@@ -79,7 +80,7 @@ async fn judged(
     app: &Arc<AppState>,
     model: &ResolvedModel,
 ) -> std::result::Result<Option<Spending>, Refusal> {
-    if model.pricing.is_subscription() {
+    if model.pricing.billing() != Billing::Metered {
         return Ok(None);
     }
     let now = app.now();
