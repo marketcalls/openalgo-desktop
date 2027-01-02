@@ -985,6 +985,14 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "POST /openscript/runner/host/{run}/intents",
             "POST /openscript/runner/host/{run}/log",
             "POST /openscript/runner/host/{run}/ended",
+            // The channel of a short script job's page (routes::openscript_runner::jobs):
+            // no session, because the page has none; each call carries the
+            // job's own secret, which is worth that job's script, history and one
+            // answer while it runs. No order, nothing of the account.
+            "GET /openscript/job/host/{job}/spec",
+            "GET /openscript/job/host/{job}/bars",
+            "POST /openscript/job/host/{job}/here",
+            "POST /openscript/job/host/{job}/result",
             // device token (read:charts), or the signed-in session for the
             // two reads /charts takes too (Access::SessionOrDevice).
             "GET /chart-sync/api/state",

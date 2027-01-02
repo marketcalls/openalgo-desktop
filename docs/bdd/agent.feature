@@ -6164,3 +6164,61 @@ Feature: The Agent and the chart Assistant
     Given the bots answered in the app and in OpenAlgo this week
     When the trader sends the usage command
     Then the reply names the tokens and the cost of the week, by source and by bot
+
+  # Source: src-tauri/src/trading/script_jobs/mod.rs
+  # Test: src-tauri/tests/it/script_jobs.rs "only_a_jobs_own_secret_opens_its_routes"
+  # Test: src-tauri/tests/it/script_jobs.rs "a_request_from_outside_reaches_no_job"
+  # Test: src-tauri/tests/it/script_jobs.rs "more_bars_or_series_than_a_job_may_read_are_refused_and_not_cut"
+  # Test: src-tauri/src/server/tests.rs "public_route_list_is_exactly_the_reviewed_one"
+  @FR-AI-360
+  Scenario: What a script of the Agent's can reach
+    Given a backtest that is running
+    Then its page gets its script, its bars and one answer with its own secret
+    And no other secret, and no signed-in page, opens them
+    And there is no route on which it could place an order or read the account
+
+  # Source: src-tauri/src/trading/script_jobs/mod.rs
+  # Test: src-tauri/tests/it/trading_runner/embedded_jobs.rs "a_backtest_is_answered_while_every_live_place_is_taken"
+  # Test: src-tauri/tests/it/script_jobs.rs "each_kind_has_places_of_its_own"
+  @FR-AI-361
+  Scenario: A backtest while every live run's place is taken
+    Given as many live runs as OpenAlgo runs at once
+    When the Agent runs a backtest
+    Then the backtest is answered
+    And every live run goes on
+
+  # Source: src-tauri/src/trading/script_jobs/mod.rs
+  # Test: src-tauri/tests/it/trading_runner/embedded_jobs.rs "a_backtest_ended_at_its_limit_leaves_a_live_runs_next_bar_on_time"
+  # Test: src-tauri/tests/it/trading_runner/embedded_jobs.rs "a_backtest_that_outgrows_its_memory_is_stopped_alone"
+  # Test: src-tauri/src/trading/runner/embedded/role.rs "a_job_gives_way_and_the_rest_of_the_app_does_not"
+  @FR-AI-361
+  Scenario Outline: A backtest that goes too far beside a live run
+    Given a live run
+    And a backtest whose script <does>
+    Then the backtest is stopped and nothing of it is left
+    And the live run has its next bar on time and places its order
+
+    Examples:
+      | does                            |
+      | works longer than it may        |
+      | keeps more than it has room for |
+
+  # Source: src-tauri/src/trading/script_jobs/mod.rs
+  # Test: src-tauri/tests/it/script_jobs.rs "a_job_ends_with_whoever_asked_for_it"
+  # Test: src-tauri/tests/it/script_jobs.rs "signing_out_ends_every_job_and_none_begins_until_somebody_is_back"
+  # Test: src-tauri/tests/it/script_jobs.rs "closing_the_app_ends_every_job_for_good"
+  # Test: src-tauri/tests/it/script_jobs.rs "a_job_ends_at_its_own_limit_and_never_later_than_the_hosts"
+  # Test: src-tauri/tests/it/script_jobs.rs "a_page_that_is_gone_ends_its_job_long_before_the_limit"
+  @FR-AI-362
+  Scenario Outline: A backtest ends with what asked for it
+    Given a backtest that is running
+    When <what>
+    Then its page is closed and its place is free
+
+    Examples:
+      | what                       |
+      | the trader presses Stop    |
+      | the trader signs out       |
+      | OpenAlgo is closed         |
+      | its time is over           |
+      | its page no longer answers |

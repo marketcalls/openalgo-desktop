@@ -237,25 +237,29 @@ fn enable_voice_webview(window: &tauri::WebviewWindow) {
 }
 
 /// OpenScript live runs open one hidden window each, loading the runner
-/// page from this app's own server.
+/// page from this app's own server. Short script jobs have windows of their
+/// own, from a host of their own, so neither can take the other's place.
 #[cfg(feature = "runner-window")]
 fn set_runner_host(app: &tauri::App, ctx: &Arc<AppState>) {
-    let weak = Arc::downgrade(ctx);
-    ctx.trading
-        .runner
-        .set_host(Arc::new(crate::trading::runner::window::WindowHost::new(
-            app.handle().clone(),
-            move || {
-                if cfg!(debug_assertions) {
-                    // Development: the page comes from Vite, which
-                    // proxies /openscript to this server.
-                    "http://localhost:5173".to_string()
-                } else {
-                    let port = weak.upgrade().map(|c| c.listening_port()).unwrap_or(5000);
-                    format!("http://127.0.0.1:{}", port)
-                }
-            },
-        )));
+    use crate::trading::runner::window::WindowHost;
+    let host = |label| {
+        let weak = Arc::downgrade(ctx);
+        Arc::new(WindowHost::new(app.handle().clone(), label, move || {
+            if cfg!(debug_assertions) {
+                // Development: the page comes from Vite, which
+                // proxies /openscript to this server.
+                "http://localhost:5173".to_string()
+            } else {
+                let port = weak.upgrade().map(|c| c.listening_port()).unwrap_or(5000);
+                format!("http://127.0.0.1:{}", port)
+            }
+        }))
+    };
+    ctx.trading.runner.set_host(host("openscript-runner"));
+    ctx.trading.jobs.set_host(
+        host("openscript-job"),
+        crate::trading::script_jobs::WINDOWS_AT_ONCE,
+    );
 }
 
 /// Closing the main window first asks the trader when Live or sandbox
@@ -282,9 +286,9 @@ fn on_run_event(handle: &tauri::AppHandle, event: RunEvent) {
     {
         if label == "main" {
             if let Some(shell) = handle.try_state::<ShellState>() {
-                shell
-                    .ctx
-                    .trading
+                let trading = &shell.ctx.trading;
+                trading.jobs.shutdown();
+                trading
                     .runner
                     .pause_all("Paused because OpenAlgo is closing");
             }

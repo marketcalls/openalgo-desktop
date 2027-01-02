@@ -40,14 +40,14 @@ const HEAVY_LIVE_BARS: u64 = 100;
 /// Never finishes its first live bar.
 const SPINS_LIVE: &str = "version 1\n\nstrategy(\"Spins live\", qty = 1)\n\nspins = 0.0\nwhile bar.index >= 3\n    spins += 1\nplot(spins, \"Spins\")\n";
 
-const WAIT: Duration = Duration::from_secs(120);
+pub(super) const WAIT: Duration = Duration::from_secs(120);
 
 /// A run that ended is not running a moment later. Far below the heartbeat
 /// (60 s here), which ends a run nothing answers for with another reason.
 const AT_ONCE: Duration = Duration::from_secs(15);
 
 /// The runner with the embedded host instead of the recording one.
-async fn embedded(limits: RunLimits) -> (T, Arc<EmbeddedHost>) {
+pub(super) async fn embedded(limits: RunLimits) -> (T, Arc<EmbeddedHost>) {
     embedded_with(limits, runner_bundle()).await
 }
 
@@ -100,7 +100,7 @@ fn log_of(t: &T, run: &str) -> String {
 }
 
 /// Wait, within `bound`, until `done` holds.
-async fn until(bound: Duration, what: &str, mut done: impl FnMut() -> bool) {
+pub(super) async fn until(bound: Duration, what: &str, mut done: impl FnMut() -> bool) {
     let t = Instant::now();
     while !done() {
         assert!(t.elapsed() < bound, "waited {:?} for {}", bound, what);
@@ -109,7 +109,7 @@ async fn until(bound: Duration, what: &str, mut done: impl FnMut() -> bool) {
 }
 
 /// Start the up-close strategy on SBIN and wait for its replay.
-async fn replayed_good_run(t: &T) -> String {
+pub(super) async fn replayed_good_run(t: &T) -> String {
     replayed_run(t, "t.oscript", UP_CLOSE).await
 }
 
@@ -125,7 +125,7 @@ async fn replayed_run(t: &T, file: &str, source: &str) -> String {
 }
 
 /// A new bar closes up: the run buys, and the order reaches the sandbox.
-async fn trades_its_next_bar(t: &T, id: &str) {
+pub(super) async fn trades_its_next_bar(t: &T, id: &str) {
     t.fake.more_bars.store(1, Ordering::SeqCst);
     t.h.ctx.trading.runner.pump_once(id).await;
     until(WAIT, "the order", || {

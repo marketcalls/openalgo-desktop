@@ -1,5 +1,6 @@
 //! The app's runner host: one hidden Tauri window per run, loading the runner
-//! page from the local server.
+//! page from the local server. A short script job (`trading::script_jobs`) has the
+//! same window from a host of its own.
 //!
 //! The window is never shown and is covered by no capability (the capability
 //! files name only `main`), so the page in it has no Tauri IPC at all: it
@@ -18,6 +19,9 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 pub struct WindowHost {
     app: AppHandle,
     origin: Box<dyn Fn() -> String + Send + Sync>,
+    /// What the labels of its windows begin with: two hosts of one app share
+    /// none.
+    label: &'static str,
     labels: Mutex<HashMap<String, String>>,
     next: AtomicU64,
 }
@@ -25,10 +29,15 @@ pub struct WindowHost {
 impl WindowHost {
     /// `origin` answers the server's origin when a page is opened, so a port
     /// change in Settings is followed.
-    pub fn new(app: AppHandle, origin: impl Fn() -> String + Send + Sync + 'static) -> Self {
+    pub fn new(
+        app: AppHandle,
+        label: &'static str,
+        origin: impl Fn() -> String + Send + Sync + 'static,
+    ) -> Self {
         Self {
             app,
             origin: Box::new(origin),
+            label,
             labels: Mutex::new(HashMap::new()),
             next: AtomicU64::new(1),
         }
@@ -43,7 +52,8 @@ impl RunnerHost for WindowHost {
             "The strategy could not be started because its page address is not valid.".to_string()
         })?;
         let label = format!(
-            "openscript-runner-{}",
+            "{}-{}",
+            self.label,
             self.next.fetch_add(1, Ordering::SeqCst)
         );
         WebviewWindowBuilder::new(&self.app, &label, WebviewUrl::External(url))

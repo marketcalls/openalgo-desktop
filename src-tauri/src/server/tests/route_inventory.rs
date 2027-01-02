@@ -428,6 +428,9 @@ const CSRF_EXEMPT: &[&str] = &[
     "POST /openscript/runner/host/{run}/intents",
     "POST /openscript/runner/host/{run}/log",
     "POST /openscript/runner/host/{run}/ended",
+    // A short script job's secret, handed to its page only.
+    "POST /openscript/job/host/{job}/here",
+    "POST /openscript/job/host/{job}/result",
     // The URL id, an automation's token, and Flow's token plus secret.
     "POST /chartink/webhook/{webhook_id}",
     "POST /agent/webhook/{token}",

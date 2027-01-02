@@ -1056,7 +1056,7 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
   RestartSec=5
   TimeoutStopSec=50
   LimitNOFILE=65536
-  MemoryMax=3G                              # five OpenScript runs of 256 MiB and the app
+  MemoryMax=3G                              # five OpenScript runs and two short jobs of 256 MiB, and the app
   StateDirectory=openalgo/%i
   TemporaryFileSystem=/var/lib/openalgo:ro  # the other instances' folders hidden
   BindPaths=/var/lib/openalgo/%i
@@ -1671,7 +1671,7 @@ five medium and eleven low findings; `lane114/secfix` fixed them:
 | L7 five update backups kept | `update.sh` keeps only its in-flight copy (REL-02); `openalgo-ctl backup`, which the trader asks for, keeps five |
 | L8 Trivy could not see the Rust crates | `cargo auditable` builds the image's and the `.deb`'s binary |
 | L9 account rules default to the desktop's | 1.0.15: `serve` sets the server rules before any listener starts; changing the default would put every server-build test on the server rules |
-| L10 unbounded embedded runs | At most five live OpenScript runs per instance (a clear refusal), `MemoryMax=3G` in the unit |
+| L10 unbounded embedded runs | At most five live OpenScript runs per instance (a clear refusal), and beside them one short job of each kind (`trading/script_jobs`), `MemoryMax=3G` in the unit |
 | L11 no dependency-tree check | Already in `ci.yml` (the server build's `cargo tree -e normal` refuses keyring, ngrok, tauri, wry, tao, gtk, webkit, dbus and more) |
 
 ### The checklist

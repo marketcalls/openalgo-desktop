@@ -623,6 +623,7 @@ impl AuthService {
         // sessions of a sign-in made meanwhile.
         ctx.sessions.clear();
         ctx.agent.stop_all();
+        ctx.trading.jobs.end_all();
         tokio::join!(
             ctx.agent.stopped(),
             ctx.flow.stop_all(crate::flow::STOP_GRACE),
@@ -669,6 +670,7 @@ impl AuthService {
         ctx.security.lock_with(|| ctx.sessions.clear());
         Self::void_broker_sign_ins(ctx);
         ctx.agent.stop_all();
+        ctx.trading.jobs.end_all();
         tokio::join!(
             ctx.agent.stopped(),
             ctx.flow.stop_all(crate::flow::STOP_GRACE),
@@ -851,6 +853,7 @@ impl AuthService {
         // First, as in `start_fresh_everywhere`.
         ctx.sessions.clear();
         ctx.agent.stop_all();
+        ctx.trading.jobs.end_all();
         tokio::join!(
             ctx.agent.stopped(),
             ctx.flow.stop_all(crate::flow::STOP_GRACE),

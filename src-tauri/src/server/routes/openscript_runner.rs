@@ -18,6 +18,8 @@
 //! its in-process calls ([`InProcessRunnerCall`], [`page_router`]): no
 //! request from a socket reaches them.
 
+pub mod jobs;
+
 use super::{Access, RouteSpec};
 use crate::server::envelope::json_response;
 use crate::server::middleware::User;
@@ -57,6 +59,7 @@ pub const TOKEN_HEADER: &str = "x-runner-token";
 pub fn table() -> Vec<RouteSpec> {
     let mut t = user_routes();
     t.extend(page_routes());
+    t.extend(jobs::table());
     t
 }
 
@@ -164,7 +167,12 @@ pub struct InProcessRunnerCall;
 /// The page's channel as a router of its own, for the embedded runner's
 /// in-process calls (as `mcp::dispatch` builds `/api/v1`'s).
 pub fn page_router(ctx: Arc<AppState>) -> axum::Router {
-    page_routes()
+    router_of(page_routes(), ctx)
+}
+
+/// A page's channel as a router of its own.
+fn router_of(routes: Vec<RouteSpec>, ctx: Arc<AppState>) -> axum::Router {
+    routes
         .into_iter()
         .fold(axum::Router::new(), |r, spec| {
             r.route(spec.path, (spec.make)())

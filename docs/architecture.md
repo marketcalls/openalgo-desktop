@@ -119,6 +119,7 @@ Everything runs on the Tauri-owned tokio multi-thread runtime
 | --- | --- | --- |
 | `main` | `http://127.0.0.1:<port>/` in a release build; Vite on `http://localhost:5173` in a debug build | While the server is not running it shows `src-tauri/bootstrap/index.html` ("OpenAlgo is starting", or the port-in-use page with a **Port** box and **Try again**). Navigation to other local ports is blocked (`commands::main_window_may_load`). |
 | `openscript-runner-<n>` | `/openscript-runner.html#run=<id>&token=<secret>` | One hidden window per live OpenScript run: not visible, not in the taskbar, background throttling off, no capability (no IPC). See [below](#the-openscript-runner-host). |
+| `openscript-job-<n>` | `/openscript-job.html#run=<id>&token=<secret>` | The same hidden window for one short OpenScript job of the Agent's (a backtest), closed when it has answered or is ended. |
 
 **Tauri commands** (`commands/mod.rs`) are the shell-only actions:
 `startup_status` and `retry_server` (the start-up page), `restart_server`
@@ -462,8 +463,24 @@ OpenScript engine. What hosts a live run's copy of that engine is the
 `RunnerHost` (`trading/runner/host.rs`): a hidden window in the desktop app,
 the engine embedded in the process in the server build.
 
-- **Backtests** run in a Web Worker in the page
+- **Backtests of the Charts page** run in a Web Worker in the page
   (`src/lib/trading/backtestWorker.ts`, entry `backtestWorkerEntry.ts`).
+- **The Agent's backtests, and other short jobs,** run a script once over bars
+  that are there and give one answer (`trading/script_jobs/`). A job runs where
+  a live run does: in a hidden window with `openscript-job.html` on the
+  desktop, in QuickJS on the server. A backtest is the same function the Charts
+  page calls (`runProgram` in `src/lib/trading/backtestRun.ts`). The page gets
+  its job, reads bars (Historify, then the broker) and answers through four
+  routes of its own, `/openscript/job/host/<job>/{spec,bars,here,result}`, with
+  a secret for that one job. No route there takes an order.
+  What a job is given and answers, and how long it may take, belong to its
+  kind (the trait `JobKind`), below ceilings of the host's: 300 seconds,
+  100,000 bars of a series, five other series and an answer of 16 MB.
+  Jobs have a host, a table and places apart from the live runs': two of each
+  kind at once on the desktop and one of each on the server, where a job's
+  thread also has a lower priority. A job ends with its answer, its time, the
+  answer that asked for it, a page that is silent for 20 seconds, a sign-out,
+  a start fresh, and the app's end.
 - **A live run** runs the compiled program in a hidden window the shell opens
   for it (`trading/runner/window.rs`, `RunnerHost` in `host.rs`). The page is
   `openscript-runner.html` with `src/runner/main.ts`. It holds no API key and

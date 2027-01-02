@@ -718,6 +718,7 @@ impl AppState {
     pub async fn shutdown(&self) {
         self.shutdown.cancel();
         self.agent.stop_all();
+        self.trading.jobs.shutdown();
         // Nothing new is begun from here on, and what sends orders finishes
         // what it has begun while the bus and the sandbox still run: a
         // request is answered and recorded, a square-off sends every exit.

@@ -11,9 +11,14 @@ export default defineConfig({
   // The app's build copies public/ already; this bundle is one file.
   publicDir: false,
   resolve: {
-    alias: {
-      '@': path.resolve(__dirname, './src'),
-    },
+    alias: [
+      { find: '@', replacement: path.resolve(__dirname, './src') },
+      // A script job here runs on its own thread, so no worker is built.
+      {
+        find: /^\.\/backtestWorker$/,
+        replacement: path.resolve(__dirname, './src/runner/noWorker.ts'),
+      },
+    ],
   },
   build: {
     outDir: 'dist',
@@ -22,6 +27,14 @@ export default defineConfig({
     sourcemap: false,
     // QuickJS-NG runs ES2023.
     target: 'es2022',
+    rolldownOptions: {
+      treeshake: {
+        // The engine's own files name the app's API client for what only a page
+        // does (saving a script, the chart's history). Nothing here calls it, and
+        // without this it would stay for what it does when it is loaded.
+        moduleSideEffects: (id) => !/[\\/](axios|src[\\/]api)[\\/]/.test(id),
+      },
+    },
     lib: {
       entry: path.resolve(__dirname, 'src/runner/embedded.ts'),
       name: 'openalgoRunner',

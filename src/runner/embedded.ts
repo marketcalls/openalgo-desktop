@@ -13,6 +13,9 @@
  */
 
 import { loadText } from 'openalgo-script'
+import { foldBacktest } from '@/lib/trading/backtestFold'
+import { answerJob } from './job'
+import { jobChannel } from './jobChannel'
 import { runSession } from './session'
 import { httpTransport } from './transport'
 
@@ -55,6 +58,14 @@ export function hostFetcher(host: EmbeddedHost): typeof fetch {
     }
   }
   return fetcher as unknown as typeof fetch
+}
+
+/**
+ * Run one short script job (`job.ts`). The engine runs on this thread, which is the
+ * job's own.
+ */
+export function startJob(job: string, token: string, host: EmbeddedHost): Promise<void> {
+  return answerJob(jobChannel(job, token, hostFetcher(host)), foldBacktest)
 }
 
 /** Run one live run to its end. */

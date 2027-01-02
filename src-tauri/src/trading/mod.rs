@@ -1,6 +1,6 @@
 //! The /trading terminal's server side: the trader's custom chart indicators,
 //! their OpenScript files, the instrument facts the engine reads, the
-//! OpenScript live runner, and chart sync (the setup /trading saves for
+//! OpenScript live runner and its short jobs, and chart sync (the setup /trading saves for
 //! itself and for devices that read charts).
 //!
 //! Everything the trader writes lives in the app data directory:
@@ -13,6 +13,7 @@ pub mod indicators;
 pub mod instrument;
 pub mod names;
 pub mod runner;
+pub mod script_jobs;
 pub mod scripts;
 
 use crate::clock::Clock;
@@ -20,6 +21,7 @@ use crate::db::sqlite::SqliteDb;
 use crate::events::{Event, Lane, SessionEndReason, Subscriber, Topic};
 use runner::services::RunnerServices;
 use runner::Runner;
+use script_jobs::ScriptJobs;
 use scripts::ScriptStore;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
@@ -29,6 +31,8 @@ pub struct Trading {
     pub scripts: Arc<ScriptStore>,
     pub facts: instrument::FactsCache,
     pub runner: Arc<Runner>,
+    /// Backtests and other short runs of a script, apart from the live ones.
+    pub jobs: Arc<ScriptJobs>,
     /// Chart sync's caches (compressed replies, module hashes and checks).
     pub(crate) chart_sync: chart_sync::Caches,
 }
@@ -50,6 +54,7 @@ impl Trading {
                 clock,
                 services,
             ),
+            jobs: Arc::default(),
             scripts,
             facts: instrument::FactsCache::default(),
             chart_sync: chart_sync::Caches::default(),
@@ -83,15 +88,17 @@ impl Trading {
 }
 
 /// Pauses every run when the trader signs out: a run started by a person is
-/// not left trading after that person has left.
+/// not left trading after that person has left. Short jobs end with it.
 pub struct LogoutTeardown {
     runner: Weak<Runner>,
+    jobs: Weak<ScriptJobs>,
 }
 
 impl LogoutTeardown {
-    pub fn new(runner: &Arc<Runner>) -> Self {
+    pub fn new(trading: &Trading) -> Self {
         Self {
-            runner: Arc::downgrade(runner),
+            runner: Arc::downgrade(&trading.runner),
+            jobs: Arc::downgrade(&trading.jobs),
         }
     }
 }
@@ -115,6 +122,9 @@ impl Subscriber for LogoutTeardown {
         if !logout {
             return;
         }
+        if let Some(jobs) = self.jobs.upgrade() {
+            jobs.end_all();
+        }
         if let Some(r) = self.runner.upgrade() {
             let paused = r.pause_all("Paused because you signed out");
             if !paused.is_empty() {
@@ -126,8 +136,6 @@ impl Subscriber for LogoutTeardown {
 
 /// Register the trading subscribers on the app's bus.
 pub fn register(ctx: &Arc<crate::state::AppState>) {
-    ctx.bus.subscribe(
-        Arc::new(LogoutTeardown::new(&ctx.trading.runner)),
-        Lane::Critical,
-    );
+    ctx.bus
+        .subscribe(Arc::new(LogoutTeardown::new(&ctx.trading)), Lane::Critical);
 }

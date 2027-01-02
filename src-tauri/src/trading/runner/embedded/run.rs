@@ -14,6 +14,7 @@
 use super::event_loop::{Event, EventLoop, Next};
 use super::limits::{RunLimits, ScriptStop};
 use super::requests::{PageCall, PageChannel};
+use super::role::Role;
 use super::script::{ScriptRuntime, Watch};
 use parking_lot::Mutex;
 use rquickjs::promise::PromiseState;
@@ -30,6 +31,7 @@ const IDLE: Duration = Duration::from_secs(30);
 pub(super) struct RunStart {
     pub run_id: String,
     pub token: String,
+    pub role: &'static Role,
     /// The strategy's file, for what the trader is told.
     pub file: String,
     pub bundle: Arc<str>,
@@ -48,6 +50,7 @@ pub(super) fn run(start: RunStart) {
     let RunStart {
         run_id,
         token,
+        role,
         file,
         bundle,
         limits,
@@ -57,10 +60,19 @@ pub(super) fn run(start: RunStart) {
         events,
         ending,
     } = start;
+    if role.gives_way {
+        super::role::give_way();
+    }
     let lp = EventLoop::new(channel.clone(), sender, events);
     let stop = match ScriptRuntime::watched(&limits, watch) {
         Ok(script) => {
-            let stop = session(&script, &lp, &limits, &bundle, (&run_id, &token));
+            let stop = session(
+                &script,
+                &lp,
+                &limits,
+                &bundle,
+                (role.entry, &run_id, &token),
+            );
             // Every callback the loop holds goes before the runtime it
             // lives in.
             lp.clear();
@@ -68,7 +80,7 @@ pub(super) fn run(start: RunStart) {
         }
         Err(refused) => refused,
     };
-    let Some(sentence) = stop.sentence(&file) else {
+    let Some((path, body)) = (role.last_word)(&stop, &file) else {
         return;
     };
     match &stop {
@@ -78,13 +90,13 @@ pub(super) fn run(start: RunStart) {
         // Usually a run that was closed a moment ago: the runner logs the
         // end if it was still running.
         ScriptStop::Ended => {}
-        _ => tracing::warn!("{}", sentence),
+        _ => tracing::warn!("{} was stopped by its limits: {:?}", run_id, stop),
     }
     let call = PageCall {
         method: "POST".into(),
-        path: format!("{}ended", channel.prefix()),
+        path: format!("{}{}", channel.prefix(), path),
         token,
-        body: Some(serde_json::json!({ "message": sentence }).to_string()),
+        body: Some(body.to_string()),
     };
     *ending.lock() = Some(channel.send(call, |_| {}));
 }
@@ -96,7 +108,7 @@ fn session(
     lp: &EventLoop,
     limits: &RunLimits,
     bundle: &str,
-    (run_id, token): (&str, &str),
+    (entry, run_id, token): (&str, &str, &str),
 ) -> ScriptStop {
     let started = script
         .evaluate(bundle, limits.replay_budget)
@@ -104,7 +116,7 @@ fn session(
             script.turn(limits.replay_budget, |ctx| {
                 let host = lp.install(ctx, script.watch(), limits.bar_budget)?;
                 let runner: Object = ctx.globals().get("openalgoRunner")?;
-                let start: Function = runner.get("startRun")?;
+                let start: Function = runner.get(entry)?;
                 let promise: Promise = start.call((run_id, token, host))?;
                 Ok(Persistent::save(ctx, promise))
             })

@@ -51,6 +51,21 @@ impl Default for RunLimits {
     }
 }
 
+impl RunLimits {
+    /// A short script job's. Its own time limit is the job's
+    /// (`trading::script_jobs`), which closes it; these end one whose job could
+    /// not, a minute after the longest a job may take.
+    pub fn of_a_job() -> Self {
+        let longest = crate::trading::script_jobs::MAX_TIME + Duration::from_secs(60);
+        Self {
+            replay_budget: longest,
+            bar_budget: longest,
+            max_runs: crate::trading::script_jobs::IN_PROCESS_AT_ONCE,
+            ..Self::default()
+        }
+    }
+}
+
 /// What a start is told when [`RunLimits::max_runs`] runs are already open.
 pub(super) fn too_many_runs(max: usize) -> String {
     format!(

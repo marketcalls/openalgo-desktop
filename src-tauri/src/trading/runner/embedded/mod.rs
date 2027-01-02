@@ -16,6 +16,10 @@
 //! stopped without touching any other. An interpreter running a bar is CPU
 //! work, kept off the async runtime that serves HTTP and judges ticks.
 //!
+//! Short script jobs (`trading::script_jobs`) run the same way in a second
+//! [`EmbeddedHost`], [`EmbeddedHost::for_jobs`]: its own places and threads, of
+//! a lower priority than a live run's, and its own channel (`role`).
+//!
 //! - `script`: one runtime with its limits ([`ScriptRuntime`]), shared with
 //!   the conformance tests.
 //! - `budget`: the allocator that counts a run's memory.
@@ -33,6 +37,7 @@ mod files;
 mod intl;
 mod limits;
 mod requests;
+mod role;
 mod run;
 mod script;
 
@@ -44,6 +49,7 @@ use crate::state::AppState;
 use event_loop::{Event, CHANNEL_SIZE};
 use parking_lot::Mutex;
 use requests::PageChannel;
+use role::Role;
 use run::RunStart;
 use script::Watch;
 use std::collections::HashMap;
@@ -78,21 +84,51 @@ pub struct EmbeddedHost {
     runtime: Handle,
     limits: RunLimits,
     bundle: Option<Arc<str>>,
+    role: &'static Role,
     runs: Mutex<HashMap<String, RunSlot>>,
+}
+
+/// The bundle built into this binary.
+fn built_in() -> Option<Arc<str>> {
+    crate::server::spa::asset(BUNDLE)
+        .and_then(|bytes| String::from_utf8(bytes.into_owned()).ok())
+        .map(Arc::from)
 }
 
 impl EmbeddedHost {
     /// The server's host: the default limits and the bundle built into
     /// this binary. `runtime` answers the runs' requests.
     pub fn new(app: &Arc<AppState>, runtime: Handle) -> Self {
-        let bundle = crate::server::spa::asset(BUNDLE)
-            .and_then(|bytes| String::from_utf8(bytes.into_owned()).ok())
-            .map(Arc::from);
-        Self::with(app, runtime, RunLimits::default(), bundle)
+        Self::with(app, runtime, RunLimits::default(), built_in())
     }
 
     /// A host with these limits and this bundle (`None`: starts refused).
     pub fn with(
+        app: &Arc<AppState>,
+        runtime: Handle,
+        limits: RunLimits,
+        bundle: Option<Arc<str>>,
+    ) -> Self {
+        Self::of_role(&role::LIVE, app, runtime, limits, bundle)
+    }
+
+    /// The server's host of short script jobs, apart from its live runs.
+    pub fn for_jobs(app: &Arc<AppState>, runtime: Handle) -> Self {
+        Self::for_jobs_with(app, runtime, RunLimits::of_a_job(), built_in())
+    }
+
+    /// As [`EmbeddedHost::for_jobs`], with these limits and this bundle.
+    pub fn for_jobs_with(
+        app: &Arc<AppState>,
+        runtime: Handle,
+        limits: RunLimits,
+        bundle: Option<Arc<str>>,
+    ) -> Self {
+        Self::of_role(&role::JOBS, app, runtime, limits, bundle)
+    }
+
+    fn of_role(
+        role: &'static Role,
         app: &Arc<AppState>,
         runtime: Handle,
         limits: RunLimits,
@@ -103,6 +139,7 @@ impl EmbeddedHost {
             runtime,
             limits,
             bundle,
+            role,
             runs: Mutex::new(HashMap::new()),
         }
     }
@@ -118,8 +155,11 @@ impl EmbeddedHost {
         let app = self.app.upgrade().ok_or_else(|| {
             "The strategy could not be started because OpenAlgo is shutting down.".to_string()
         })?;
-        let router = crate::server::routes::openscript_runner::page_router(app);
-        let channel = PageChannel::new(router, self.runtime.clone(), &run_id);
+        let channel = PageChannel::new(
+            (self.role.router)(app),
+            self.runtime.clone(),
+            self.role.prefix(&run_id),
+        );
         let (sender, events) = mpsc::sync_channel(CHANNEL_SIZE);
         let (ended_tx, ended) = mpsc::channel::<()>();
         let watch = Arc::new(Watch::default());
@@ -127,6 +167,7 @@ impl EmbeddedHost {
         let start = RunStart {
             run_id: run_id.clone(),
             token,
+            role: self.role,
             file: launch.script.clone(),
             bundle,
             limits: self.limits.clone(),
@@ -310,6 +351,7 @@ mod tests {
             runtime: Handle::current(),
             limits: RunLimits::default(),
             bundle: None,
+            role: &role::LIVE,
             runs: Mutex::new(HashMap::new()),
         });
         let needs = Duration::from_millis(600);

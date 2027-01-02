@@ -311,6 +311,12 @@ change decide what is sent.
 - **FR-AI-293** The Agent is told never to ask the trader to run a script, open a terminal or install something for what one of its tools does, and, where no tool does it, to say what is missing and offer the closest thing. (`src-tauri/src/agent/prompts/sections.json`)
 - **FR-AI-25** The Assistant works on the chart that is on screen when the question is sent, and only adds and removes marks of its own. (`src-tauri/src/agent/chart_contract.rs`)
 
+### Backtests
+
+- **FR-AI-360** A script the Agent runs, such as a backtest, gets bars and nothing else: no order, no API key, no address on the internet and no file. It runs in a page of its own, which reaches the app through four routes that take a secret for that one run, or in the server's own process, where no request from outside reaches it. (`src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/server/routes/openscript_runner/jobs.rs`)
+- **FR-AI-361** Live runs come first. A script the Agent runs has places of its own, so it never takes the place of a live run and never ends one, whatever it does: when it takes too long or grows too large it is stopped alone, and the live runs have their next bar on time. (`src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/trading/runner/embedded/role.rs`)
+- **FR-AI-362** A script the Agent runs ends with what asked for it: with Stop, a sign-out, a start fresh and the app's end, and at its time limit. Its page is closed then and its place is free. None starts while nobody is signed in. (`src-tauri/src/trading/script_jobs/mod.rs`)
+
 ### Web search
 
 - **FR-AI-26** A search on the web contains only words the trader wrote; nothing the model invented or read elsewhere leaves the app. (`src-tauri/src/agent/websearch/taint.rs`)

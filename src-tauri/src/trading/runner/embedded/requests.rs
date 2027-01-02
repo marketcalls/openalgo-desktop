@@ -36,16 +36,18 @@ pub(super) type PageAnswer = Option<(u16, String)>;
 pub(super) struct PageChannel {
     router: Router,
     runtime: Handle,
-    /// `/openscript/runner/host/<run>/`: the only paths this run may ask.
+    /// `/openscript/runner/host/<run>/` for a live run (`super::role`): the
+    /// only paths it may ask.
     prefix: String,
 }
 
 impl PageChannel {
-    pub(super) fn new(router: Router, runtime: Handle, run_id: &str) -> Self {
+    /// `prefix` is where this run's own paths begin.
+    pub(super) fn new(router: Router, runtime: Handle, prefix: String) -> Self {
         Self {
             router,
             runtime,
-            prefix: format!("/openscript/runner/host/{}/", urlencoding::encode(run_id)),
+            prefix,
         }
     }
 

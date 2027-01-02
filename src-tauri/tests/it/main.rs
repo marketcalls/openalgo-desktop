@@ -290,6 +290,7 @@ mod sandbox_triggered_stop_loss;
 mod sandbox_web_scenarios;
 mod scalping;
 mod scalping_page;
+mod script_jobs;
 mod security_memory;
 #[cfg(feature = "server")]
 mod server_binary;

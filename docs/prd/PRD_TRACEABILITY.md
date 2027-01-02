@@ -335,6 +335,9 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-330 | `src-tauri/src/agent/redact/named.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-331 | `src-tauri/src/agent/conversations/store.rs`, `src/lib/agent/followUp.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-332 | `src-tauri/src/agent/unattended/ties.rs`, `src-tauri/src/agent/inbox/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-360 | `src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/server/routes/openscript_runner/jobs.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-361 | `src-tauri/src/trading/script_jobs/mod.rs`, `src-tauri/src/trading/runner/embedded/role.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-362 | `src-tauri/src/trading/script_jobs/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

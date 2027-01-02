@@ -111,10 +111,14 @@ async fn open_and_serve(
     ctx.account_rules.use_server_rules();
     // OpenScript live runs in this process, set before the services start
     // so a scheduled start finds it (docs/server-build.md, W4).
-    ctx.trading.runner.set_host(Arc::new(EmbeddedHost::new(
-        &ctx,
-        tokio::runtime::Handle::current(),
-    )));
+    let runtime = tokio::runtime::Handle::current();
+    ctx.trading
+        .runner
+        .set_host(Arc::new(EmbeddedHost::new(&ctx, runtime.clone())));
+    ctx.trading.jobs.set_host(
+        Arc::new(EmbeddedHost::for_jobs(&ctx, runtime)),
+        crate::trading::script_jobs::IN_PROCESS_AT_ONCE,
+    );
     let started = startup::start_services(&ctx).await;
     let code = match listener_problem(&ctx, &started) {
         Some(problem) => {

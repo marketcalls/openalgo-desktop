@@ -367,6 +367,8 @@ fn csrf_exempt(path: &str) -> bool {
         || path.starts_with("/strategy/webhook/")
         // The OpenScript runner page: each call carries its run's secret.
         || path.starts_with("/openscript/runner/host/")
+        // The page of a short script job: each call carries its job's secret.
+        || path.starts_with("/openscript/job/host/")
         || path.starts_with("/chartink/webhook/")
         // Flow's webhook: its token and secret (the web exempts both views,
         // `app.py` 452-453).

@@ -175,6 +175,8 @@ export default defineConfig({
       input: {
         main: path.resolve(__dirname, 'index.html'),
         runner: path.resolve(__dirname, 'openscript-runner.html'),
+        // The same for one short run of a script.
+        job: path.resolve(__dirname, 'openscript-job.html'),
       },
       output: {
         // Split the stable framework libs into their own long-cached chunk

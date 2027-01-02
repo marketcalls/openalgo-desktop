@@ -302,6 +302,7 @@ need the run's secret.
 | `GET /openscript/runner/instruments`, `.../intervals` | What can be chosen |
 | `GET /openscript/runner/orderbook/{name}`, `.../tradebook/{name}`, `.../positions/{name}` | A deployment's own books |
 | `/openscript/runner/host/{run}/{spec,bars,inbox,intents,log,ended}` | Used only by the run's hidden window, with its secret |
+| `/openscript/job/host/{job}/{spec,bars,here,result}` | Used only by the hidden window of one short job, such as a backtest of the Agent's, with its secret |
 
 ## Differences from OpenAlgo web
 

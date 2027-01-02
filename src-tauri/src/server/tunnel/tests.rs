@@ -136,6 +136,8 @@ fn only_the_public_routes_are_reachable_by_their_exact_shape() {
         "/zerodha/initiate-oauth",
         "/zerodha/callback/extra",
         "/openscript/runner/host/1/spec",
+        "/openscript/job/host/1/spec",
+        "/openscript/job/host/1/result",
         "/mcp/other",
         "/e2e/scripted-broker",
         "/flow/webhook",
