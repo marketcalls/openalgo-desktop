@@ -195,6 +195,9 @@ async fn an_expired_login_starts_no_broker_login() {
     let token = h.ctx().sessions.get(id, yesterday).unwrap().csrf_token;
     h.connect_broker();
     let today = signed_in_at(&h, now, now);
+    // A browser nobody signed in with, and the form token its page carries.
+    let nobody = h.ctx().sessions.create(now);
+    let (nobody, its_token) = (format!("session={}", nobody.id), nobody.csrf_token);
     let started = || -> i64 {
         let conn = h.ctx().sqlite.conn().unwrap();
         conn.query_row("SELECT COUNT(*) FROM pending_oauth", [], |r| r.get(0))
@@ -214,7 +217,8 @@ async fn an_expired_login_starts_no_broker_login() {
         let bytes = body.collect().await.unwrap().to_bytes();
         let again = || Request::from_parts(parts.clone(), Body::from(bytes.clone()));
         let (s, _, told) = h.send(with_session(again(), &expired, Some(&token))).await;
-        let (anonymous, _, same) = h.send(again()).await;
+        let signed_out = with_session(again(), &nobody, Some(&its_token));
+        let (anonymous, _, same) = h.send(signed_out).await;
         assert!(!s.is_success(), "{name}: {s}");
         assert_eq!((s, told), (anonymous, same), "{name}");
     }
