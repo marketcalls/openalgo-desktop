@@ -72,7 +72,7 @@ pub enum NoticeLevel {
 
 /// Which layer failed, so the client can suggest the right fix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum ErrorKind {
     /// No usable model is configured, or the named one is disabled.
     Config,
@@ -82,18 +82,24 @@ pub enum ErrorKind {
     Provider,
     /// A tool failed in a way the run could not recover from.
     Tool,
+    /// An AI engine's plan has reached its limit.
+    Limit,
+    /// An AI engine is not signed in on this computer.
+    SignedOut,
     /// Anything else, including a bug in this module.
     #[default]
     Internal,
 }
 
-/// How the turn was billed: per token, or out of a ChatGPT plan (no price).
+/// How the turn was billed: per token, out of a ChatGPT plan, or by an AI
+/// engine on its own sign-in (the last two without a price).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Billing {
     #[default]
     Metered,
     Subscription,
+    Engine,
 }
 
 impl Billing {
@@ -102,6 +108,7 @@ impl Billing {
         match self {
             Billing::Metered => "metered",
             Billing::Subscription => "subscription",
+            Billing::Engine => "engine",
         }
     }
 }

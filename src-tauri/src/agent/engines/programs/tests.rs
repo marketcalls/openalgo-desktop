@@ -22,6 +22,8 @@ pub(crate) static SPEC: Spec = Spec {
     switches: &[("FAKE_NO_UPDATES", "1")],
     markers: &["FAKE.md", ".fake"],
     own_folders: &[".fake"],
+    speaks: &crate::agent::engines::answer::tests::Plain,
+    sign_in: "login",
 };
 pub(crate) static SPECS: &[&Spec] = &[&SPEC];
 

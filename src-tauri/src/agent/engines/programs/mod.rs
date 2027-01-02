@@ -261,6 +261,11 @@ impl Programs {
         }
     }
 
+    /// The app's own file.
+    pub fn app(&self) -> &Path {
+        &self.app
+    }
+
     /// A place for an engine to answer, or that both are taken.
     pub fn place(&self) -> Result<Place, NotStarted> {
         let stop = self.stop();

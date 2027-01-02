@@ -7,6 +7,8 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 pub struct Tools {
+    /// The name the server has in the configuration.
+    name: String,
     _server: Child,
     to: ChildStdin,
     from: Lines<BufReader<ChildStdout>>,
@@ -20,7 +22,7 @@ impl Tools {
         let config: Value = serde_json::from_str(&text).unwrap();
         let servers = config["mcpServers"].as_object().unwrap();
         assert_eq!(servers.len(), 1, "{text}");
-        let server = servers.values().next().unwrap();
+        let (name, server) = servers.iter().next().unwrap();
         let args = server["args"].as_array().unwrap();
         let env = server["env"].as_object().unwrap();
         let mut child = Command::new(server["command"].as_str().unwrap())
@@ -34,6 +36,7 @@ impl Tools {
             .spawn()
             .unwrap();
         let mut tools = Self {
+            name: name.clone(),
             to: child.stdin.take().unwrap(),
             from: BufReader::new(child.stdout.take().unwrap()).lines(),
             _server: child,
@@ -74,5 +77,15 @@ impl Tools {
         let tools = listed["result"]["tools"].as_array().unwrap();
         let name = |tool: &Value| tool["name"].as_str().unwrap().to_string();
         tools.iter().map(name).collect()
+    }
+
+    /// A line with the tools in it as an engine names them: `"$TOOLS"` in a
+    /// list is all of them, `$SERVER` the server's name.
+    pub fn named_in(&mut self, line: &Value) -> String {
+        let all = self.names();
+        let full = |tool: &String| format!("\"mcp__{}__{tool}\"", self.name);
+        let all: Vec<String> = all.iter().map(full).collect();
+        let line = line.to_string().replace("\"$TOOLS\"", &all.join(","));
+        line.replace("$SERVER", &self.name)
     }
 }

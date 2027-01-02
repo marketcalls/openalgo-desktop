@@ -1,4 +1,9 @@
-//! Claude Code, Anthropic's program.
+//! Claude Code, Anthropic's program: what OpenAlgo knows of it, what it is
+//! started with (`launch`), and its stream (`stream`, `words`).
+
+mod launch;
+mod stream;
+mod words;
 
 use super::spec::{Spec, Version};
 
@@ -34,20 +39,20 @@ pub static SPEC: Spec = Spec {
         // An `@path` in a question would be read into it.
         ("CLAUDE_CODE_DISABLE_FILE_MENTIONS", "1"),
         ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+        ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+        ("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "1"),
+        // OpenAlgo's tools are listed whole; there is no tool to look for
+        // one.
+        ("ENABLE_TOOL_SEARCH", "false"),
+        // Milliseconds for one tool call. Its own limit is shorter than a
+        // slow answer of a broker.
+        ("MCP_TOOL_TIMEOUT", "540000"),
     ],
     markers: &["CLAUDE.md", "CLAUDE.local.md", ".claude", ".mcp.json"],
     own_folders: &[".claude"],
+    speaks: &launch::Claude,
+    sign_in: "auth login",
 };
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn its_version_is_read_and_another_programs_is_not() {
-        assert_eq!((SPEC.version)("2.1.299 (Claude Code)\n"), Some(SPEC.oldest));
-        for other in ["2.1.299", "2.1.299 (Claude Codex)", "", "(Claude Code)"] {
-            assert_eq!((SPEC.version)(other), None, "{other}");
-        }
-    }
-}
+mod tests;

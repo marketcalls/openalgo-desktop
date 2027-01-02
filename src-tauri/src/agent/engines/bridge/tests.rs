@@ -7,7 +7,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 use tokio::net::TcpStream;
 
-fn spec(name: &'static str) -> ToolSpec {
+pub(crate) fn spec(name: &'static str) -> ToolSpec {
     ToolSpec {
         name,
         description: "What it does.".into(),

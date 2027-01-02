@@ -48,7 +48,7 @@ fn main() {
         };
         match name.as_str() {
             "start_tools" => tools = Some(Tools::start(&config(&args))),
-            "tell_tools" | "call" | "call_and_go_on" => {
+            "tell_tools" | "say_tools" | "ask" | "call" | "call_and_go_on" => {
                 let tools = tools.as_mut().expect("it has started no tools");
                 use_tools(tools, &name, with);
             }
@@ -66,6 +66,11 @@ fn config(args: &[String]) -> PathBuf {
 fn use_tools(tools: &mut Tools, name: &str, with: Value) {
     match name {
         "tell_tools" => say(&json!(tools.names()).to_string()),
+        "say_tools" => say(&tools.named_in(&with)),
+        // Call one and keep what it answers to itself.
+        "ask" => {
+            tools.ask("tools/call", with);
+        }
         "call" => say(&tools.ask("tools/call", with)["result"].to_string()),
         _ => {
             tools.send("tools/call", with);
@@ -91,6 +96,13 @@ fn take(own: &Path, args: &[String], name: &str, with: &Value) {
     let number = || with.as_u64().unwrap();
     match name {
         "say" => say(text()),
+        "say_json" => say(&with.to_string()),
+        // As a command it was made to run would.
+        "leave_file" => std::fs::write(text(), "left").unwrap(),
+        "hear" => {
+            let heard = std::io::stdin().lock().lines().take(number() as usize);
+            assert_eq!(heard.map(Result::unwrap).count() as u64, number());
+        }
         "complain" => eprintln!("{}", text()),
         "wait_ms" => std::thread::sleep(Duration::from_millis(number())),
         // Its surroundings, for a test to look at.
@@ -107,6 +119,10 @@ fn take(own: &Path, args: &[String], name: &str, with: &Value) {
             for line in std::io::stdin().lock().lines().take(number() as usize) {
                 say(&format!("heard {}", line.unwrap()));
             }
+        }
+        // Until nobody writes to it any more.
+        "read_rest" => {
+            let _ = std::io::stdin().lock().lines().count();
         }
         "read_to_end" => {
             let heard = std::io::stdin().lock().lines().count();

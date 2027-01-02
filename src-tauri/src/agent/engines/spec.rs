@@ -2,6 +2,7 @@
 //! vendor installs it, which version will do, and what its programs are told
 //! through their environment. Fixed data, one value per engine.
 
+use super::protocol::Speaks;
 use std::fmt;
 
 /// A program's version, as far as it is compared.
@@ -63,6 +64,10 @@ pub struct Spec {
     /// The folders in the trader's home that hold its settings and its
     /// sign-in. OpenAlgo never opens, lists or looks into them.
     pub own_folders: &'static [&'static str],
+    /// How it is asked, and read.
+    pub speaks: &'static dyn Speaks,
+    /// What signs it in, after the program's name, in the trader's terminal.
+    pub sign_in: &'static str,
 }
 
 #[cfg(test)]
