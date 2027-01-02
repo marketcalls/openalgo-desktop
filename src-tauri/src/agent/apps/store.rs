@@ -194,6 +194,8 @@ fn name(app: &AppState, chat: i64, new: &[New]) -> Result<bool> {
         return Ok(false);
     }
     let mut gone = forget_older(&tx, app.now())?;
+    // One that is shown again after all: its row is written anew, its file stays.
+    gone.retain(|old| !is_among(new, chat, old));
     for one in new {
         let of_kind: i64 = tx.query_row(
             "SELECT COUNT(*) FROM ag_app
@@ -232,6 +234,10 @@ fn kept(r: &rusqlite::Row<'_>) -> rusqlite::Result<Kept> {
     Ok((r.get(0)?, r.get(1)?, r.get(2)?))
 }
 
+fn is_among(new: &[New], chat: i64, one: &Kept) -> bool {
+    one.0 == chat && new.iter().any(|n| n.digest == one.2)
+}
+
 fn oldest_allowed(now: DateTime<Utc>) -> String {
     stamp(now - Duration::days(MAX_AGE_DAYS))
 }
@@ -261,7 +267,7 @@ fn make_room(conn: &Connection, chat: i64, new: &[New]) -> Result<Vec<Kept>> {
     while over > 0 {
         let Some(row) = oldest.next()? else { break };
         let (one, bytes) = (kept(row)?, row.get::<_, i64>(3)?);
-        if one.0 == chat && new.iter().any(|n| n.digest == one.2) {
+        if is_among(new, chat, &one) {
             continue;
         }
         over -= bytes;
