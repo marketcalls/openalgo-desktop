@@ -35,6 +35,7 @@ import {
 } from '@/api/agent'
 import { InstructionsRow, ReasoningRow } from '@/components/agent/config/AgentBehaviourRows'
 import { ChatGptSubscriptionPanel } from '@/components/agent/config/ChatGptSubscriptionPanel'
+import { ColorUserBubblesRow } from '@/components/agent/config/ColorUserBubblesRow'
 import { chatGptPanelState } from '@/components/agent/config/chatGptSignIn'
 import { FollowUpDefaultRow } from '@/components/agent/config/FollowUpDefaultRow'
 import { McpConnectorPage } from '@/components/agent/config/McpConnectorPage'
@@ -203,9 +204,10 @@ function SectionBody({
           <ReasoningRow />
           <QuickModelRow />
           <MemoryNoticeRow />
-          <FollowUpDefaultRow />
           <ShowUsageRow />
           <ShowToolCallsRow />
+          <ColorUserBubblesRow />
+          <FollowUpDefaultRow />
           <SpendLimitRow />
         </SettingsGroup>
       )

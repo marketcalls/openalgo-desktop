@@ -38,6 +38,7 @@ change decide what is sent.
 
 - **FR-AI-82** The Agent's settings are sections, each with its own address; each setting is a row that says its state in one line. (`src/components/agent/config/sections.ts`)
 - **FR-AI-83** The trader can switch on the tokens and the cost under every answer (off at first), and sees what the Agent used in any of the last 13 weeks: by day, by who asked and by who pays, as a chart or a table, with this month's spend beside it. Bots are listed once there are any. (`src/components/agent/config/UsagePanel.tsx`)
+- **FR-AI-315** The trader's own messages wear the colour of the bot they talk to, on the Agent page and beside the chart, in a shade their text reads on. They can have the theme's colour instead. (`src/lib/agent/userBubble.ts`)
 
 ### Connectors
 

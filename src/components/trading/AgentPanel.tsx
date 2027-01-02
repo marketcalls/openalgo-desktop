@@ -225,6 +225,7 @@ export function AgentPanel({
   const canOrder = tradingEnabled && bot.may_trade
   const showUsage = settings.data?.data.show_usage ?? false
   const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
 
   const {
     messages,
@@ -494,6 +495,7 @@ export function AgentPanel({
                       busy={running}
                       showUsage={showUsage}
                       showToolCalls={showToolCalls}
+                      colorBubble={colorBubble}
                       conversationId={conversationId}
                       onConfirm={handleConfirm}
                       onAnswer={message === newest ? handleAnswer : undefined}

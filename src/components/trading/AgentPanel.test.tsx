@@ -66,6 +66,7 @@ let tradingOn = false
 let usageOn = false
 /** And each step an answer took. */
 let stepsOn = false
+let colourOn: boolean | undefined
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -84,7 +85,12 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     toolkits: [],
   }),
   getSettings: async () => ({
-    data: { trading_enabled: tradingOn, show_usage: usageOn, show_tool_calls: stepsOn },
+    data: {
+      trading_enabled: tradingOn,
+      show_usage: usageOn,
+      show_tool_calls: stepsOn,
+      color_user_bubbles: colourOn,
+    },
     defaults: { trading_enabled: false },
   }),
   updateBot: async (bot: BotRef, values: BotValues) => {
@@ -221,6 +227,7 @@ beforeEach(() => {
   tradingOn = false
   usageOn = false
   stepsOn = false
+  colourOn = undefined
   models = []
   builtin = {}
   saved.length = 0
@@ -503,6 +510,21 @@ describe('the steps of an answer beside the chart', () => {
     await screen.findByText('Support holds.')
 
     expect(screen.queryAllByTestId('tool-step')).toHaveLength(shown)
+  })
+})
+
+describe("the trader's messages beside the chart", () => {
+  it.each([
+    ["the bot's colour", undefined, false],
+    ["the theme's colour", false, true],
+  ])('wear %s', async (_whose, stored, theme) => {
+    colourOn = stored
+    replies = [{ type: 'token', delta: 'Support holds.' }]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await screen.findByText('Support holds.')
+
+    expect(screen.getByTestId('user-bubble').classList.contains('bg-primary')).toBe(theme)
   })
 })
 

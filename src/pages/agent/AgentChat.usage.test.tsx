@@ -23,14 +23,23 @@ const usage = {
   ttft_ms: null,
 }
 
-const setting = vi.hoisted(() => ({ on: false, steps: false }))
+const setting = vi.hoisted(() => ({
+  on: false,
+  steps: false,
+  colour: undefined as boolean | undefined,
+}))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
   listQueued: async () => [],
   listModels: async () => [],
   getSettings: async () => ({
-    data: { trading_enabled: false, show_usage: setting.on, show_tool_calls: setting.steps },
+    data: {
+      trading_enabled: false,
+      show_usage: setting.on,
+      show_tool_calls: setting.steps,
+      color_user_bubbles: setting.colour,
+    },
   }),
   getVoiceConfig: async () => ({ data: {} }),
   listConversations: async () => [],
@@ -105,6 +114,19 @@ describe('tool steps in a chat', () => {
     await openChat()
 
     await waitFor(() => expect(screen.queryAllByTestId('tool-step')).toHaveLength(shown))
+  })
+})
+
+describe("the colour of the trader's messages in a chat", () => {
+  it.each([
+    ["the bot's", undefined, false],
+    ["the theme's", false, true],
+  ])('is %s', async (_whose, stored, theme) => {
+    setting.colour = stored
+    await openChat()
+
+    const bubble = screen.getByTestId('user-bubble')
+    await waitFor(() => expect(bubble.classList.contains('bg-primary')).toBe(theme))
   })
 })
 

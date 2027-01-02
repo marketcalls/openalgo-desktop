@@ -365,6 +365,7 @@ export default function AgentChat() {
   const stamped = useStampedIds(messages)
   const showUsage = settings.data?.data.show_usage ?? false
   const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
   const totals = useMemo(() => sumUsage(messages.map((message) => message.usage)), [messages])
   const turnTools = useMemo(() => messages.map((message) => message.tools), [messages])
 
@@ -854,6 +855,7 @@ export default function AgentChat() {
                     busy={running}
                     showUsage={showUsage}
                     showToolCalls={showToolCalls}
+                    colorBubble={colorBubble}
                     sandboxBot={drawn.paper}
                     look={drawn}
                     conversationId={conversationId}

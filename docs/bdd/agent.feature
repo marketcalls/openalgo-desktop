@@ -1714,6 +1714,22 @@ Feature: The Agent and the chart Assistant
       | off, as at first | not shown |
       | on               | shown     |
 
+  # Source: src/lib/agent/userBubble.ts
+  # Test: src/lib/agent/userBubble.test.ts "reads at both ends of the gradient on %s"
+  # Test: src/components/agent/Message.bubble.test.tsx "wears the bot's colour, with text that reads on it"
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "is %s"
+  # Test: src/components/trading/AgentPanel.test.tsx "wear %s"
+  @FR-AI-315
+  Scenario Outline: The colour of the trader's own messages
+    Given "Your messages in the bot's colour" is <switch> in the Agent's settings
+    When the trader asks something, on the Agent page or beside the chart
+    Then the message has <colour>, and its text reads on it
+
+    Examples:
+      | switch          | colour                       |
+      | on, as at first | a shade of the bot's colour  |
+      | off             | the theme's colour           |
+
   # Source: src/components/agent/Message.tsx
   # Test: src/components/agent/Message.steps.test.tsx "stacks what the bot said before a step and after it as two messages"
   # Test: src-tauri/src/agent/run/recorder.rs "a_step_keeps_its_place_and_what_became_of_it"

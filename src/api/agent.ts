@@ -300,6 +300,8 @@ export interface AgentSettings {
   follow_up_default: 'steer' | 'queue'
   /** Whether a chat shows each tool step and the bot's reasoning, and not only what it does in plain words. */
   show_tool_calls: boolean
+  /** The trader's own messages wear the answering bot's colour. On by default. */
+  color_user_bubbles: boolean
 }
 
 /**
