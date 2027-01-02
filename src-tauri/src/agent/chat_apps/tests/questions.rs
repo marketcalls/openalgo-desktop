@@ -204,8 +204,9 @@ async fn it_waits_for_the_account_the_pairing_and_the_bot_it_was_sent_to() {
     let forgotten = async |t: &Telegram| t.h.ctx().agent.chat_apps().forget();
     not_answered_after(forgotten).await;
     let another_bot = async |t: &Telegram| {
-        let scout = a_bot(&t.h, "Scout");
-        t.switch(json!({"bot_id": scout})).await;
+        a_bot(&t.h, "Scout");
+        let now = t.told("/bot 2").await;
+        assert!(now.starts_with("Now talking to Scout."), "{}", now);
     };
     not_answered_after(another_bot).await;
 }

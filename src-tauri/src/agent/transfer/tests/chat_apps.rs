@@ -22,8 +22,10 @@ async fn paired() -> (OwnBots, i64) {
             .await;
     assert_eq!(s, StatusCode::CREATED, "{}", v);
     let desk = v["data"]["id"].as_i64().unwrap();
-    b.switch("discord", json!({"trading": true, "bot_id": desk}))
-        .await;
+    b.fake.sends(&typed(TRADER, DIRECT, "bot 2"));
+    b.fake.asked(&discord_says(DIRECT), 3).await;
+    b.switch("discord", json!({"trading": true})).await;
+    assert_eq!(b.pairings().await[0]["bot_id"], desk);
     (b, desk)
 }
 
