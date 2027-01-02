@@ -1714,6 +1714,17 @@ Feature: The Agent and the chart Assistant
       | off, as at first | not shown |
       | on               | shown     |
 
+  # Source: src/components/agent/SidebarTopRow.tsx
+  # Test: src/components/agent/ConversationSidebar.test.tsx "holds the Search pill, then Inbox, Automations and New chat as icons, with no rows under them"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "starts a chat with the bot on screen from the New chat icon, the list folded: %s"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "opens from its icon while the list is hidden, and clears from its button"
+  @FR-AI-316
+  Scenario: The row above the list of conversations
+    Given the trader talks to the bot "Options desk"
+    When they fold the list and press "New chat"
+    Then a new chat with "Options desk" opens
+    And pressing "Search chats" opens the list again with the trader in the search
+
   # Source: src/lib/agent/userBubble.ts
   # Test: src/lib/agent/userBubble.test.ts "reads at both ends of the gradient on %s"
   # Test: src/components/agent/Message.bubble.test.tsx "wears the bot's colour, with text that reads on it"
