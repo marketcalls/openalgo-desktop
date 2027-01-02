@@ -478,7 +478,7 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
 enum Came {
     Listed(String),
     /// With the AI runs its automation has had today.
-    Changed(Done, i64),
+    Changed(Box<Done>, i64),
 }
 
 /// Do what a call asks for in the caller's transaction, or say why not. One
@@ -506,7 +506,7 @@ fn decided(tx: &Connection, by: &By, request: &Request, now: DateTime<Utc>) -> R
         Some(after) => limits::used_today(tx, after.id, now)?,
         None => 0,
     };
-    Ok(Ok(Came::Changed(done, used_today)))
+    Ok(Ok(Came::Changed(Box::new(done), used_today)))
 }
 
 /// Carry a call out, or say why not ([`decided`]).
