@@ -27,6 +27,7 @@ use crate::agent::bots::store::Owner;
 use crate::agent::bots::Bot;
 use crate::agent::conversations::store::{iso, list_messages};
 use crate::agent::redact::redact;
+use crate::agent::routines::store::reports;
 use crate::agent::transfer::fields::longer_than;
 use crate::agent::transfer::mask::Masker;
 use crate::agent::transfer::package::{
@@ -110,11 +111,11 @@ pub fn document(
 }
 
 impl Learned<'_> {
-    fn forgotten(&self) -> Result<Forgotten> {
+    pub fn forgotten(&self) -> Result<Forgotten> {
         Ok(Forgotten::of(&memory::read(self.conn, self.owner)?))
     }
 
-    fn cut(&self, text: &str, most: usize) -> String {
+    pub fn cut(&self, text: &str, most: usize) -> String {
         first_chars(&self.masker.text(text), most).to_string()
     }
 
@@ -307,10 +308,15 @@ impl Learned<'_> {
         let messages = list_messages(self.conn, head.id, most as i64)?;
         let messages = messages
             .into_iter()
-            .filter(|message| !forgotten.named_in(&message.content))
-            .map(|message| Message {
+            .map(|message| (reports::with_question(&message), message))
+            .filter(|(content, _)| !forgotten.named_in(content))
+            .map(|(content, message)| Message {
                 role: message.role,
-                content: self.cut(&message.content, MAX_MESSAGE_CHARS),
+                content: self.cut(&content, MAX_MESSAGE_CHARS),
+                report: reports::named(&message.notices).map(|routine| {
+                    let routine = Some(routine).filter(|name| !forgotten.named_in(name));
+                    self.cut(routine.unwrap_or(reports::UNNAMED), CHAT_TITLE_CHARS)
+                }),
                 origin: message.origin,
                 created_at: iso(&message.created_at),
                 tools: Some(&message.tools)

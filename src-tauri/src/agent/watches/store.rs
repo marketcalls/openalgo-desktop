@@ -243,12 +243,33 @@ pub fn add(
     if let Some(full) = no_room(&tx, new)? {
         return Ok(Err(full));
     }
+    let Some(id) = insert(&tx, new, "watching", now)? else {
+        return Ok(Err(check_backs::CHAT_DELETED.into()));
+    };
+    tx.commit()?;
+    Ok(Ok(id))
+}
+
+/// Add one that waits for the trader to turn it on, in the caller's
+/// transaction, which has looked whether there is room for it.
+pub fn add_paused(tx: &Connection, new: &NewWatch<'_>, now: DateTime<Utc>) -> Result<Option<i64>> {
+    insert(tx, new, "paused", now)
+}
+
+/// Its number; none when its chat is gone.
+fn insert(
+    tx: &Connection,
+    new: &NewWatch<'_>,
+    status: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<i64>> {
     let order = new.target.order();
     let stored = tx.execute(
         "INSERT INTO ag_watch
             (user_id, bot_id, conversation_id, symbol, exchange, orderid, paper, account,
-             condition, level, note, set_price, last_price, expires_at, options, created_at)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15
+             condition, level, note, set_price, last_price, expires_at, options, created_at,
+             status)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15, ?16
          WHERE EXISTS (SELECT 1 FROM ag_conversation WHERE id = ?3 AND user_id = ?1)",
         params![
             new.user,
@@ -266,16 +287,16 @@ pub fn add(
             stamp(new.expires_at),
             new.set_with.stored()?,
             stamp(now),
+            status,
         ],
     )?;
     if stored == 0 {
-        return Ok(Err(check_backs::CHAT_DELETED.into()));
+        return Ok(None);
     }
     let id = tx.last_insert_rowid();
-    note_outside(&tx, new.conversation, new.outside)?;
-    prune(&tx, new.conversation)?;
-    tx.commit()?;
-    Ok(Ok(id))
+    note_outside(tx, new.conversation, new.outside)?;
+    prune(tx, new.conversation)?;
+    Ok(Some(id))
 }
 
 /// Why no more may be set; none while there is room.

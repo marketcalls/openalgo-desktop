@@ -92,6 +92,18 @@ fn waiting(ctx: &AppState) -> Vec<String> {
             unread = true;
         }
     }
+    match ctx
+        .sqlite
+        .conn()
+        .and_then(|c| crate::agent::routines::at_close::that_are_on(&c))
+    {
+        Ok(on) if !on.is_empty() => items.push(automations_waiting(&on)),
+        Ok(_) => {}
+        Err(e) => {
+            tracing::warn!("Quit: could not read the Agent's automations: {}", e);
+            unread = true;
+        }
+    }
     let starts = scheduled_starts(ctx, &mut unread);
     if !starts.is_empty() {
         items.push(format!(
@@ -103,6 +115,21 @@ fn waiting(ctx: &AppState) -> Vec<String> {
         items.push("OpenAlgo could not check which strategies wait for alerts or schedules. Check them before you quit.".into());
     }
     items
+}
+
+/// The Agent's automations that are on, whatever starts them.
+fn automations_waiting(on: &[String]) -> String {
+    let (word, does) = if on.len() == 1 {
+        ("Automation", "does")
+    } else {
+        ("Automations", "do")
+    };
+    format!(
+        "{} {} {} not run until you open OpenAlgo and sign in again. A time, event or webhook call that comes meanwhile is missed.",
+        word,
+        names(on),
+        does
+    )
 }
 
 /// Active Flow workflows: their schedules, alerts, order watches and
@@ -249,6 +276,16 @@ mod tests {
         assert!(waiting(&t.ctx)
             .iter()
             .any(|i| i.starts_with("Flow workflow Opening range is active;")));
+    }
+
+    #[test]
+    fn automations_that_are_on_are_named() {
+        assert_eq!(
+            automations_waiting(&["Open".into()]),
+            "Automation Open does not run until you open OpenAlgo and sign in again. A time, event or webhook call that comes meanwhile is missed."
+        );
+        assert!(automations_waiting(&["A".into(), "B".into()])
+            .starts_with("Automations A and B do not run until"));
     }
 
     #[test]

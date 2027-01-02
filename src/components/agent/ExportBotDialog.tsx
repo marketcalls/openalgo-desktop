@@ -75,7 +75,7 @@ function ExportForm({ bot, onDone }: { bot: MemoryBot; onDone: () => void }) {
     queryKey: transferQueryKeys.summary(owner),
     queryFn: () => getTransferSummary(owner),
   })
-  const forgotten = forgottenLine(summary.data?.forgotten_in_skills ?? 0)
+  const forgotten = forgottenLine(summary.data)
   const hasChats = (summary.data?.bot_chats?.count ?? 0) > 0
   const save = useMutation({
     mutationFn: () => exportAgent({ bot: owner, memory: withMemory, chats: withChats && hasChats }),
@@ -90,8 +90,9 @@ function ExportForm({ bot, onDone }: { bot: MemoryBot; onDone: () => void }) {
       <DialogHeader>
         <DialogTitle>Export {bot.name}</DialogTitle>
         <DialogDescription>
-          The file holds its name, look, job, instructions, tools and learned skills, and the
-          uploaded skills it has on. Keys, its model and its connectors' sign-ins stay here.
+          The file holds its name, look, job, instructions, tools, learned skills, automations and
+          price watches, and the uploaded skills it has on. Keys, webhook addresses, its model and
+          its connectors' sign-ins stay here.
         </DialogDescription>
       </DialogHeader>
       <div className="space-y-3">

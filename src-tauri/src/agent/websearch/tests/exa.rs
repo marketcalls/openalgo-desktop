@@ -5,7 +5,7 @@
 use super::*;
 use crate::agent::outbound::fake::{closed_port, Answer};
 use crate::agent::websearch::exa::{fetch, research, search, without_sites};
-use crate::agent::websearch::providers::{Outcome, MAX_CITATIONS, RESEARCH_INSTRUCTIONS};
+use crate::agent::websearch::providers::{Age, Outcome, MAX_CITATIONS, RESEARCH_INSTRUCTIONS};
 use crate::security::Secret;
 use serde_json::json;
 
@@ -20,7 +20,7 @@ fn key() -> Secret {
 async fn all_three(net: &Net) -> [Outcome; 3] {
     [
         search(net, "reliance", 3, &key()).await,
-        fetch(net, SCREENER, &key()).await,
+        fetch(net, SCREENER, &key(), Age::Usual).await,
         research(net, "reliance", &key()).await,
     ]
 }
@@ -120,7 +120,7 @@ async fn a_page_is_read_as_text() {
                    "statuses": [{"id": SCREENER, "status": "success"}]}),
         )],
     );
-    let o = fetch(&net_on(&fake, 8), SCREENER, &key()).await;
+    let o = fetch(&net_on(&fake, 8), SCREENER, &key(), Age::Usual).await;
     assert!(o.ok && o.key_used);
     assert_eq!(
         (o.text.as_str(), o.title.as_str(), o.final_url.as_str()),
@@ -158,7 +158,7 @@ async fn a_page_it_could_not_read_is_a_failure_inside_a_200() {
         let body = json!({"results": [],
             "statuses": [{"id": SCREENER, "status": "error", "error": error}]});
         fake.script(EXA_CONTENTS, vec![Answer::json(200, body)]);
-        let o = fetch(&net_on(&fake, 8), SCREENER, &key()).await;
+        let o = fetch(&net_on(&fake, 8), SCREENER, &key(), Age::Usual).await;
         assert!(!o.ok && o.key_used);
         assert_eq!(o.error, expected);
     }

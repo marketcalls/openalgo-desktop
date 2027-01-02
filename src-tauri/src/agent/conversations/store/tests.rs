@@ -11,6 +11,8 @@ fn db() -> Connection {
     crate::agent::media::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();
+    crate::agent::routines::store::migrate(&c).unwrap();
+    crate::agent::routines::store::reports::migrate(&c).unwrap();
     crate::agent::check_backs::store::migrate(&c).unwrap();
     crate::agent::watches::store::migrate(&c).unwrap();
     c
@@ -59,6 +61,49 @@ fn rows_read_back_as_the_web_writes_them() {
     // Adding a message moves the conversation up.
     let listed = list_conversations(&c, "trader", &[], OfBot::Any, 100).unwrap();
     assert_eq!(listed[0].updated_at, stamp(later));
+}
+
+/// Only what the trader typed are their words: not what OpenAlgo asked for
+/// them, not what a webhook sent, and not the report of an automation.
+#[test]
+fn the_traders_words_are_only_those_they_typed() {
+    let c = db();
+    let conv = create_conversation(&c, "trader", None, "chat", t0()).unwrap();
+    add_message(&c, conv.id, "user", "typed", None, None, t0()).unwrap();
+    for origin in [
+        TurnOrigin::Routine,
+        TurnOrigin::CheckBack,
+        TurnOrigin::Watch,
+    ] {
+        let new = NewMessage {
+            role: "user",
+            content: "sent to the webhook",
+            tools: None,
+            notices: None,
+            sent_mid_turn: false,
+            origin: Some(origin),
+        };
+        insert_message(&c, conv.id, &new, t0()).unwrap();
+    }
+    let report = json!([{"type": "report", "routine": "Brief"}]);
+    add_message(
+        &c,
+        conv.id,
+        "assistant",
+        "reported",
+        None,
+        Some(&report),
+        t0(),
+    )
+    .unwrap();
+    let words = trader_messages(&c, conv.id, 10).unwrap();
+    let words: Vec<&str> = words.iter().map(|(text, _)| text.as_str()).collect();
+    assert!(words.contains(&"typed"));
+    assert!(
+        words.iter().all(|w| ["typed", ""].contains(w)),
+        "{:?}",
+        words
+    );
 }
 
 #[test]
@@ -245,6 +290,8 @@ fn from_before_the_floor(named: &str) -> Connection {
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();
+    crate::agent::routines::store::migrate(&c).unwrap();
+    crate::agent::routines::store::reports::migrate(&c).unwrap();
     crate::agent::check_backs::store::migrate(&c).unwrap();
     crate::agent::watches::store::migrate(&c).unwrap();
     c

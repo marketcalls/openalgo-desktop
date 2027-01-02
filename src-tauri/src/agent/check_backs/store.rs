@@ -15,6 +15,7 @@
 use super::times::label;
 use crate::agent::also_send::{SendTo, SetWith};
 use crate::agent::bots::lasting::note_outside;
+use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::{iso, stamp, STORED};
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
@@ -420,11 +421,14 @@ pub fn set_paused(
     get(conn, id, user)
 }
 
-/// Whether the bot of a row of `$table` may start anything by itself.
+/// Whether the bot of a row of `$table` may start anything by itself: Pause
+/// all is off, and its own "Automations on" is on.
 macro_rules! automations_on {
     ($table:literal) => {
         concat!(
-            "CASE WHEN ",
+            "NOT EXISTS (SELECT 1 FROM ag_setting p
+                         WHERE p.key = 'automations_paused' AND p.value = 'true')
+             AND CASE WHEN ",
             $table,
             ".bot_id IS NULL
                 THEN NOT EXISTS (SELECT 1 FROM ag_builtin_bot b WHERE b.automations_on = 0)
@@ -436,6 +440,19 @@ macro_rules! automations_on {
     };
 }
 pub(in crate::agent) use automations_on;
+
+/// A switch over a bot's automations, or over every bot's for none, is on
+/// again: what came due behind it counts its lateness from now, so none of it
+/// is too late for that reason.
+pub fn held_no_more(tx: &Connection, of: Option<&Owner>, now: DateTime<Utc>) -> Result<()> {
+    tx.execute(
+        "UPDATE ag_check_back SET resumed_at = ?1
+         WHERE status = 'pending' AND due_at <= ?1
+         AND (?2 IS NULL OR (user_id = ?2 AND bot_id IS ?3))",
+        params![stamp(now), of.map(|of| &of.user), of.and_then(|of| of.bot)],
+    )?;
+    Ok(())
+}
 
 /// What has come due by `now`, or is to be tried again by then, the earliest
 /// first.

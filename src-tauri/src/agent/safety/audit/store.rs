@@ -9,10 +9,11 @@
 //! answers, so two calls of one tool in one run can be told apart.
 
 use crate::agent::bots::store::Owner;
-use crate::agent::conversations::store::iso;
+use crate::agent::conversations::store::{iso, maybe_moment, moment, stamp};
 use crate::db::sqlite::migrations::add_column;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
+use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
@@ -186,6 +187,53 @@ pub fn own(conn: &Connection, chats: &[(i64, Owner)]) -> Result<()> {
     }
     tx.commit()?;
     Ok(())
+}
+
+/// One call of a tool that changes something, as its rows say it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Call {
+    pub tool: String,
+    pub at: DateTime<Utc>,
+    /// When its result was written; none for a call that was cut off.
+    pub answered_at: Option<DateTime<Utc>>,
+    /// Whether the result says what became of it.
+    pub known: bool,
+}
+
+/// The calls since `since`, the earliest first.
+pub fn calls_since(conn: &Connection, since: DateTime<Utc>) -> Result<Vec<Call>> {
+    let mut st = conn.prepare(
+        "SELECT a.tool, a.ts, r.ts, r.response FROM ag_audit a
+         LEFT JOIN ag_audit r ON r.attempt_id = a.id AND r.phase = 'result'
+         WHERE a.phase = 'attempt' AND a.ts >= ?1 ORDER BY a.id",
+    )?;
+    let calls = st
+        .query_map([stamp(since)], |r| {
+            let response: Option<String> = r.get(3)?;
+            let response = response.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+            Ok(Call {
+                tool: r.get(0)?,
+                at: moment(r, 1)?,
+                answered_at: maybe_moment(r, 2)?,
+                known: response.is_some_and(|answer| answer["status"] != "unknown"),
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(calls)
+}
+
+/// Whether a row since `since` names an order: a call that placed it, or one
+/// that was about it.
+pub fn names_order(conn: &Connection, orderid: &str, since: DateTime<Utc>) -> Result<bool> {
+    let quoted = json!(orderid).to_string();
+    let bare = format!("\"orderid\":{}", orderid);
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ag_audit
+             WHERE ts >= ?1 AND (instr(COALESCE(order_ids, ''), ?2) > 0
+                OR instr(COALESCE(args, ''), ?2) > 0 OR instr(COALESCE(args, ''), ?3) > 0))",
+        params![stamp(since), quoted, bare],
+        |r| r.get(0),
+    )?)
 }
 
 /// What a read narrows to (the web's `list_audit` filters).

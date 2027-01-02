@@ -3,6 +3,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { agentQueryKeys } from '@/api/agent'
+import { routineKeys } from '@/api/agentRoutines'
 import { testSocket as socket } from '@/test/fakeSocket'
 import { useChatStep } from './liveStatus'
 import { useAgentEvents } from './pageEvents'
@@ -28,6 +29,8 @@ const KEYS = {
   watchesElsewhere: agentQueryKeys.watches(8),
   inbox: agentQueryKeys.inbox(),
   botChanges: agentQueryKeys.botChanges(3),
+  routines: routineKeys.of('all'),
+  builtinRoutines: routineKeys.of('builtin'),
 }
 
 function mountAll() {
@@ -89,6 +92,16 @@ describe('useAgentEvents', () => {
     expect(reads).toMatchObject({ list: 1, open: 1, bots: 1 })
   })
 
+  it("reads every bot's automations again when one changes, and no chat", async () => {
+    const { reads } = mountAll()
+    await waitFor(() => expect(reads.routines).toBe(1))
+
+    socket.push('agent_routines', {})
+
+    await waitFor(() => expect(reads).toMatchObject({ routines: 2, builtinRoutines: 2 }))
+    expect(reads).toMatchObject({ list: 1, open: 1, bots: 1 })
+  })
+
   it("reads a chat's check-backs again when one changes, and no other chat's", async () => {
     const { reads } = mountAll()
     await waitFor(() => expect(reads.checkBacks).toBe(1))
@@ -142,6 +155,8 @@ describe('useAgentEvents', () => {
         watchesElsewhere: 2,
         inbox: 2,
         botChanges: 2,
+        routines: 2,
+        builtinRoutines: 2,
       })
     )
   })
@@ -160,7 +175,7 @@ describe('useAgentEvents', () => {
 
   it('stops listening when the page goes', () => {
     const { view } = mountAll()
-    expect(socket.listeners()).toBe(8)
+    expect(socket.listeners()).toBe(9)
 
     view.unmount()
 

@@ -14,6 +14,7 @@
 //! than a file takes (the web keeps the oldest and does not say so), and a
 //! file an import would refuse for its size is not handed out.
 
+mod automations;
 mod bot;
 mod documents;
 
@@ -203,8 +204,11 @@ impl Writer<'_> {
             masker: self.masker,
         };
         let skills = learned.skills()?;
+        let (automations, watches) = (learned.automations()?, learned.watches()?);
         self.counts.bots += 1;
         self.counts.skills += skills.len();
+        self.counts.routines += automations.len();
+        self.counts.watches += watches.len();
         let mut parts = vec![
             (
                 "bot",
@@ -216,8 +220,8 @@ impl Writer<'_> {
                 ))?,
             ),
             ("skills", text(&skills)?),
-            ("routines", text(&automations())?),
-            ("watches", text(&automations())?),
+            ("routines", text(&automations)?),
+            ("watches", text(&watches)?),
         ];
         if scope.memory {
             let memory = learned.memory(today(self.app))?;
@@ -358,12 +362,6 @@ impl Writer<'_> {
     }
 }
 
-/// A bot's routines or its watches. This version has none yet: when it does,
-/// this is where they are written.
-fn automations() -> Vec<Value> {
-    Vec::new()
-}
-
 /// A bot's name in a file's name: lowercase words joined by hyphens.
 fn slug(name: &str) -> String {
     let lower = name.to_lowercase();
@@ -380,9 +378,9 @@ fn slug(name: &str) -> String {
 }
 
 /// What an export of everything would hold, counted before it is made, with
-/// the chats of `bot` when one is asked about. `forgotten_in_skills` counts
-/// the learned skills, of that bot or of all, that go whole although they name
-/// something forgotten.
+/// the chats of `bot` when one is asked about. `forgotten_in_skills` and
+/// `forgotten_in_automations` count the learned skills and the automations, of
+/// that bot or of all, that go whole although they name something forgotten.
 pub fn summary(
     app: &AppState,
     conn: &Connection,
@@ -414,11 +412,14 @@ pub fn summary(
             std::iter::once(None).chain(own).collect()
         }
     };
-    let mut named = 0;
+    let (mut in_skills, mut in_automations) = (0, 0);
     for bot in asked {
         let user = user.to_string();
-        named += bot::skills_naming_forgotten(conn, &Owner { user, bot })?;
+        let owner = Owner { user, bot };
+        in_skills += bot::skills_naming_forgotten(conn, &owner)?;
+        in_automations += automations::naming_forgotten(conn, &owner)?;
     }
-    found["forgotten_in_skills"] = named.into();
+    found["forgotten_in_skills"] = in_skills.into();
+    found["forgotten_in_automations"] = in_automations.into();
     Ok(found)
 }

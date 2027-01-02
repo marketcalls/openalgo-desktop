@@ -10,13 +10,13 @@
 //! that lets anything trade, run or call out.
 
 use super::archive::{self, Parts};
+use super::automations;
 use super::fields::{self, longer_than, no_credentials, refused, Fields, MAX_VALUES};
 use super::mask::Masker;
 use super::package::{
     Bot, Call, Chat, Checked, Connector, Kind, LearnedSkill, Message, Package, Profile,
     SkillChange, Stop, BUILTIN_KEY, FORMAT, MAX_ARCHIVE_LINES, MAX_BOTS, MAX_CALLS, MAX_CHATS,
-    MAX_CONNECTORS, MAX_HISTORY, MAX_MESSAGES, MAX_MESSAGE_CHARS, MAX_PACKS, MAX_ROUTINES,
-    MAX_SETTINGS, MAX_WATCHES, VERSION,
+    MAX_CONNECTORS, MAX_HISTORY, MAX_MESSAGES, MAX_MESSAGE_CHARS, MAX_PACKS, MAX_SETTINGS, VERSION,
 };
 use super::skill_packs::{no_twins, packs_in, pages_of};
 use crate::agent::bots::checks::described;
@@ -29,6 +29,7 @@ use crate::agent::bots::BUILTIN_NAME;
 use crate::agent::skills::registry::MAX_NAME_CHARS;
 use crate::agent::skills::uploads::Pack;
 use crate::agent::unattended::TurnOrigin;
+use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -55,6 +56,7 @@ const ACTORS: [&str; 3] = ["bot", "person", "undo"];
 /// Reads one file: what its values may still come to, and how its chats.
 struct Reader<'a> {
     masker: &'a Masker,
+    now: DateTime<Utc>,
     values: usize,
     chats: usize,
     messages: usize,
@@ -85,10 +87,16 @@ fn is_wanted(path: &str) -> bool {
 }
 
 /// An `openalgo.agent` zip, read and checked.
-pub fn openalgo_file(data: &[u8], sha256: String, masker: &Masker) -> Checked<Package> {
+pub fn openalgo_file(
+    data: &[u8],
+    sha256: String,
+    masker: &Masker,
+    now: DateTime<Utc>,
+) -> Checked<Package> {
     let mut parts = archive::unpacked(data, is_wanted)?;
     let mut reader = Reader {
         masker,
+        now,
         values: MAX_VALUES,
         chats: MAX_CHATS,
         messages: MAX_MESSAGES,
@@ -240,6 +248,9 @@ impl Reader<'_> {
             ));
         }
         let memory = Fields::of_optional(Some(&memory), format!("{} memory", at), masker)?;
+        let (part, mut left_out) = ((at.as_str(), masker), Vec::new());
+        let automations = automations::automations(&routines, part, self.now, &mut left_out)?;
+        let watches = automations::watches(&watches, part, self.now, &mut left_out)?;
         Ok(Bot {
             key: key.to_string(),
             builtin,
@@ -250,7 +261,9 @@ impl Reader<'_> {
             skills: learned(&skills, &at, masker)?,
             calls: calls(&journal, &at, masker)?,
             chats: self.chats(&chats, &at)?,
-            left_out: automations(&routines, &watches, &at, masker)?,
+            automations,
+            watches,
+            left_out,
         })
     }
 
@@ -491,6 +504,10 @@ fn message(at: String, value: &Value, masker: &Masker) -> Checked<Option<Message
         role,
         content: fields.text("content", "text", MAX_MESSAGE_CHARS)?,
         origin: TurnOrigin::of_file(fields.get("origin").filter(|_| role == "user")),
+        report: match role {
+            "assistant" => fields.optional("report", "report", CHAT_TITLE_CHARS)?,
+            _ => None,
+        },
         created_at: fields.moment("created_at", "time")?,
         tools,
     }))
@@ -518,35 +535,4 @@ fn connector(fields: &Fields<'_>) -> Checked<Connector> {
             .flag("address_hidden", "address")?
             .unwrap_or_default(),
     })
-}
-
-/// A bot's routines and its watches: looked through and left out, as this
-/// version has neither. When it has, this is where they are read.
-fn automations(
-    routines: &Value,
-    watches: &Value,
-    at: &str,
-    masker: &Masker,
-) -> Checked<Vec<String>> {
-    let named = |raw: &Value, what: &str, most: usize| -> Checked<usize> {
-        let listed = fields::items(Some(raw), &format!("{} {}", at, what), most)?;
-        for (at, value) in &listed {
-            Fields::of(value, at.as_str(), masker)?;
-        }
-        Ok(listed.len())
-    };
-    let left_out = |n: usize, one: &str, many: &str| {
-        let what = match n {
-            0 => return None,
-            1 => format!("1 {} was", one),
-            n => format!("{} {} were", n, many),
-        };
-        Some(format!("{} left out: this version of OpenAlgo Desktop cannot take automations yet. Keep the file, and import it again when it can.", what))
-    };
-    let routines = named(routines, "routines", MAX_ROUTINES)?;
-    let watches = named(watches, "watches", MAX_WATCHES)?;
-    Ok(left_out(routines, "routine", "routines")
-        .into_iter()
-        .chain(left_out(watches, "price watch", "price watches"))
-        .collect())
 }

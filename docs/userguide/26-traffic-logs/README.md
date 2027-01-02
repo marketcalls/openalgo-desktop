@@ -26,8 +26,8 @@ Dashboard**.
 
 Never recorded: request or response bodies, query strings, headers other than
 Host, and your API key. The secret part of a strategy webhook address, of
-a Chartink webhook address and of a Flow webhook address is replaced before
-the path is stored (a Flow address keeps a symbol after it, as in
+a Chartink webhook address, of a Flow webhook address and of an automation's
+webhook address is replaced before the path is stored (a Flow address keeps a symbol after it, as in
 `/flow/webhook/<redacted>/SBIN`); a `?secret=` is never stored, as no query
 string is.
 

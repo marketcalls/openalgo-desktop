@@ -23,6 +23,7 @@ mod research;
 mod sources;
 mod taint;
 mod tool;
+mod watched;
 
 use super::page_reader::Reach;
 use super::providers::Net;

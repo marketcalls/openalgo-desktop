@@ -434,7 +434,9 @@ async fn only_the_two_saves_are_let_through_and_no_tool_takes_a_level() {
             "close_position",
             "modify_order",
             "place_order",
-            "place_smart_order"
+            "place_smart_order",
+            "routine_delete",
+            "routine_resume"
         ]
     );
     let replaces = |value: Value| {

@@ -38,6 +38,7 @@ use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Refused, Vocabulary};
 use crate::agent::mcp::tool_names::is_plain;
 use crate::agent::mcp::view_reads::{Answered, ViewRead, KEPT_FOR};
+use crate::agent::routines::happenings::origin;
 use crate::agent::tools::mcp::{answer_key, fits, readable, GROUP, MAX_ARGUMENT_CHARS};
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
@@ -349,7 +350,7 @@ async fn kept_or_asked(
         .map_err(|_| broken())?;
     let (name, sent) = (asked.tool.as_str(), &arguments);
     let call = move |client: Arc<McpClient>, credentials: Arc<Credentials>| async move {
-        client.call_tool(&credentials, name, sent).await
+        origin::connector_runs(app, client.call_tool(&credentials, name, sent)).await
     };
     let (answered, kept_for) = match app.agent.mcp().ask(app, &spec, call).await {
         Ok(result) => {

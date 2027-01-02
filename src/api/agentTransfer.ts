@@ -25,6 +25,8 @@ export interface TransferSummary {
   bot_chats?: ChatTotals
   /** Learned skills that go whole though they name something a bot was asked to forget. */
   forgotten_in_skills: number
+  /** Automations that go whole though they name it. */
+  forgotten_in_automations: number
 }
 
 export async function getTransferSummary(bot?: number | 'builtin'): Promise<TransferSummary> {
@@ -125,6 +127,32 @@ export interface TransferRename {
   to: string
 }
 
+/** An automation of the file, as it is stored: off, and never offered orders. */
+export interface TransferAutomation {
+  name: string
+  task: string
+  trigger: 'schedule' | 'event' | 'webhook'
+  /** What starts it, in words. */
+  when: string
+  /** The address of the page it watches, for one that does. */
+  page: string | null
+  ai_runs_per_day: number
+  web_search: boolean
+  /** What it lost on the way, each in a sentence. */
+  notes: string[]
+}
+
+/** A price watch of the file, which comes in paused. */
+export interface TransferPriceWatch {
+  symbol: string
+  exchange: string
+  /** `at or above 24,500.00`. */
+  when: string
+  /** What the bot is told once the price is met. */
+  note: string
+  expires_at: string
+}
+
 export interface TransferBotReview {
   /** Its name in the file: `builtin` or `bot-<n>`. */
   key: string
@@ -155,6 +183,8 @@ export interface TransferBotReview {
   switches: Record<string, unknown>
   counts: Record<TransferCountKind, TransferCount>
   archive_lines: number
+  automations: TransferAutomation[]
+  price_watches: TransferPriceWatch[]
   renamed: TransferRename[]
   notes: string[]
 }
@@ -202,6 +232,8 @@ export interface TransferBotResult {
   name: string
   new: boolean
   counts: Record<TransferCountKind | 'archive', number>
+  /** The chat its price watches came into; null when it brought none. */
+  watch_chat: number | null
   renamed: TransferRename[]
 }
 

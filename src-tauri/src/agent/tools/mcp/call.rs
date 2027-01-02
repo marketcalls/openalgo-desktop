@@ -11,6 +11,7 @@ use crate::agent::mcp::headers::Credentials;
 use crate::agent::mcp::listing::{tool_name, Listed};
 use crate::agent::mcp::registry::McpServerSpec;
 use crate::agent::mcp::taint::{construct, Vocabulary};
+use crate::agent::routines::happenings::origin;
 use crate::agent::tools::service::py_repr;
 use serde_json::{Map, Value};
 use std::sync::Arc;
@@ -196,9 +197,9 @@ pub(super) async fn call(t: &McpTool, ctx: &ToolCtx, args: &Map<String, Value>) 
     if let Some(told) = answer::of_kept(ctx, &sent, &wants).await {
         return told;
     }
-    let (called, with) = (sent.name, sent.arguments);
+    let (app, called, with) = (&ctx.app, sent.name, sent.arguments);
     let call = move |client: Arc<McpClient>, credentials: Arc<Credentials>| async move {
-        client.call_tool(&credentials, called, with).await
+        origin::connector_runs(app, client.call_tool(&credentials, called, with)).await
     };
     let answered = ctx.app.agent.mcp().ask(&ctx.app, &spec, call).await;
     answer::finished(t, ctx, &sent, &wants, answered).await

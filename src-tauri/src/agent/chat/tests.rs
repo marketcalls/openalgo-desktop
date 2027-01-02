@@ -17,6 +17,9 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 mod attachments;
+mod automation_events;
+mod automation_pages;
+mod bot_routines;
 mod bots;
 mod cards;
 mod check_backs;
@@ -31,6 +34,7 @@ mod model;
 mod own_bot;
 mod questions;
 pub(crate) mod quick_model;
+mod routines;
 mod sent_key;
 mod session_end;
 mod steps;

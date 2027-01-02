@@ -53,8 +53,12 @@ pub fn not_found(path: &str) -> Response {
 }
 
 /// Webhook addresses whose next segment is the credential.
-const CREDENTIAL_PREFIXES: [&str; 3] =
-    ["/strategy/webhook/", "/flow/webhook/", "/chartink/webhook/"];
+const CREDENTIAL_PREFIXES: [&str; 4] = [
+    "/strategy/webhook/",
+    "/flow/webhook/",
+    "/chartink/webhook/",
+    crate::agent::routines::webhooks::PATH,
+];
 
 /// The web's `redact_url_credentials` on a request path: the segment after
 /// a webhook prefix (any case) becomes `<redacted>`, so a 404 never echoes
@@ -344,6 +348,7 @@ mod tests {
             ("/flow/webhook/abc", "/flow/webhook/<redacted>"),
             ("/flow/webhook/abc/NIFTY", "/flow/webhook/<redacted>/NIFTY"),
             ("/strategy/webhook/abc", "/strategy/webhook/<redacted>"),
+            ("/agent/webhook/abc", "/agent/webhook/<redacted>"),
             (
                 "/Chartink/Webhook/abc?x=1",
                 "/Chartink/Webhook/<redacted>?x=1",

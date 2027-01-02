@@ -28,6 +28,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
     connectors: 1,
     chats: { count: 12, messages: 340, bytes: 1_400_000 },
     forgotten_in_skills: 2,
+    forgotten_in_automations: 0,
   }),
   exportAgent: async (scope: ExportScope) => {
     state.exported.push(scope)
@@ -95,6 +96,7 @@ vi.mock('@/api/agentTransfer', async (importOriginal) => ({
           name: 'Options desk',
           new: false,
           counts: { facts: 4, skills: 0, routines: 1, watches: 0, calls: 0, chats: 0, archive: 0 },
+          watch_chat: null,
           renamed: [],
         },
       ],
@@ -148,7 +150,9 @@ describe('MoveAgentSection', () => {
     renderSection()
 
     expect(
-      await screen.findByText(/3 bots with their memory, skills and journal;/)
+      await screen.findByText(
+        /3 bots with their memory, skills, journal, automations and price watches;/
+      )
     ).toBeInTheDocument()
     expect(
       screen.getByText(/12 chats, 340 messages, about 1.4 MB before packing/)
@@ -177,7 +181,7 @@ describe('MoveAgentSection', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Import' })
     const night = await within(dialog).findByRole('region', { name: 'Bot Night watch' })
     expect(within(night).getByText('4 facts added')).toBeInTheDocument()
-    expect(within(night).getByText('1 routine added')).toBeInTheDocument()
+    expect(within(night).getByText('1 automation added')).toBeInTheDocument()
     expect(
       within(dialog).getByText('swing-scan is already taken here, so it comes in as swing-scan-2.')
     ).toBeInTheDocument()
@@ -221,10 +225,13 @@ describe('MoveAgentSection', () => {
       within(dialog)
         .getByText(/Options desk/)
         .closest('li')
-    ).toHaveTextContent('Options desk: 4 facts, 1 routine')
+    ).toHaveTextContent('Options desk: 4 facts, 1 automation')
     expect(
       within(dialog).getByText(/Connectors to set up again in Connectors: Screener/)
     ).toBeInTheDocument()
+    expect(within(dialog).getByText(/^Turn on what you want/)).toHaveTextContent(
+      'automations and price watches on the Automations page'
+    )
     expect(state.imported).toEqual([
       [
         { kind: 'file', file },

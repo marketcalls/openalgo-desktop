@@ -23,10 +23,12 @@
 use crate::agent::bots::store::Owner;
 use crate::agent::check_backs;
 use crate::agent::inbox::{self, WrotePast};
+use crate::agent::routines;
 use crate::agent::unattended::TurnOrigin;
 use crate::agent::watches;
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
+use rusqlite::types::{Type, ValueRef};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 
@@ -35,6 +37,21 @@ pub(crate) const STORED: &str = "%Y-%m-%d %H:%M:%S%.6f";
 
 pub(crate) fn stamp(now: DateTime<Utc>) -> String {
     now.format(STORED).to_string()
+}
+
+/// A stored time, in a column of a row.
+pub(crate) fn moment(r: &Row<'_>, column: usize) -> rusqlite::Result<DateTime<Utc>> {
+    let text: String = r.get(column)?;
+    NaiveDateTime::parse_from_str(&text, STORED)
+        .map(|at| at.and_utc())
+        .map_err(|e| rusqlite::Error::FromSqlConversionFailure(column, Type::Text, Box::new(e)))
+}
+
+pub(crate) fn maybe_moment(r: &Row<'_>, column: usize) -> rusqlite::Result<Option<DateTime<Utc>>> {
+    match r.get_ref(column)? {
+        ValueRef::Null => Ok(None),
+        _ => moment(r, column).map(Some),
+    }
 }
 
 /// A stored time as the web's `_iso`: ISO 8601 with `+00:00`, microseconds
@@ -157,6 +174,9 @@ pub struct Conversation {
     pub bot_id: Option<i64>,
     /// The model it was moved to; none follows its bot's.
     pub model_id: Option<i64>,
+    /// What it is to an automation ([`routines::store::chats`]), and which.
+    pub kind: Option<String>,
+    pub routine_id: Option<i64>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -171,8 +191,10 @@ impl Conversation {
             session_id: r.get(4)?,
             bot_id: r.get(5)?,
             model_id: r.get(6)?,
-            created_at: r.get(7)?,
-            updated_at: r.get(8)?,
+            kind: r.get(7)?,
+            routine_id: r.get(8)?,
+            created_at: r.get(9)?,
+            updated_at: r.get(10)?,
         })
     }
 
@@ -187,14 +209,16 @@ impl Conversation {
             "agno_session_id": self.session_id,
             "bot_id": self.bot_id,
             "model_id": self.model_id,
+            "kind": self.kind,
+            "routine_id": self.routine_id,
             "created_at": iso(&self.created_at),
             "updated_at": iso(&self.updated_at),
         })
     }
 }
 
-const CONVERSATION_COLUMNS: &str =
-    "id, user_id, title, surface, agno_session_id, bot_id, model_id, created_at, updated_at";
+const CONVERSATION_COLUMNS: &str = "id, user_id, title, surface, agno_session_id, bot_id, \
+     model_id, kind, routine_id, created_at, updated_at";
 
 /// One message row.
 #[derive(Debug, Clone, PartialEq)]
@@ -317,6 +341,8 @@ pub fn insert_conversation(
         session_id: None,
         bot_id: new.bot_id,
         model_id: None,
+        kind: None,
+        routine_id: None,
         created_at: ts.clone(),
         updated_at: ts,
     })
@@ -359,7 +385,8 @@ pub enum OfBot {
 }
 
 /// A user's conversations, most recently updated first, on any of
-/// `surfaces` (all when empty) and of one bot or every one.
+/// `surfaces` (all when empty) and of one bot or every one. The chat an
+/// automation's run answers in is left out ([`crate::agent::routines`]).
 pub fn list_conversations(
     conn: &Connection,
     user: &str,
@@ -370,7 +397,7 @@ pub fn list_conversations(
     let surface_list = serde_json::to_string(surfaces)?;
     let sql = format!(
         "SELECT {} FROM ag_conversation
-         WHERE user_id = ?1
+         WHERE user_id = ?1 AND COALESCE(kind, '') <> 'run'
            AND (?2 = '[]' OR surface IN (SELECT value FROM json_each(?2)))
            AND (?4 OR bot_id IS ?5)
          ORDER BY updated_at DESC, id DESC LIMIT ?3",
@@ -440,9 +467,8 @@ pub fn keep_first_model(conn: &Connection, id: i64, model_id: i64) -> Result<()>
     Ok(())
 }
 
-/// Delete a conversation with its messages, waiting ones included, its runs,
-/// paused runs, what waits on the trader in it and when its bot comes back to
-/// it; false when it is not the user's.
+/// Delete a conversation with all that is kept of it; false when it is not
+/// the user's.
 pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
     let owned: Option<i64> = tx
@@ -455,6 +481,15 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
     if owned.is_none() {
         return Ok(false);
     }
+    delete_in(&tx, id)?;
+    tx.commit()?;
+    Ok(true)
+}
+
+/// Delete a conversation with its messages, waiting ones included, its runs,
+/// paused runs and what waits on the trader in it, in the caller's
+/// transaction.
+pub fn delete_in(tx: &Connection, id: i64) -> Result<()> {
     tx.execute("DELETE FROM ag_message WHERE conversation_id = ?1", [id])?;
     tx.execute("DELETE FROM ag_run WHERE conversation_id = ?1", [id])?;
     tx.execute("DELETE FROM ag_paused_run WHERE conversation_id = ?1", [id])?;
@@ -462,13 +497,13 @@ pub fn delete_conversation(conn: &Connection, id: i64, user: &str) -> Result<boo
         "DELETE FROM ag_queued_message WHERE conversation_id = ?1",
         [id],
     )?;
-    crate::agent::media::store::forget_chat(&tx, id)?;
-    inbox::store::forget_chat(&tx, id)?;
-    check_backs::store::forget_chat(&tx, id)?;
-    watches::store::forget_chat(&tx, id)?;
+    crate::agent::media::store::forget_chat(tx, id)?;
+    inbox::store::forget_chat(tx, id)?;
+    routines::store::chats::forget(tx, id)?;
+    check_backs::store::forget_chat(tx, id)?;
+    watches::store::forget_chat(tx, id)?;
     tx.execute("DELETE FROM ag_conversation WHERE id = ?1", [id])?;
-    tx.commit()?;
-    Ok(true)
+    Ok(())
 }
 
 /// A message to be stored.
@@ -877,8 +912,9 @@ pub fn open_approvals(
 
 /// Whether the chat waits for the trader, so that no waiting message is
 /// asked past them: an approval is open in it, or its last word is a question
-/// of the model's (the web's `_answer_awaited`). A summary of the chat is no
-/// word in it; a fresh start leaves the question behind.
+/// of the model's (the web's `_answer_awaited`). A summary of the chat and an
+/// automation's report in it are no word in it; a fresh start leaves the
+/// question behind.
 pub fn awaits_trader(conn: &Connection, conversation_id: i64, now: DateTime<Utc>) -> Result<bool> {
     if !open_approvals(conn, conversation_id, now)?.is_empty() {
         return Ok(true);
@@ -890,6 +926,8 @@ pub fn awaits_trader(conn: &Connection, conversation_id: i64, now: DateTime<Utc>
                 WHERE json_extract(value, '$.type') = 'question')
              FROM ag_message
              WHERE conversation_id = ?1 AND NOT (role = 'compaction' AND content <> '')
+               AND NOT EXISTS (SELECT 1 FROM json_each(COALESCE(notices, '[]'))
+                               WHERE json_extract(value, '$.type') = 'report')
              ORDER BY id DESC LIMIT 1",
             [conversation_id],
             |r| r.get::<_, bool>(0),

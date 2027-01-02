@@ -51,6 +51,8 @@ const LIVE: UpdateActivity = {
   sandbox_openscript_runs: 0,
   sandbox_scalping_stops: 0,
   sandbox_open_orders: 0,
+  automations_running: 0,
+  automations_due: 0,
 }
 
 const initial = useUpdateStore.getState()

@@ -24,7 +24,7 @@ use crate::agent::websearch::fetch_url::{
 };
 use crate::agent::websearch::payloads::{FetchFailed, NotOk, PageSlice};
 use crate::agent::websearch::prompt::next_sources;
-use crate::agent::websearch::providers::Outcome;
+use crate::agent::websearch::providers::{Age, Outcome};
 use crate::agent::websearch::settings::Config;
 use crate::agent::websearch::{keyed, label, page_reader, DIRECT, FETCH_PROVIDERS};
 use crate::security::Secret;
@@ -195,7 +195,7 @@ impl WebTool {
                 break;
             }
             let o = match key {
-                Some(key) => keyed::fetch_with(&self.shared.net, name, url, key).await,
+                Some(key) => keyed::fetch_with(&self.shared.net, name, url, key, Age::Usual).await,
                 None => page_reader::fetch(&self.shared.net, url).await,
             };
             mark_used(&ctx.app, &o).await;

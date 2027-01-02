@@ -14,7 +14,8 @@
 //! [`desk`] is what these share. Signing in to one in the browser
 //! ([`sign_in`]) and the access in use ([`renewal`]) go through a service on
 //! this computer ([`service`]). What an answer shows in the chat is in
-//! [`media`]. Nothing here touches the network.
+//! [`media`], and whose an order is that a tool places here in [`placed`].
+//! Nothing here touches the network.
 
 mod action;
 mod client;
@@ -25,6 +26,7 @@ mod kept;
 mod media;
 mod once;
 mod permissions;
+mod placed;
 mod queries;
 mod renewal;
 mod rules;

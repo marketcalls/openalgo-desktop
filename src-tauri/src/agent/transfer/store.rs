@@ -74,7 +74,7 @@ pub fn mark_from_file(conn: &Connection, owner: &Owner, now: DateTime<Utc>) -> R
     Ok(())
 }
 
-/// Whether the bot holds notes, skills or instructions from a file.
+/// Whether the bot holds notes, skills, instructions or automations from a file.
 pub fn is_from_file(conn: &Connection, owner: &Owner) -> Result<bool> {
     Ok(conn.query_row(
         "SELECT EXISTS (SELECT 1 FROM ag_from_file WHERE user_id = ?1 AND bot_id = ?2)",
@@ -83,9 +83,19 @@ pub fn is_from_file(conn: &Connection, owner: &Owner) -> Result<bool> {
     )?)
 }
 
-/// A bot is deleted: its imported calls go to the built-in bot, as what it
-/// did here does, and its mark goes with it.
+/// A bot is deleted, while its chats are still its own: its imported calls go
+/// to the built-in bot, as what it did here does, and its mark goes with it.
+///
+/// SECURITY: its chats go there as well, with answers that had the file's
+/// text in their prompt, so each counts from then on as one that has read
+/// text from outside ([`crate::agent::bots::lasting`]).
 pub fn bot_deleted(conn: &Connection, owner: &Owner) -> Result<()> {
+    conn.execute(
+        "UPDATE ag_conversation SET read_outside = 1
+         WHERE user_id = ?1 AND bot_id = ?2 AND EXISTS
+             (SELECT 1 FROM ag_from_file WHERE user_id = ?1 AND bot_id = ?2)",
+        params![owner.user, owner.key()],
+    )?;
     conn.execute(
         "UPDATE ag_imported_call SET bot_id = NULL WHERE user_id = ?1 AND bot_id IS ?2",
         params![owner.user, owner.bot],
@@ -219,11 +229,12 @@ pub struct ChatHead {
     pub created_at: String,
 }
 
-/// A bot's newest `most` chats, newest first.
+/// A bot's newest `most` chats, newest first. The chat a run of an automation
+/// worked in is left out, as what came of it is in the chat it reported into.
 pub fn newest_chats(conn: &Connection, owner: &Owner, most: usize) -> Result<Vec<ChatHead>> {
     let mut rows = conn.prepare(
         "SELECT id, title, surface, created_at FROM ag_conversation
-         WHERE user_id = ?1 AND bot_id IS ?2 ORDER BY id DESC LIMIT ?3",
+         WHERE user_id = ?1 AND bot_id IS ?2 AND kind IS NOT 'run' ORDER BY id DESC LIMIT ?3",
     )?;
     let found = rows
         .query_map(params![owner.user, owner.bot, most as i64], |r| {
@@ -260,7 +271,7 @@ pub fn chat_totals(conn: &Connection, user: &str, owner: Option<&Owner>) -> Resu
         "SELECT COUNT(DISTINCT c.id), COUNT(m.id),
                 COALESCE(SUM(LENGTH(CAST(m.content AS BLOB)) + COALESCE(LENGTH(CAST(m.tools AS BLOB)), 0)), 0)
          FROM ag_conversation c LEFT JOIN ag_message m ON m.conversation_id = c.id
-         WHERE c.user_id = ?1 AND (?2 OR c.bot_id IS ?3)",
+         WHERE c.user_id = ?1 AND (?2 OR c.bot_id IS ?3) AND c.kind IS NOT 'run'",
         params![user, every, bot],
         |r| {
             Ok(ChatTotals {

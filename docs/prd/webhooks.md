@@ -10,7 +10,9 @@ trader's own computer.
 
 - In: alerts from TradingView and GoCharting, Chartink strategies, the
   strategy webhook, the Flow webhook, the built-in ngrok tunnel, the public
-  address of a server.
+  address of a server. The address of an automation is one more way in, with
+  the tunnel and the logs of this page; what it does is in
+  [agent-and-mcp.md](agent-and-mcp.md) (FR-AI-255 to 257).
 - Out: what a strategy does with an alert
   ([strategy-module-rms.md](strategy-module-rms.md)), what a workflow does
   with it ([flow.md](flow.md)), the REST API itself
@@ -71,7 +73,8 @@ trader's own computer.
 | Lock of a Chartink webhook | 10 wrong addresses in 10 minutes, for 15 minutes or until the strategy is turned off and on |
 | Lock of a strategy webhook | 10 calls from outside its allowlist in 10 minutes, until the trader unlocks it |
 | Lock of a Flow webhook | 10 wrong secrets in 10 minutes, for 15 minutes or until it is unlocked |
-| Size of a strategy or Chartink alert | at most 16,384 bytes |
+| Size of a strategy or Chartink alert, or of a call to an automation | at most 16,384 bytes |
+| Calls to an automation | 10 a minute and 30 runs an hour, whoever calls |
 | Chartink orders | at most 10 a second; 1 second pause after each exit |
 | Chartink orders waiting | at most 1,000 of each kind |
 | Tunnel, connections at once | 128, the next caller is turned away |

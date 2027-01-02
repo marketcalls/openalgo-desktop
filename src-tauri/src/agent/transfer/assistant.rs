@@ -11,12 +11,16 @@
 //! skipped and a long text cut, where a file of OpenAlgo's own is refused.
 //!
 //! SECURITY: a reply that carries a field named like a key is refused whole,
-//! and every text is masked. What it brings becomes notes and skills that
-//! start off: nothing in it is an instruction anything acts on unread.
+//! and every text is masked. What it brings becomes notes, skills that start
+//! off and automations that start off ([`super::automations`]): nothing in it
+//! is an instruction anything acts on unread.
 
+use super::automations::{left_out, switched_off};
 use super::fields::{count, credential_field, longer_than, values_in};
 use super::mask::Masker;
-use super::package::{Bot, Checked, Connector, Kind, LearnedSkill, Package, Profile, Stop};
+use super::package::{
+    Automation, Bot, Checked, Connector, Kind, LearnedSkill, Package, Profile, Stop, MAX_ROUTINES,
+};
 use super::skill_packs::pack_of;
 use crate::agent::bots::checks::{DESCRIPTION_CHARS, INSTRUCTIONS_CHARS, NAME_CHARS};
 use crate::agent::bots::learned_skills::plan::{checked, folded};
@@ -26,10 +30,15 @@ use crate::agent::bots::memory::notes::{fact_key, fact_of, MAX_ENTRY_CHARS};
 use crate::agent::bots::memory::text::{filled_lines, first_chars, one_spaced};
 use crate::agent::bots::service::MAX_BOTS;
 use crate::agent::reordering::seen;
+use crate::agent::routines::checks::{
+    NAME_CHARS as AUTOMATION_NAME_CHARS, TASK_CHARS as AUTOMATION_TASK_CHARS,
+};
+use crate::agent::routines::schedule::ist;
 use crate::agent::skills::loader::SKILL_FILE;
 use crate::agent::skills::registry::MAX_NAME_CHARS;
 use crate::agent::skills::uploads::Pack;
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Offset, Utc};
+use chrono_tz::Tz;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
@@ -40,6 +49,74 @@ const MAX_REPLY_BYTES: usize = 2 << 20;
 const MAX_REPLY_VALUES: usize = 300_000;
 /// The most items read of any list in it.
 const MAX_ITEMS: usize = 500;
+
+/// How a zone that is India's is written, in lowercase.
+const IST_NAMES: [&str; 7] = [
+    "",
+    "asia/kolkata",
+    "asia/calcutta",
+    "ist",
+    "india",
+    "utc+5:30",
+    "+05:30",
+];
+/// How far India is ahead of UTC.
+const IST_MINUTES: i32 = 330;
+const DAY_MINUTES: i32 = 24 * 60;
+
+fn too_many() -> String {
+    format!(
+        "a bot has at most {} automations. It is in the bot's memory archive.",
+        MAX_ROUTINES
+    )
+}
+
+fn is_ist(zone: &str) -> bool {
+    IST_NAMES.contains(&zone.trim().to_lowercase().as_str())
+}
+
+/// A cron line read in `zone`, as it is off UTC now, as the same times in
+/// India. None when no one line says it: a list of minutes, or a day that is
+/// another one in India.
+fn ist_cron(line: &str, zone: &str, now: DateTime<Utc>) -> Option<String> {
+    if is_ist(zone) {
+        return Some(line.to_string());
+    }
+    let zone: Tz = zone.trim().parse().ok()?;
+    let there = now.with_timezone(&zone).offset().fix().local_minus_utc() / 60;
+    let shift = IST_MINUTES - there;
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    let [minute, hours, days @ ..] = fields.as_slice() else {
+        return None;
+    };
+    let every_day = days.iter().all(|field| *field == "*");
+    if days.len() != 3 {
+        return None;
+    }
+    if *hours == "*" && every_day && shift % 60 == 0 {
+        return Some(line.to_string());
+    }
+    let number = |text: &str, below: i32| {
+        let digits = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+        let number: i32 = text.parse().ok().filter(|_| digits)?;
+        (number < below).then_some(number)
+    };
+    let minute = number(minute, 60)?;
+    let hours: Option<Vec<i32>> = hours.split(',').map(|hour| number(hour, 24)).collect();
+    let times: Vec<i32> = hours?
+        .into_iter()
+        .map(|hour| hour * 60 + minute + shift)
+        .collect();
+    let moves = times.iter().any(|at| !(0..DAY_MINUTES).contains(at));
+    if moves && !every_day {
+        return None;
+    }
+    let hours = times.iter().map(|at| at.rem_euclid(DAY_MINUTES) / 60);
+    let hours: BTreeSet<i32> = hours.collect();
+    let hours: Vec<String> = hours.iter().map(i32::to_string).collect();
+    let minute = (minute + shift).rem_euclid(60);
+    Some(format!("{} {} {}", minute, hours.join(","), days.join(" ")))
+}
 
 /// What the trader asks the other assistant.
 pub fn prompt() -> String {
@@ -147,6 +224,7 @@ fn document(text: &str) -> Checked<Value> {
 /// Reads a reply, counting what it hides and noting what it leaves out.
 struct Reader<'a> {
     source: String,
+    now: DateTime<Utc>,
     today: NaiveDate,
     masker: &'a Masker,
     hidden: usize,
@@ -249,7 +327,8 @@ impl Reader<'_> {
             archive.extend(self.entries(&instructions));
         }
         let (skills, packs) = self.skills(raw)?;
-        archive.extend(self.routines(raw));
+        let (automations, unread) = self.routines(raw);
+        archive.extend(unread);
         let bot = Bot {
             key: format!("bot-{}", number),
             profile: Profile {
@@ -263,6 +342,7 @@ impl Reader<'_> {
             notes,
             archive,
             skills,
+            automations,
             ..Bot::default()
         };
         Ok((bot, packs))
@@ -344,25 +424,66 @@ impl Reader<'_> {
         })))
     }
 
-    /// Its routines as lines for the archive: this version of the app has
-    /// none yet, and no time of theirs is read. When it has, this is where
-    /// they are read.
-    fn routines(&mut self, raw: &Value) -> Vec<String> {
-        let mut lines = Vec::new();
+    /// Its routines that read as automations here, and the others as lines for
+    /// the archive.
+    fn routines(&mut self, raw: &Value) -> (Vec<Automation>, Vec<String>) {
+        let (mut kept, mut lines) = (Vec::new(), Vec::new());
         for entry in listed(raw, "routines") {
-            let name = match self.text(&entry["name"], 80) {
+            let name = match self.text(&entry["name"], AUTOMATION_NAME_CHARS) {
                 none if none.is_empty() => "Imported routine".to_string(),
                 name => name,
             };
-            self.left_out.push(format!(
-                "The routine \"{}\" was left out: this version of OpenAlgo Desktop cannot take automations yet. It is in the bot's memory archive, to set up again.",
-                name
-            ));
+            match self.routine(entry, &name) {
+                Ok(_) if kept.len() >= MAX_ROUTINES => {
+                    self.left_out.push(left_out(&name, &too_many()));
+                }
+                Ok(automation) => {
+                    kept.push(automation);
+                    continue;
+                }
+                Err(why) => self.left_out.push(why),
+            }
             let text = self.masker.json(entry).to_string();
             let text = first_chars(&text, 900);
             lines.push(self.entry(&format!("Routine to set up again: {}", text)));
         }
-        lines
+        (kept, lines)
+    }
+
+    /// One of them; or why it is none here.
+    fn routine(&mut self, entry: &Value, name: &str) -> Result<Automation, String> {
+        let task = self.either(entry, ["instruction", "task"], AUTOMATION_TASK_CHARS);
+        let zone = self.text(&entry["time_zone"], 60);
+        let cron = self.text(&entry["cron"], 120);
+        let words = self.text(&entry["schedule_words"], 200);
+        let schedule = match cron.is_empty() {
+            false => ist_cron(&cron, &zone, self.now),
+            true => Some(words.clone()).filter(|words| !words.is_empty() && is_ist(&zone)),
+        };
+        let Some(schedule) = schedule.filter(|_| !task.is_empty()) else {
+            let when = [cron, words].into_iter().find(|when| !when.is_empty());
+            let zone = match zone.is_empty() {
+                true => String::new(),
+                false => format!(", {}", zone),
+            };
+            return Err(format!(
+                "The automation \"{}\" ({}{}) could not be read as a schedule in IST, so it is in the bot's memory archive to set up again.",
+                name,
+                when.as_deref().unwrap_or("no time"),
+                zone
+            ));
+        };
+        let values = Map::from_iter([
+            ("name".to_string(), name.into()),
+            ("task".to_string(), task.into()),
+            ("schedule".to_string(), schedule.into()),
+        ]);
+        switched_off(values, self.now).map_err(|why| {
+            format!(
+                "{} It is in the bot's memory archive.",
+                left_out(name, &why)
+            )
+        })
     }
 
     fn apps(&mut self, raw: &Value) -> Vec<Connector> {
@@ -442,7 +563,7 @@ pub fn assistant_file(
     data: &[u8],
     sha256: String,
     masker: &Masker,
-    today: NaiveDate,
+    now: DateTime<Utc>,
 ) -> Checked<Package> {
     if data.len() > MAX_REPLY_BYTES {
         return Err(Stop::refused(
@@ -457,7 +578,8 @@ pub fn assistant_file(
         source: Some(source)
             .filter(|source| !source.is_empty())
             .unwrap_or_else(|| "another assistant".to_string()),
-        today,
+        now,
+        today: ist(now).date(),
         masker,
         hidden: 0,
         apps: 0,

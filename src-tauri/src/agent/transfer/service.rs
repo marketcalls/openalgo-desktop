@@ -13,7 +13,6 @@ use super::intake::{package_of, Upload};
 use super::mask::{Masker, UNREADABLE};
 use super::package::{Checked, Package, Stop};
 use super::plan::{planned, Here};
-use crate::agent::bots::memory::service::today;
 use crate::agent::bots::of_ref;
 use crate::agent::bots::service::not_found;
 use crate::agent::bots::store::{exists, Owner};
@@ -146,7 +145,7 @@ pub struct Asked {
 
 fn read(ctx: &AppState, asked: Asked, masker: &Masker) -> Checked<(Package, Choices)> {
     let choices = Choices::parse(&asked.choices)?;
-    Ok((package_of(asked.upload, masker, today(ctx))?, choices))
+    Ok((package_of(asked.upload, masker, ctx.now())?, choices))
 }
 
 /// `POST check`: what importing the file would add, merge and skip. Nothing
@@ -190,6 +189,11 @@ pub async fn import(
         Done::Changed(review) => Err(Refusal::new(409, CHANGED, Some(json!({"data": review})))),
         Done::Imported { told, sandbox } => {
             events::bots_changed(app);
+            events::routines_changed(app);
+            let bots = told["bots"].as_array().into_iter().flatten();
+            for chat in bots.filter_map(|bot| bot["watch_chat"].as_i64()) {
+                events::watches_changed(app, chat);
+            }
             if sandbox {
                 AnalyzerService::follow_bots(app).await;
             }

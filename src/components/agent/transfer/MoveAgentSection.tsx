@@ -67,9 +67,9 @@ function ExportGroup() {
     onSuccess: (file) => downloadBlob(file.blob, file.fileName),
   })
   const shown = summary.data
-  const forgotten = forgottenLine(shown?.forgotten_in_skills ?? 0)
+  const forgotten = forgottenLine(shown)
   const status = shown
-    ? `${counted(shown.bots, ['bot', 'bots'])} with their memory, skills and journal; ${counted(shown.uploaded, ['uploaded skill', 'uploaded skills'])}; ${counted(shown.connectors, ['connector', 'connectors'])} without keys`
+    ? `${counted(shown.bots, ['bot', 'bots'])} with their memory, skills, journal, automations and price watches; ${counted(shown.uploaded, ['uploaded skill', 'uploaded skills'])}; ${counted(shown.connectors, ['connector', 'connectors'])} without keys`
     : summary.isError
       ? 'Could not count what the file would hold.'
       : 'Counting what the file would hold.'
@@ -250,7 +250,7 @@ function AssistantGroup({ onUpload }: { onUpload: (upload: TransferUpload, key: 
               ? 'Copied. Paste it into the assistant you are moving from.'
               : copied === false
                 ? 'It was not copied. Open the prompt and copy it by hand.'
-                : 'Copy this prompt into the assistant you are moving from. It answers with its memories, your instructions and its skills.',
+                : 'Copy this prompt into the assistant you are moving from. It answers with its memories, your instructions, its skills and the tasks it runs on a schedule.',
         }}
         action="Show prompt"
         open={showPrompt}

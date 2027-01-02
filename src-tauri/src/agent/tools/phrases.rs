@@ -229,6 +229,22 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Step::Planning,
         Plain("Setting a watch on an order"),
     ),
+    // Automations
+    (
+        "routine_manage",
+        Step::Building,
+        Plain("Working on an automation"),
+    ),
+    (
+        "routine_resume",
+        Step::Building,
+        Plain("Resuming an automation"),
+    ),
+    (
+        "routine_delete",
+        Step::Building,
+        Plain("Deleting an automation"),
+    ),
     // Reading up
     (
         "get_skill_instructions",

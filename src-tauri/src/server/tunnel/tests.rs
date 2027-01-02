@@ -205,6 +205,31 @@ fn device_sign_in_reaches_its_machine_endpoints_by_method() {
     }
 }
 
+/// Of the Agent only the address of an automation is reachable, whose token
+/// is its credential, and only to call it.
+#[test]
+fn of_the_agent_only_an_automations_address_is_reachable() {
+    for p in ["/agent/webhook/oaar_abc", "/agent/webhook/oaar_abc/"] {
+        assert_eq!(reach(&Method::POST, p), Reach::App, "{}", p);
+        for m in [Method::GET, Method::PUT, Method::DELETE, Method::OPTIONS] {
+            assert_eq!(reach(&m, p), Reach::Refused, "{} {}", m, p);
+        }
+    }
+    for p in [
+        "/agent",
+        "/agent/webhook",
+        "/agent/webhook//",
+        "/agent/webhook/a/b",
+        "/agent/webhook/../api/bots",
+        "/agent/api/bots/builtin/routines",
+        "/agent/api/routines/1/address",
+    ] {
+        for m in [Method::GET, Method::POST] {
+            assert_eq!(reach(&m, p), Reach::Refused, "{} {}", m, p);
+        }
+    }
+}
+
 /// Chart sync design 7.8: a device's reads of the chart setup and the
 /// watchlists are reachable by GET only; the save (a PUT on the same path),
 /// the summary and every other watchlist route stay on this computer.

@@ -50,7 +50,9 @@
 //!   for (migrations `152_agent_check_backs`, `153_agent_watches`);
 //!   `inbox/`: what waits on the trader (migration `151_agent_inbox`);
 //!   `also_send/`: an answer on its way to the alert channels; `leaving`:
-//!   text on its way out of OpenAlgo.
+//!   text on its way out of OpenAlgo; `routines/`: the bots' automations
+//!   (migrations `160_agent_routines`, `161_agent_routine_reports`,
+//!   `162_agent_routine_calls`).
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -112,6 +114,7 @@ pub mod redact;
 pub mod reordering;
 pub mod reply;
 pub mod resolver;
+pub mod routines;
 pub mod run;
 pub mod safety;
 pub mod settings;
@@ -186,6 +189,8 @@ pub struct AgentModule {
     also_send: also_send::deliver::Lanes,
     /// The prices and orders the bots watch.
     watches: Arc<watches::Watching>,
+    /// What happened to orders, for the automations that wait for it.
+    happenings: Arc<routines::happenings::Happenings>,
 }
 
 impl Default for AgentModule {
@@ -219,6 +224,7 @@ impl AgentModule {
             unattended: unattended::clock::Clock::default(),
             also_send: Default::default(),
             watches: Default::default(),
+            happenings: Default::default(),
         }
     }
 
@@ -249,6 +255,10 @@ impl AgentModule {
     /// The prices and orders the bots watch.
     pub fn watches(&self) -> &Arc<watches::Watching> {
         &self.watches
+    }
+
+    pub(crate) fn happenings(&self) -> &Arc<routines::happenings::Happenings> {
+        &self.happenings
     }
 
     /// The toolkits a run is built from.
@@ -466,6 +476,7 @@ pub fn start(app: &Arc<crate::state::AppState>) {
     let (tidied, ready) = tokio::sync::oneshot::channel();
     unattended::clock::start(app, ready);
     watches::start(app);
+    routines::happenings::start(app);
     app.spawn(async move {
         if let Some(app) = me.upgrade() {
             let now = app.now();
