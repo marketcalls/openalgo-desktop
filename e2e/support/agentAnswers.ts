@@ -12,7 +12,8 @@ const CHATS = 24
 export const OPEN_CHAT = 7
 const AT = '2026-12-31T04:10:00+00:00'
 
-const chat = (id: number) => ({
+/** A chat of the built-in bot's as the server lists it. */
+export const chat = (id: number) => ({
   id,
   user_id: 'e2e',
   title: `Levels of the week ${id}`,
@@ -28,7 +29,7 @@ const chat = (id: number) => ({
   updated_at: AT,
 })
 
-const message = (id: number, role: string, content: string) => ({
+export const message = (id: number, role: string, content: string) => ({
   id,
   conversation_id: OPEN_CHAT,
   role,
@@ -68,10 +69,10 @@ const answers = (): Record<string, unknown> => ({
   [`conversations/${OPEN_CHAT}/watches`]: { data: [] },
 })
 
-export async function stubAgent(page: Page) {
+export async function stubAgent(page: Page, more: Record<string, unknown> = {}) {
   // The preview answers a path it does not know with the page itself.
   await page.route('**/agent/api/**', (route) => route.fulfill({ status: 503, json: {} }))
-  for (const [path, body] of Object.entries(answers())) {
+  for (const [path, body] of Object.entries({ ...answers(), ...more })) {
     await page.route(`**/agent/api/${path}`, (route) => route.fulfill({ status: 200, json: body }))
   }
 }

@@ -1,6 +1,6 @@
-import AxeBuilder from '@axe-core/playwright'
 import { expect, type Locator, type Page, test } from '@playwright/test'
-import { OPEN_CHAT, stubAgent } from './support/agentAnswers'
+import { OPEN_CHAT } from './support/agentAnswers'
+import { expectAccessible, type Look, openAgent } from './support/agentPage'
 
 /**
  * Where things stand on the Agent page. Below 768 pixels the list of chats is
@@ -8,29 +8,8 @@ import { OPEN_CHAT, stubAgent } from './support/agentAnswers'
  * and not in the header (web openalgo#2864). None of that is visible to jsdom.
  */
 
-type Look = 'light' | 'dark'
-
-async function open(page: Page, width: number, look: Look = 'light', height = 812) {
-  await page.addInitScript(
-    (state) => localStorage.setItem('openalgo-theme', JSON.stringify({ state, version: 1 })),
-    { mode: look, color: 'magenta', appMode: 'live', nav: 'rail' }
-  )
-  await page.route('**/auth/session-status', (route) =>
-    route.fulfill({
-      status: 200,
-      json: {
-        status: 'success',
-        logged_in: true,
-        authenticated: true,
-        broker: 'angel',
-        username: 'e2e',
-        active_sessions: 1,
-      },
-    })
-  )
-  await stubAgent(page)
-  await page.setViewportSize({ width, height })
-  await page.goto(`/agent/c/${OPEN_CHAT}`)
+async function open(page: Page, width: number, look: Look = 'light') {
+  await openAgent(page, `/agent/c/${OPEN_CHAT}`, { width, look })
   await expect(page.getByText(/^Level 12 stands/)).toBeAttached()
   await expect(modelMenu(page)).toHaveCount(1)
 }
@@ -51,13 +30,6 @@ async function place(of: Locator) {
 
 const overflow = (page: Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
-
-async function expectAccessible(page: Page) {
-  const { violations } = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
-    .analyze()
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([])
-}
 
 for (const width of [375, 767]) {
   test.describe(`The Agent page ${width} pixels wide`, () => {
@@ -91,9 +63,9 @@ for (const width of [375, 767]) {
       const pane = page.locator('[data-agent-ui]')
       const icons = [
         await place(showChats(page)),
-        await place(pane.getByRole('link', { name: /^Inbox/ }).or(pane.getByRole('button', { name: /^Inbox/ }))),
+        await place(pane.getByRole('button', { name: /^Inbox/ })),
       ]
-      const about = await place(page.getByRole('button', { name: 'About OpenAlgo' }))
+      const about = await place(header(page).getByTitle('About OpenAlgo'))
       for (const icon of icons) {
         expect(icon.y).toBeGreaterThanOrEqual(top.y - 1)
         expect(icon.bottom).toBeLessThanOrEqual(top.bottom + 1)
