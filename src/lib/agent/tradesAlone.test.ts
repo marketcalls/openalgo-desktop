@@ -3,7 +3,7 @@ import type { AgentSettings } from '@/api/agent'
 import type { SchedulePreview } from '@/api/agentRoutines'
 import { EVERY_MARKET_MINUTE, WEEKDAYS_PREVIEW } from '@/test/automationFixtures'
 import { orderLimitLines } from './orderLimits'
-import { bulkLine, chatLimitLine, mostLine, withUnseen } from './tradesAlone'
+import { bulkLine, chatLimitLine, mostLine } from './tradesAlone'
 
 const LIMITS = {
   max_orders_per_session: 20,
@@ -59,12 +59,5 @@ describe('what an automation that trades on its own can do at most', () => {
   it('says what one call may sweep, and whether the setting lets it', () => {
     expect(bulkLine(LIMITS)).toContain('so it can do neither')
     expect(bulkLine({ ...LIMITS, allow_bulk_destructive: true })).toContain('allow both')
-  })
-})
-
-describe('a text as it is stored', () => {
-  it('shows what nobody would see, and leaves lines and the joiners of a script alone', () => {
-    const said = 'Buy\u200b one\u202e\n\tक्\u200dष\u{e0041}'
-    expect(withUnseen(said)).toBe('Buy[U+200B] one[U+202E]\n\tक्\u200dष[U+E0041]')
   })
 })

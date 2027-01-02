@@ -2,7 +2,13 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentSettings } from '@/api/agent'
-import type { Routine, RoutineRun, RoutineValues } from '@/api/agentRoutines'
+import type {
+  Routine,
+  RoutineRun,
+  RoutineTexts,
+  RoutineTextsAsked,
+  RoutineValues,
+} from '@/api/agentRoutines'
 import { axe } from '@/test/a11y-utils'
 import { routine, routineRun, WEEKDAYS_PREVIEW } from '@/test/automationFixtures'
 import { renderWithQuery } from '@/test/queryRender'
@@ -12,6 +18,9 @@ import { AutomationPanel } from './AutomationPanel'
 const server = vi.hoisted(() => ({
   runs: [] as RoutineRun[],
   settings: {} as Partial<AgentSettings> | null,
+  /** What the server reads of the texts on the page; as they stand where it says nothing. */
+  reads: {} as Partial<RoutineTexts> | null,
+  asked: [] as RoutineTextsAsked[],
 }))
 
 vi.mock('@/api/agent', async (importOriginal) => ({
@@ -27,6 +36,11 @@ vi.mock('@/api/agentRoutines', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agentRoutines')>()),
   previewSchedule: async () => WEEKDAYS_PREVIEW,
   listRoutineRuns: async () => server.runs,
+  readRoutineTexts: async (asked: RoutineTextsAsked) => {
+    server.asked.push(asked)
+    if (!server.reads) throw new Error('No answer')
+    return { name: asked.name, task: asked.task, refused: null, ...server.reads }
+  },
 }))
 
 const ALONE = routine(3, {
@@ -63,6 +77,8 @@ async function saysYes(user: ReturnType<typeof userEvent.setup>) {
 
 beforeEach(() => {
   server.runs = []
+  server.reads = {}
+  server.asked = []
   server.settings = {
     max_orders_per_session: 20,
     max_order_quantity: 10000,
@@ -114,7 +130,7 @@ describe('the switch that lets an automation trade on its own', () => {
 
   it('shows the whole task, the bot and the schedule, and in numbers what it can do at most', async () => {
     const user = userEvent.setup()
-    const task = `Buy one at the open.\n${'Look at SBIN. '.repeat(60)}\nThen sell\u202e all.`
+    const task = `Buy one at the open.\n${'Look at SBIN. '.repeat(60)}\nThen sell all.`
     const stored = routine(3, {
       task,
       options: { web_search: false, trading_enabled: true },
@@ -128,10 +144,11 @@ describe('the switch that lets an automation trade on its own', () => {
     expect(
       await within(asked).findByText('Weekdays at 09:20 IST, on trading days')
     ).toBeInTheDocument()
-    expect(within(asked).getByText(/^Buy one at the open\./)).toHaveTextContent(
-      task.replace('\u202e', '[U+202E]'),
-      { normalizeWhitespace: false }
-    )
+    expect(within(asked).getByText(/^Buy one at the open\./)).toHaveTextContent(task, {
+      normalizeWhitespace: false,
+    })
+    expect(within(asked).getByText(stored.name)).toBeInTheDocument()
+    expect(server.asked).toEqual([{ id: stored.id, name: stored.name, task }])
     for (const says of [
       'Up to 10 order calls in a run and up to 1 run a day: up to 10 order calls in a day.',
       /Your limit of 20 orders in one chat starts again with each run. No limit adds up/,
@@ -149,6 +166,35 @@ describe('the switch that lets an automation trade on its own', () => {
       confirms_trading_alone: true,
       as_of: stored.updated_at,
     })
+  })
+
+  it('shows a text that hides something as the server writes it out, and takes no yes to it', async () => {
+    const refused = 'The task of this automation holds an invisible character (U+202E on line 1).'
+    server.reads = { task: 'Sell<U+202E> all.', refused }
+    const user = userEvent.setup()
+    const stored = {
+      task: 'Sell\u202e all.',
+      options: { web_search: false, trading_enabled: true },
+    }
+    renderEditor(routine(3, stored))
+    await user.click(alone())
+
+    const asked = await dialog()
+    expect(await within(asked).findByText('Sell<U+202E> all.')).toBeInTheDocument()
+    expect(within(asked).getByRole('alert')).toHaveTextContent(refused)
+    expect(await within(asked).findByText(/Up to 10 order calls in a run/)).toBeInTheDocument()
+    expect(await yes(asked)).toBeDisabled()
+  })
+
+  it('takes no yes while the server cannot read its task', async () => {
+    server.reads = null
+    const user = userEvent.setup()
+    renderEditor(routine(3, { options: { web_search: false, trading_enabled: true } }))
+    await user.click(alone())
+    const asked = await dialog()
+    expect(await within(asked).findByRole('alert')).toHaveTextContent('Its task could not be read')
+    expect(await within(asked).findByText(/Up to 10 order calls in a run/)).toBeInTheDocument()
+    expect(await yes(asked)).toBeDisabled()
   })
 
   it('takes no yes before there is a task to read', async () => {

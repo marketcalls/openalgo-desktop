@@ -27,11 +27,14 @@ function hintOf(holdsAFile: boolean, searchesTheWeb: boolean): string {
  */
 export function TradesAloneSwitch({
   draft,
+  routineId,
   botName,
   holdsAFile,
   onChange,
 }: {
   draft: AutomationDraft
+  /** The automation being changed; null for a new one. */
+  routineId: number | null
   botName: string
   holdsAFile: boolean
   onChange: (on: boolean) => void
@@ -49,6 +52,7 @@ export function TradesAloneSwitch({
       />
       <TradesAloneDialog
         draft={draft}
+        routineId={routineId}
         botName={botName}
         open={asking}
         onOpenChange={setAsking}

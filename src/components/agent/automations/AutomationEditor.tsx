@@ -128,7 +128,7 @@ export function AutomationEditor({
             <EditorFields
               draft={draft}
               set={set}
-              creating={routine === null}
+              routineId={routine?.id ?? null}
               botName={botName}
               holdsAFile={holdsAFile}
             />
@@ -157,17 +157,19 @@ export function AutomationEditor({
 function EditorFields({
   draft,
   set,
-  creating,
+  routineId,
   botName,
   holdsAFile,
 }: {
   draft: AutomationDraft
   set: SetDraft
-  creating: boolean
+  /** The automation being changed; null for a new one. */
+  routineId: number | null
   botName: string
   holdsAFile: boolean
 }) {
   const startedBy = triggerOf(draft)
+  const creating = routineId === null
   return (
     <>
       {creating && RUN_KINDS.length > 1 ? (
@@ -184,7 +186,13 @@ function EditorFields({
         <p className="text-sm text-muted-foreground">{WEBHOOK_NOTE}</p>
       ) : null}
       <AiRunLimit draft={draft} set={set} />
-      <RunSwitches draft={draft} set={set} botName={botName} holdsAFile={holdsAFile} />
+      <RunSwitches
+        draft={draft}
+        set={set}
+        routineId={routineId}
+        botName={botName}
+        holdsAFile={holdsAFile}
+      />
       <ResultsSection draft={draft} set={set} />
     </>
   )
@@ -708,11 +716,13 @@ function EventSection({ draft, set }: { draft: AutomationDraft; set: SetDraft })
 function RunSwitches({
   draft,
   set,
+  routineId,
   botName,
   holdsAFile,
 }: {
   draft: AutomationDraft
   set: SetDraft
+  routineId: number | null
   botName: string
   holdsAFile: boolean
 }) {
@@ -740,6 +750,7 @@ function RunSwitches({
       {mayTradeAlone(draft) ? (
         <TradesAloneSwitch
           draft={draft}
+          routineId={routineId}
           botName={botName}
           holdsAFile={holdsAFile}
           onChange={(on) => set('tradesAlone', on)}

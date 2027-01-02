@@ -11,19 +11,6 @@ export const ON_TIME_MINUTES = 5
 /** How long after its time a run may place orders on its own. */
 export const LASTS_MINUTES = 15
 
-/** Characters nobody sees, or that turn text around; the joiners of Indian scripts are neither. */
-const UNSEEN = /(?![\u200c\u200d])[\p{Cf}\p{Cc}\p{Co}]/gu
-const LAYOUT = new Set(['\n', '\t'])
-
-/** A text as it is stored: a character that cannot be seen stands there as its number. */
-export function withUnseen(text: string): string {
-  return text.replace(UNSEEN, (char) => {
-    if (LAYOUT.has(char)) return char
-    const number = (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0')
-    return `[U+${number}]`
-  })
-}
-
 /** The most order calls it makes by itself, in a run and in a day. */
 export function mostLine(preview: SchedulePreview, aiRunsPerDay: number): string {
   if (preview.schedule.kind === 'once') {

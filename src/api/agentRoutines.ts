@@ -25,6 +25,7 @@ export const routineKeys = {
   activeCheckBacks: () => [...agentQueryKeys.all, 'active-check-backs'] as const,
   checkBacksOf: (scope: RoutineScope) => [...routineKeys.activeCheckBacks(), scope] as const,
   preview: (schedule: string) => [...agentQueryKeys.all, 'schedule-preview', schedule] as const,
+  texts: (asked: RoutineTextsAsked) => [...agentQueryKeys.all, 'automation-texts', asked] as const,
 }
 
 /**
@@ -97,6 +98,21 @@ export interface RoutineScheduleWords {
   text: string
   trading_days?: boolean
   repeat?: number
+}
+
+/** The texts of an automation on the page, with its id; null for a new one. */
+export interface RoutineTextsAsked {
+  id: number | null
+  name: string
+  task: string
+}
+
+/** Those texts as they would be stored, with each character nobody sees written out by the server. */
+export interface RoutineTexts {
+  name: string
+  task: string
+  /** Why the automation cannot trade on its own with them, as a save would say it. */
+  refused: string | null
 }
 
 /** A schedule before it is saved: how it would be stored, in words, and when it would run. */
@@ -352,6 +368,15 @@ export async function replaceRoutineAddress(id: number): Promise<string> {
     `${AGENT_API_BASE}/routines/${id}/address`
   )
   return response.data.data.address
+}
+
+/** What the trader reads before an automation may trade on its own. */
+export async function readRoutineTexts(asked: RoutineTextsAsked): Promise<RoutineTexts> {
+  const response = await webClient.post<{ data: RoutineTexts }>(
+    `${AGENT_API_BASE}/routines/texts`,
+    asked
+  )
+  return response.data.data
 }
 
 /** A schedule's stored form, words and next times before it is saved; refused with what is accepted. */
