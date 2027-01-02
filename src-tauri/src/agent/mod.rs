@@ -453,7 +453,7 @@ impl AgentModule {
 
     /// The files of connectors' pages and of backtests: what an account reset and
     /// a fresh start both remove.
-    pub fn forget_pages_and_backtests(&self, app: &AppState) {
+    pub fn forget_pages_and_backtests(&self, app: &crate::state::AppState) {
         self.apps.forget_all(app);
         self.backtests.forget_all(&app.data_dir);
     }
