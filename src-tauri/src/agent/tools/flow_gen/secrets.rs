@@ -17,15 +17,17 @@
 //! no name, such as `{{"password": "..."}}`, or is a key itself. A node's own id and its connections are left alone:
 //! the editor makes long ones, and they are names, not values.
 
+use crate::agent::redact::names::{self, Named};
+use crate::agent::redact::written::{
+    is_long, is_plain_words, replaced, written_out, Pattern, FILLED_IN, PLACEHOLDER,
+};
 use crate::agent::redact::{holds_known_key, holds_random_run, is_random_name, REDACTED};
-use names::Named;
-use regex::{Captures, Regex};
+use regex::Regex;
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
 mod json;
-mod names;
 #[cfg(test)]
 mod tests;
 
@@ -60,22 +62,9 @@ const MAX_TEXT_LAYERS: usize = 4;
 /// The longest value read after a name in text, in bytes.
 const MAX_VALUE_BYTES: usize = 4096;
 
-/// Stands for a whole placeholder in text being searched.
-const FILLED_IN: char = '\u{FFFC}';
-
-type Pattern = LazyLock<Option<Regex>>;
-
-/// A complete placeholder: a name between doubled braces. Flow looks up
-/// anything written there, but only a name says that nothing else is.
-static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(r"\{\{[\w .\-\[\]]+\}\}").ok());
-
 /// How each part of a JWT that holds JSON opens. Inside a word the letters
 /// are a name's: `apiKeyJson`.
 static JWT_OPENS: Pattern = LazyLock::new(|| Regex::new(r"\beyJ").ok());
-
-/// The words before the value of an `Authorization`.
-static SCHEME: Pattern =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:\s*(?:basic|bearer|digest|token)\b[\s:]*)+").ok());
 
 /// A name and what joins it to its value: `name=`, `name: `, `"name": `, or
 /// the last with its quotes escaped, inside another string.
@@ -157,18 +146,6 @@ fn paths_parted(text: &str) -> Cow<'_, str> {
     })
 }
 
-/// `text` with each match of `pattern` replaced.
-fn replaced<'t>(
-    pattern: &Pattern,
-    text: &'t str,
-    with: impl Fn(&Captures<'_>) -> String,
-) -> Cow<'t, str> {
-    match pattern.as_ref() {
-        Some(p) => p.replace_all(text, |c: &Captures<'_>| with(c)),
-        None => Cow::Borrowed(text),
-    }
-}
-
 /// Whether text gives a credential's name a value: `app_key=...`. A value
 /// that is let through is read again for names: `url: https://x?app_key=...`.
 fn beside_its_name(text: &str) -> bool {
@@ -237,17 +214,6 @@ fn opening(text: &str) -> &str {
     &text[..end]
 }
 
-fn is_long(value: &str) -> bool {
-    value.chars().count() >= names::SHORTEST
-}
-
-/// Letters and spaces only, such as `failed` or `not found`.
-fn is_plain_words(value: &str) -> bool {
-    value
-        .chars()
-        .all(|c| c.is_ascii_alphabetic() || c.is_whitespace())
-}
-
 /// A price, a time or a date, such as `24500.55` or `2026-12-27`.
 fn is_figure(value: &str) -> bool {
     value.contains(|c: char| c.is_ascii_digit())
@@ -255,46 +221,6 @@ fn is_figure(value: &str) -> bool {
         && value
             .chars()
             .all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '-' | '/' | ' '))
-}
-
-/// Whether `value` under a name of this kind is a credential in full, not a
-/// placeholder for one.
-fn written_out(named: Named, value: &str) -> bool {
-    let value = replaced(&PLACEHOLDER, value, |_| FILLED_IN.to_string());
-    let value = after_scheme(&value).trim();
-    if value.contains(FILLED_IN) {
-        beside_a_placeholder(named, value)
-    } else {
-        named.is_credential(value)
-    }
-}
-
-/// `value` without the scheme it opens with: a known one, or any one word
-/// before a placeholder (`ApiKey {{key}}`).
-fn after_scheme(value: &str) -> &str {
-    if let Some(scheme) = SCHEME.as_ref().and_then(|p| p.find(value)) {
-        return &value[scheme.end()..];
-    }
-    match value.trim_start().split_once(char::is_whitespace) {
-        Some((word, rest)) if is_plain_words(word) && rest.trim_start().starts_with(FILLED_IN) => {
-            rest
-        }
-        _ => value,
-    }
-}
-
-/// Whether what is written beside a placeholder is a credential: each piece
-/// on its own, a cookie's by its value (`theme=dark; session={{session}}`).
-fn beside_a_placeholder(named: Named, value: &str) -> bool {
-    let between = |c: char| c == FILLED_IN || c.is_whitespace() || matches!(c, ';' | ',' | '&');
-    value
-        .split(between)
-        .any(|piece| match piece.split_once('=') {
-            Some((_, value)) if value != "=" => {
-                is_long(value) && !is_plain_words(value) && named.is_credential(value)
-            }
-            _ => is_long(piece) && named.is_credential(piece),
-        })
 }
 
 /// What traders write in a variable beside words and figures: a date with a

@@ -214,7 +214,8 @@ position in the Sensex future and leave the Sensex 50 one open.**
 - Optional: let bots notice what you say about how you trade, and keep your own
   sentence. It is off until you switch it on in the Agent settings, because every
   six messages it is one more paid call to your model.
-- API keys are masked before anything is kept.
+- API keys are masked before anything is kept, and so is what you or a web page
+  calls a password, a PIN or a token ("my MPIN is ...").
 
 ### Bots that come back by themselves, and the Inbox
 

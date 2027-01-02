@@ -4,7 +4,12 @@
 //! Walks a value, replacing the value of any key whose name looks like a
 //! credential and any string that looks like a key, and caps depth, list
 //! length and string length. Used on tool arguments and results before
-//! they reach a frame, an audit row or the log.
+//! they reach a frame, an audit row or the log. A text is read for what it
+//! names a secret too ([`named`]).
+
+pub(in crate::agent) mod named;
+pub(in crate::agent) mod names;
+pub(in crate::agent) mod written;
 
 use regex::Regex;
 use serde_json::{Map, Value};
@@ -34,7 +39,10 @@ const SECRET_KEY_MARKERS: &[&str] = &[
     "pepper",
     "private",
     "passphrase",
+    "passcode",
     "totp",
+    "jkey",
+    "mpin",
 ];
 
 /// Names that contain a marker but are not secrets (token counts, an
@@ -124,25 +132,38 @@ pub fn is_secret_key(key: &str) -> bool {
 /// The longest instrument token kept under a bare `token` key.
 const MAX_INSTRUMENT_TOKEN_DIGITS: usize = 12;
 
-/// A bare `token` or `tokens` field: kept only when it is an instrument
-/// token (a short run of digits, or such a number); anything else is
-/// treated as the credential it may be (security review, 2026-10-27: the
-/// web safelisted the name and let a broker auth token through).
-fn redact_token(value: &Value) -> Value {
-    let short_digits = |s: &str| {
-        !s.is_empty()
-            && s.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
-            && s.chars().all(|c| c.is_ascii_digit())
-    };
+/// A run of digits short enough for an instrument token.
+fn is_short_digits(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
+        && text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// A bare `token` or `tokens` field: kept only when it is an instrument's
+/// (`is_instruments`, or a short whole number); anything else is treated as
+/// the credential it may be (security review, 2026-10-27: the web safelisted
+/// the name and let a broker auth token through).
+fn redact_token(value: &Value, is_instruments: &dyn Fn(&str) -> bool) -> Value {
     match value {
-        Value::Number(n) if n.is_u64() && short_digits(&n.to_string()) => value.clone(),
-        Value::String(s) if short_digits(s.trim()) => value.clone(),
+        Value::Number(n) if n.is_u64() && is_short_digits(&n.to_string()) => value.clone(),
+        Value::String(s) if is_instruments(s.trim()) => value.clone(),
         Value::Array(items) => {
-            Value::Array(items.iter().take(MAX_ITEMS).map(redact_token).collect())
+            let items = items.iter().take(MAX_ITEMS);
+            Value::Array(items.map(|v| redact_token(v, is_instruments)).collect())
         }
         Value::Null => Value::Null,
         _ => Value::String(REDACTED.into()),
     }
+}
+
+/// Whether a `token` field's text is an instrument's (the web's
+/// `_hidden_token`): a long number or a symbol only beside the instrument's
+/// own symbol or exchange.
+fn is_instrument_token(text: &str, fields: &Map<String, Value>) -> bool {
+    (is_short_digits(text) && text.len() < names::SHORTEST)
+        || named::is_an_instruments(text, || {
+            fields.keys().any(|k| named::names_an_instrument(k))
+        })
 }
 
 /// The fewest separate numbers in a name that make it a random key: of
@@ -220,6 +241,7 @@ pub fn redact_secrets(value: &str) -> String {
     for pattern in SECRET_VALUES.iter() {
         text = pattern.replace_all(&text, REDACTED).into_owned();
     }
+    text = named::hide(&text);
     if let Some(re) = LONG_RUN.as_ref() {
         text = re
             .replace_all(&text, |c: &regex::Captures<'_>| {
@@ -275,8 +297,10 @@ fn walk(value: &Value, depth: usize, sizes: Sizes) -> Value {
             map.iter()
                 .map(|(k, v)| {
                     let bare = k.trim().to_lowercase();
-                    let v = if bare == "token" || bare == "tokens" {
-                        redact_token(v)
+                    let v = if bare == "token" {
+                        redact_token(v, &|text| is_instrument_token(text, map))
+                    } else if bare == "tokens" {
+                        redact_token(v, &is_short_digits)
                     } else if is_secret_key(k) {
                         Value::String(REDACTED.into())
                     } else {
@@ -377,6 +401,48 @@ mod tests {
         assert_eq!(r["symboltoken"], "3045");
         assert_eq!(r["instrument_token"], 408065);
         assert_eq!(redact(&json!({"token": "2885"}))["token"], "2885");
+    }
+
+    /// The web's `test_a_bare_token_field_is_hidden_unless_it_is_an_instrument_s`
+    /// and `test_a_tool_result_keeps_its_instrument_ids`.
+    #[test]
+    fn a_long_token_is_an_instruments_beside_its_symbol() {
+        for alone in ["99926000", "BANKNIFTY"] {
+            assert_eq!(redact(&json!({"token": alone}))["token"], REDACTED);
+        }
+        for kept in [
+            json!({"token": "99926000", "exchange": "NSE", "tradingsymbol": "NIFTY"}),
+            json!({"token": 99926000}),
+            json!({
+                "token": "NSE_EQ|INE002A01018",
+                "note": "exchange_token=NSE_EQ|INE002A01018",
+                "quote": r#"{"instrument_token": "NSE_EQ|INE848E01016", "ltp": 2450.5}"#,
+            }),
+        ] {
+            assert_eq!(redact(&kept), kept);
+        }
+    }
+
+    /// A text is cut after its secrets are hidden, so none is cut in half.
+    #[test]
+    fn what_a_text_names_a_secret_is_removed_before_it_is_cut() {
+        let secret = ["Zq81", "Lx0pRt"].concat();
+        let text = format!(
+            "{} api_key={} {}",
+            "x".repeat(MAX_STRING - 12),
+            secret,
+            "y".repeat(50)
+        );
+        let shown = redact_text(&text);
+        assert!(
+            !shown.contains("Zq81") && shown.contains("truncated"),
+            "{shown}"
+        );
+        let fields = redact(&json!({"mpin": 1234, "jKey": "a", "note": "MPIN: 1234"}));
+        assert_eq!(
+            fields,
+            json!({"mpin": REDACTED, "jKey": REDACTED, "note": "MPIN: [redacted]"})
+        );
     }
 
     #[test]

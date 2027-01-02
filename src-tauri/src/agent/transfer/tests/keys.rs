@@ -1,6 +1,7 @@
 //! No key goes out in a file, comes in from one, or is said anywhere.
 
 use super::*;
+use crate::agent::redact::named::tests::NAMED;
 use crate::agent::transfer::exporter::{export, Scope};
 use crate::agent::transfer::intake::{package_of, Upload};
 use crate::agent::transfer::mask::Masker;
@@ -137,6 +138,66 @@ async fn no_key_of_the_app_leaves_in_a_file() {
         }
     }
     none_of(&keys, &logs.text(), "the log");
+}
+
+/// A password or a token of another service, which this app does not know, is
+/// in no part of the file where the text names it (the web's
+/// `test_every_common_key_shape_stays_out_of_memory_chats_and_skills`).
+#[tokio::test]
+async fn no_secret_a_text_names_leaves_in_a_file() {
+    let h = desk().await;
+    let texts: Vec<String> = NAMED
+        .iter()
+        .map(|(text, secret)| text.replacen('%', secret, 1))
+        .collect();
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let notes: Vec<String> = texts
+        .iter()
+        .map(|text| format!("- 2026-06-01 \u{b7} {}", text))
+        .collect();
+    let said = texts.join("\n");
+    for (statement, text) in [
+        (
+            "INSERT INTO ag_memory (user_id, bot_id, notes, archive, forgotten, revision, updated_at)
+             VALUES (?1, 0, ?2, ?2, '', 1, '2026-07-01 04:30:15.000000')",
+            notes.join("\n"),
+        ),
+        (
+            "INSERT INTO ag_skill (user_id, bot_id, name, description, body, enabled, revision, created_at, updated_at)
+             VALUES (?1, 0, 'plan', 'The plan', ?2, 1, 1, '2026-07-01 04:30:15.000000', '2026-07-01 04:30:15.000000')",
+            said.clone(),
+        ),
+        (
+            "INSERT INTO ag_conversation (user_id, title, surface, created_at, updated_at)
+             VALUES (?1, ?2, 'chat', '2026-07-01 04:30:15.000000', '2026-07-01 04:30:15.000000')",
+            "Saved".to_string(),
+        ),
+    ] {
+        conn.execute(statement, rusqlite::params![USER, text]).unwrap();
+    }
+    conn.execute(
+        "INSERT INTO ag_message (conversation_id, role, content, created_at)
+         VALUES (?1, 'assistant', ?2, '2026-07-01 04:30:15.000000')",
+        rusqlite::params![conn.last_insert_rowid(), format!("Saved:\n{}", said)],
+    )
+    .unwrap();
+    let scope = Scope {
+        bot: None,
+        memory: true,
+        chats: true,
+    };
+    let masker = Masker::read(h.ctx()).unwrap();
+    let made = export(h.ctx(), &conn, USER, scope, &masker).unwrap();
+    let whole: String = unzipped(&made.data)
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    // The notes, the skill and the chat are in it, without the values.
+    assert!(whole.contains("Saved:"));
+    assert!(whole.matches("x-session-token: [redacted]").count() >= 3);
+    for (text, secret) in NAMED {
+        assert!(!whole.contains(secret), "{} of {:?}", secret, text);
+    }
 }
 
 /// A key of this app in a file from elsewhere is masked before the review

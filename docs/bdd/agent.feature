@@ -947,6 +947,27 @@ Feature: The Agent and the chart Assistant
     And the price watch in it is over, so it is left out, which the review says
     And the same agent saved on the desktop gives the same parts
 
+  # Source: src-tauri/src/agent/redact/named.rs
+  # Test: src-tauri/src/agent/redact/named/tests.rs "a_value_named_as_a_secret_is_hidden"
+  # Test: src-tauri/src/agent/redact/named/tests.rs "a_secret_is_known_however_its_name_is_written"
+  # Test: src-tauri/src/agent/redact/named/tests.rs "what_speaks_of_a_secret_is_kept"
+  # Test: src-tauri/src/agent/redact/named/tests.rs "trading_data_and_ordinary_text_are_kept"
+  # Test: src-tauri/src/agent/redact.rs "a_long_token_is_an_instruments_beside_its_symbol"
+  # Test: src-tauri/src/agent/transfer/tests/keys.rs "no_secret_a_text_names_leaves_in_a_file"
+  @FR-AI-330
+  Scenario Outline: A text that calls something a secret
+    When a note, a skill, a tool's answer or an exported chat has the text <written>
+    Then it is kept and sent as <kept>
+
+    Examples:
+      | written                               | kept                                  |
+      | Kotak password: Hunter2!, for the app | Kotak password: [redacted], for the app |
+      | API key: abc123                       | API key: [redacted]                   |
+      | my MPIN is 482916.                    | my MPIN is [redacted].                |
+      | https://me:hunter22@example.com/x     | https://me:[redacted]@example.com/x   |
+      | Your password is safe with them       | Your password is safe with them       |
+      | token=99926000 exchange=NSE           | token=99926000 exchange=NSE           |
+
   # Source: src-tauri/src/agent/transfer/mask.rs
   # Test: src-tauri/src/agent/transfer/tests/keys.rs "no_key_of_the_app_leaves_in_a_file"
   @FR-AI-222

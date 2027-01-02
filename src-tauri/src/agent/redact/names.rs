@@ -35,6 +35,7 @@ const CREDENTIAL_WORDS: &[&str] = &[
     "password",
     "passwd",
     "passphrase",
+    "passcode",
     "secret",
     "apikey",
     "credential",
@@ -138,7 +139,7 @@ const BESIDE: &[&str] = &[
 
 /// The parts of a name, in lower case: at `_`, `-`, `.`, a space and a
 /// capital after a small letter.
-fn parts(name: &str) -> Vec<String> {
+pub(super) fn parts(name: &str) -> Vec<String> {
     let mut parts = Vec::new();
     let mut part = String::new();
     let mut before = ' ';
@@ -265,7 +266,7 @@ static INSTRUMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 
 /// Whether `value` is one instrument or a list of them.
-fn instruments(value: &str) -> bool {
+pub(super) fn instruments(value: &str) -> bool {
     INSTRUMENT.as_ref().is_some_and(|p| {
         value
             .split([',', '[', ']', '"'])
@@ -280,6 +281,11 @@ static STAND_IN: LazyLock<Option<Regex>> = LazyLock::new(|| {
         .ok()
 });
 
+/// Whether `value` only stands for a credential.
+pub(super) fn is_stand_in(value: &str) -> bool {
+    STAND_IN.as_ref().is_some_and(|p| p.is_match(value))
+}
+
 impl Named {
     /// Whether `value`, whole and in full under a name of this kind, is a
     /// credential.
@@ -291,6 +297,6 @@ impl Named {
             Named::Key => long,
             Named::Credential => !value.is_empty(),
         };
-        credential && !STAND_IN.as_ref().is_some_and(|p| p.is_match(value))
+        credential && !is_stand_in(value)
     }
 }
