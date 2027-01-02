@@ -1,6 +1,6 @@
 //! Proposing what a new bot is to be, and what the trader makes of it.
 
-use super::proposal::{shown, Answer, Chat, Draft, Part, Proposal};
+use super::proposal::{shown, Answer, Chat, Draft, Part, Proposal, UNREADABLE};
 use super::{refused, store, unfinished};
 use crate::agent::bots::checks::{self, Known};
 use crate::agent::bots::lasting::{legible, Asker};
@@ -29,8 +29,6 @@ const NOT_STORED: &str = "The proposal could not be read or stored. Try again.";
 const NONE_HERE: &str = "This chat has no proposal for a bot.";
 const REPLACED: &str = "The bot has made another proposal since. Use the newest card in this chat.";
 const ALREADY: &str = "You have answered this part already. Change it in the bot's panel.";
-const UNREADABLE: &str =
-    "The text holds a character that cannot be seen. Type it again without that character.";
 const NOT_IN_IT: &str = "That is no part of this proposal.";
 
 /// Open the chat a new bot sets itself up in, titled by the job.

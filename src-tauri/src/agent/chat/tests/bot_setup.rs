@@ -272,6 +272,7 @@ async fn a_part_is_changed_or_left_out() {
     assert_eq!((s, &v["data"]["answers"]["name"]), (200, &json!("left")));
     assert_eq!(new.save(&card, "name").await.0, 409);
 
+    let key = ["sk-", "proj-", &"a1B2c3D4".repeat(5)].concat();
     for (part, value) in [
         ("description", json!("  ")),
         ("description", json!("Watches\u{200b} NIFTY")),
@@ -281,11 +282,21 @@ async fn a_part_is_changed_or_left_out() {
             "automation",
             json!({"name": "Close", "task": "Report.", "when": "sometime"}),
         ),
+        (
+            "automation",
+            json!({"name": "Close", "task": format!("Use {key}."), "when": "weekdays at 15:20"}),
+        ),
+        (
+            "automation",
+            json!({"name": "Clo\u{200b}se", "task": "Report.", "when": "weekdays at 15:20"}),
+        ),
         ("may_trade", json!(true)),
         ("model_id", json!(1)),
     ] {
         let (s, v) = new.press(&card, part, "save", value.clone()).await;
         assert_eq!(s, 400, "{part} {value}: {v}");
+        let why = v["message"].as_str().unwrap();
+        assert!(!why.contains("the trader"), "told to the trader: {why}");
     }
     let bot = new.bot().await;
     assert_eq!(

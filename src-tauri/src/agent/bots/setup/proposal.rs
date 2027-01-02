@@ -130,6 +130,22 @@ fn plain(part: &str, text: &str) -> Said<()> {
     Ok(())
 }
 
+/// What the trader is told of a text they typed on the card.
+pub(super) const UNREADABLE: &str =
+    "The text holds a character that cannot be seen. Type it again without that character.";
+const HOLDS_A_KEY: &str =
+    "The text holds what looks like a key or a password. Take it out, then save again.";
+
+/// The same of what stands on the card when the trader saves it: they may have
+/// typed it, so they are told in words for them.
+fn plain_on_card(text: &str) -> Said<()> {
+    legible([&text.to_string()]).map_err(|_| UNREADABLE.to_string())?;
+    match redact_secrets(text) == text {
+        true => Ok(()),
+        false => Err(HOLDS_A_KEY.into()),
+    }
+}
+
 /// The tools a bot has, of those a bot can be given (`known`).
 pub fn tools_of<'a>(bot: &'a Bot, known: &'a [String]) -> &'a [String] {
     bot.toolkits.as_deref().unwrap_or(known)
@@ -255,8 +271,8 @@ impl Proposal {
             text.trim().to_string()
         };
         let (name, task, at) = (text("name"), text("task"), text("when"));
-        plain("automation's name", &name)?;
-        plain("automation's task", &task)?;
+        plain_on_card(&name)?;
+        plain_on_card(&task)?;
         let proposed = self.parts.get(&Part::Automation);
         let proposed = |field: &str| proposed.and_then(|p| p.get(field));
         let as_proposed = proposed("when").and_then(Value::as_str) == Some(at.as_str());
