@@ -786,9 +786,6 @@ fn a_surface_with_no_skills_or_none_that_load_gets_no_section() {
 /// Every surface's prompt with its real skills fits the 40,000 budget whole.
 #[test]
 fn every_surface_with_its_real_skills_renders_whole_inside_the_budget() {
-    let now = chrono::DateTime::parse_from_rfc3339("2026-10-09T10:15:00+05:30")
-        .unwrap()
-        .with_timezone(&chrono_tz::Asia::Kolkata);
     for surface in [Surface::Chat, Surface::Chart, Surface::Voice] {
         for (trading, analyzer) in [(false, false), (true, false), (false, true), (true, true)] {
             let skills = section(shipped(), surface);
@@ -798,7 +795,6 @@ fn every_surface_with_its_real_skills_renders_whole_inside_the_budget() {
                     surface: Some(surface),
                     trading_enabled: trading,
                     analyzer_mode: analyzer,
-                    now: Some(now),
                     extra_sections: skills.iter().cloned().collect(),
                     max_chars: max,
                     ..Default::default()
