@@ -837,6 +837,28 @@ async fn a_declined_call_runs_nothing_and_is_recorded() {
     assert_eq!(b.calls(), 0);
 }
 
+/// The trader signs out while the connector is being asked: what was not sent
+/// yet stays here, and an answer that comes is not handed over.
+#[tokio::test]
+async fn a_sign_out_while_a_page_asks_sends_and_tells_nothing() {
+    for (method, sent) in [("tools/list", 0), ("tools/call", 1)] {
+        let b = board().await;
+        let id = b.asked().await;
+        let app = Arc::downgrade(b.h.ctx());
+        b.server.on(
+            method,
+            respond(move |server, seen| {
+                app.upgrade().unwrap().sessions.clear();
+                server.default_reply(seen)
+            }),
+        );
+        let (status, told) = b.save(allowed(&id)).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{method}: {told}");
+        assert!(told.get("data").is_none(), "{method}: {told}");
+        assert_eq!(b.calls(), sent, "{method}");
+    }
+}
+
 /// An approved call goes on when the page that asked is closed, once, and
 /// the trail says what came of it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
