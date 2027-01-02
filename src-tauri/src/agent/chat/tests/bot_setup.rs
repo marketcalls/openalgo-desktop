@@ -337,8 +337,17 @@ async fn orders_and_trading_are_no_part_of_a_proposal() {
     let reaches = json!({"may_trade": true, "paper": false, "model_id": 1, "connectors": ["x"],
         "trading_enabled": true, "toolkits": ["orders"]});
     let orders = json!({"instructions": RULES, "tools": ["orders"]});
+    let named: Vec<String> = reaches.as_object().unwrap().keys().cloned().collect();
     let new = setting_up(vec![proposes(reaches), proposes(orders), said()]).await;
-    assert!(answered(&new.h, 1).contains("No card shown. Nothing to propose"));
+    let refused = answered(&new.h, 1);
+    assert!(
+        refused.contains("propose_setup was not run because its arguments were refused"),
+        "{refused}"
+    );
+    let (_, not_taken) = refused.split_once("Not arguments of this tool: ").unwrap();
+    for name in named {
+        assert!(not_taken.contains(&name), "{name}: {refused}");
+    }
     assert!(answered(&new.h, 2).contains("given only in its panel: orders."));
     assert_eq!(new.card().await, Value::Null);
     let bot = new.bot().await;
