@@ -64,19 +64,25 @@ fn open_data_folder(
     }
 }
 
-/// Initialize and run the Tauri application
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    startup::init_logging(cfg!(debug_assertions), false);
-    tracing::info!("Starting OpenAlgo Desktop {}", env!("CARGO_PKG_VERSION"));
-
-    let app = tauri::Builder::default()
+/// The app's plugins. Each may put a start script into the window, so the
+/// real-window checks (`examples/window_frame`) have the same ones.
+pub fn with_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
+    builder
         .plugin(tauri_plugin_shell::init())
         // Rust-side native dialogs only (account reset); no JS permission.
         .plugin(tauri_plugin_dialog::init())
         // In-app updates, driven from Rust only (`updater`): no page is
         // granted the plugin's own commands.
         .plugin(updater::plugin())
+}
+
+/// Initialize and run the Tauri application
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    startup::init_logging(cfg!(debug_assertions), false);
+    tracing::info!("Starting OpenAlgo Desktop {}", env!("CARGO_PKG_VERSION"));
+
+    let app = with_plugins(tauri::Builder::default())
         .setup(setup)
         .invoke_handler(commands::handler())
         .build(tauri::generate_context!());

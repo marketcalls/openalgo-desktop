@@ -94,4 +94,4 @@ pub mod websocket;
 pub mod zip;
 
 #[cfg(feature = "desktop")]
-pub use desktop::run;
+pub use desktop::{run, with_plugins};

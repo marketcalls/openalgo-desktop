@@ -29,10 +29,11 @@ function saveAFile() {
   link.click()
 }
 
-// A script may not open one on every system; a link may.
+// By a script and by a link. One to "_blank" would go to the trader's browser:
+// the shell plugin's start script sees to that.
 function openAWindow() {
   window.open('/reached?top-window', '_blank')
-  const link = Object.assign(document.createElement('a'), { href: '/reached?top-link', target: '_blank' })
+  const link = Object.assign(document.createElement('a'), { href: '/reached?top-link', target: 'other' })
   document.body.append(link)
   link.click()
 }

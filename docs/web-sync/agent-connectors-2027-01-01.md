@@ -185,14 +185,14 @@ the safe side:
   address or its public host, whatever the port. An address on this computer is given only
   to a connector that runs on it, and only where the trader looks at it from this computer.
 - **Nothing of the app's window is in the frame.** On Windows, Tauri's start scripts run in
-  frames too, its key among them; on macOS and Linux a frame reaches the handler Tauri
+  every frame, its key among them; on macOS and Linux a frame reaches the handler Tauri
   listens on. `src-tauri/src/commands/frames.rs` closes those ways before a page's first
   line, and the policy and Tauri's own key check stand behind it.
   `src-tauri/examples/window_frame` opens a hostile page in a real window to prove it. The
-  web view is the trader's own and changes with its updates, so the frame also looks for
-  such a way in itself before it takes a page (`FRAME_PAGE` in
-  `src-tauri/src/agent/apps/serving.rs`). Where one is left, no page is shown there; the
-  card says so, and a browser still shows it.
+  web view is the trader's own and changes with its updates, and WebView2 promises no order
+  among the start scripts, so the frame also looks for such a way in itself before it takes
+  a page (`FRAME_PAGE` in `src-tauri/src/agent/apps/serving.rs`). Where one is left, no page
+  is shown there; the card says so, and a browser still shows it.
 - **A message from a page is a file in the message box.** The web sends it as a turn of the
   trader's, with "From <connector>:" before it, so a page can ask for an order in the
   trader's name. Here nothing is sent, and the Agent reads the file as text from outside.

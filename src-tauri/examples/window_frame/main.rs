@@ -2,8 +2,8 @@
 //! (`agent::apps`), in a real window of this system: WebKit on macOS and
 //! Linux, WebView2 on Windows.
 //!
-//! The window is the app's own as far as it matters here: its permissions,
-//! its guard (`commands::frames`), its policy for the page around the frame,
+//! The window is the app's own as far as it matters here: its plugins and
+//! permissions, its guard (`commands::frames`), its policy for the page around the frame,
 //! and the frame as the chat sends it (`agent::apps::serving`). A hostile
 //! page in that frame then tries every way out it knows (`hostile.html`):
 //!
@@ -412,7 +412,7 @@ fn run() -> Result<(), String> {
     let seen = Shared::default();
     let port = serve_pages(&seen)?;
     let (calls, shown) = (seen.clone(), seen.clone());
-    let app = tauri::Builder::<tauri::Wry>::new()
+    let app = openalgo_desktop_lib::with_plugins(tauri::Builder::<tauri::Wry>::new())
         .setup(move |app| Ok(open(app, port, start, &shown)?))
         .invoke_handler(move |call| called(&calls, call))
         // Without what only the app's own binary may carry on macOS.
