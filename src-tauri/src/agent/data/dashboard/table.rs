@@ -1,18 +1,23 @@
 //! A dashboard's Table: the page of it that is shown, after its search and
 //! its groups, and its totals.
 
-use super::super::shown::{shown_changes, shown_list, Format, NOTHING, THOUSANDS};
+use super::super::shown::{Format, NOTHING, THOUSANDS};
 use super::super::text::in_groups;
 use super::components::good_of;
 use super::part::{label, Part, Read, Unread};
+use super::pen::Pen;
 use super::rows::Rows;
 use crate::agent::openui::constant::Constant;
 use indexmap::IndexSet;
 use regex::Regex;
+use std::mem::take;
 use std::sync::LazyLock;
 
 /// The rows of a page that names no size.
 const PAGE: usize = 10;
+/// How often a search writes each text: three forms of it, and each again in
+/// small letters.
+const SEARCHED: usize = 6;
 /// Cells that are small drawings, not text.
 const DRAWN_KIND: &str = "sparkline";
 
@@ -89,30 +94,32 @@ impl Column {
     }
 
     /// Fill it to `rows` rows, and write each as text.
-    fn fill(&mut self, rows: usize) {
+    fn fill(&mut self, pen: Pen<'_>, rows: usize) -> Read<()> {
         self.values.resize(rows, Constant::Null);
         let plain = self.values.iter().map(|value| match value {
-            Constant::List(words) => Constant::Text(self.in_one(words).into()),
-            value => value.clone(),
+            Constant::List(words) => Ok(Constant::Text(self.in_one(pen, words)?.into())),
+            value => Ok(value.clone()),
         });
-        let plain: Vec<Constant> = plain.collect();
+        let plain = plain.collect::<Read<Vec<Constant>>>()?;
         self.texts = if self.kind == "delta" {
-            shown_changes(&plain, self.format.as_ref())
+            pen.shown_changes(&plain, self.format.as_ref())?
         } else {
             let usual = (self.kind == "progress").then(Format::percent);
             let format = self.format.clone().or(usual).unwrap_or_default();
-            shown_list(&plain, &format)
+            pen.shown_list(&plain, &format)?
         };
+        Ok(())
     }
 
     /// A cell of several words: tags, or how many states were good.
-    fn in_one(&self, words: &[Constant]) -> String {
+    fn in_one(&self, pen: Pen<'_>, words: &[Constant]) -> Read<String> {
         if self.kind == "states" {
-            return good_of(words);
+            return Ok(good_of(words));
         }
         let tags = words.iter().filter_map(Constant::text);
         let tags: Vec<&str> = tags.filter(|tag| !tag.is_empty()).collect();
-        tags.join(", ")
+        pen.text(tags.iter().map(|tag| tag.len() + 2).sum())?;
+        Ok(tags.join(", "))
     }
 
     /// Whether the table's search finds `row` here, by its value or by the
@@ -129,31 +136,35 @@ impl Column {
     }
 
     /// Its total over `rows`. Over nothing but missing figures there is none.
-    fn total(&self, rows: &[usize]) -> String {
+    fn total(&self, pen: Pen<'_>, rows: &[usize]) -> Read<String> {
         let numbers = rows.iter().filter_map(|row| self.values[*row].number());
         let mut numbers: Vec<f64> = numbers.collect();
         let sum: f64 = numbers.iter().sum();
         let total = match self.total.as_str() {
-            "sum" if numbers.is_empty() => return NOTHING.into(),
+            "sum" if numbers.is_empty() => return Ok(NOTHING.into()),
             "sum" => sum,
             "average" if !numbers.is_empty() => sum / numbers.len() as f64,
-            _ => return String::new(),
+            _ => return Ok(String::new()),
         };
         numbers.push(total);
         let values: Vec<Constant> = numbers.into_iter().map(Constant::Number).collect();
         let format = self.format.clone().unwrap_or_default();
-        shown_list(&values, &format).pop().unwrap_or_default()
+        let mut texts = pen.shown_list(&values, &format)?;
+        Ok(texts.pop().unwrap_or_default())
     }
 }
 
 /// The first page of a Table after its search and its groups, then its
 /// totals. A search needs every Column, so `is_complete` says whether each
-/// was read.
+/// was read. The decimals of a column are those of all its rows, so every row
+/// is written, also the ones past the page.
 fn paged(part: &Part<'_>, mut columns: Vec<Column>, is_complete: bool) -> Read<Rows> {
     let longest = columns.iter().map(|column| column.values.len()).max();
     let count = longest.unwrap_or(0);
+    let pen = part.pen();
+    pen.cells(count, columns.len())?;
     for column in &mut columns {
-        column.fill(count);
+        column.fill(pen, count)?;
     }
     let mut order: Vec<usize> = (0..count).collect();
     let search = part.starting_value("search")?;
@@ -162,6 +173,9 @@ fn paged(part: &Part<'_>, mut columns: Vec<Column>, is_complete: bool) -> Read<R
         if !is_complete || columns.iter().any(Column::holds_dates) {
             return Err(Unread::NotWritten);
         }
+        let texts = columns.iter().flat_map(|column| &column.texts);
+        let texts: usize = texts.map(String::len).sum();
+        pen.text(texts.saturating_mul(SEARCHED))?;
         order.retain(|row| columns.iter().any(|column| column.matches(*row, &search)));
     }
     let group = label(&part.value("groupBy")?)?;
@@ -172,16 +186,18 @@ fn paged(part: &Part<'_>, mut columns: Vec<Column>, is_complete: bool) -> Read<R
     let page = &order[..size.min(order.len())];
     let has_totals = part.value("totals")? == Constant::Flag(true)
         && columns.iter().any(|column| !column.total.is_empty());
-    let rows = page.iter().map(|row| {
-        let cells = columns.iter().map(|column| column.texts[*row].clone());
-        cells.collect()
-    });
+    let mut rows = Vec::with_capacity(page.len());
+    for row in page {
+        let cells = columns.iter_mut();
+        rows.push(cells.map(|column| take(&mut column.texts[*row])).collect());
+    }
+    let foot = match has_totals && !page.is_empty() {
+        true => vec![totals(pen, &columns, &order)?],
+        false => Vec::new(),
+    };
     Ok(Rows {
-        rows: rows.collect(),
-        foot: (has_totals && !page.is_empty())
-            .then(|| totals(&columns, &order))
-            .into_iter()
-            .collect(),
+        rows,
+        foot,
         hidden: count - page.len(),
         headers: columns.iter().map(|column| column.label.clone()).collect(),
         ..Rows::default()
@@ -195,17 +211,17 @@ fn grouped(mut order: Vec<usize>, group: &str, columns: &[Column]) -> Read<Vec<u
     let column = column.ok_or(Unread::NotWritten)?;
     let names = column.values.iter().map(label).collect::<Read<Vec<_>>>()?;
     let groups: IndexSet<&String> = order.iter().map(|row| &names[*row]).collect();
-    order.sort_by_key(|row| groups.get_index_of(&names[*row]));
+    order.sort_by_cached_key(|row| groups.get_index_of(&names[*row]));
     Ok(order)
 }
 
-fn totals(columns: &[Column], order: &[usize]) -> Vec<String> {
+fn totals(pen: Pen<'_>, columns: &[Column], order: &[usize]) -> Read<Vec<String>> {
     let named = columns.iter().position(|column| column.total.is_empty());
     let cells = columns.iter().enumerate().map(|(at, column)| {
         if Some(at) == named {
-            return "Total".into();
+            return Ok("Total".into());
         }
-        column.total(order)
+        column.total(pen, order)
     });
     cells.collect()
 }

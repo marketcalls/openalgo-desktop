@@ -2,6 +2,7 @@
 //! read by name.
 
 use super::super::shown::Format;
+use super::pen::Pen;
 use crate::agent::openui::budget::{number_text, Budget, TooLarge};
 use crate::agent::openui::constant::{with_fields, Constant};
 use crate::agent::openui::library::{argument, Library};
@@ -140,6 +141,11 @@ pub struct Part<'a> {
 impl<'a> Part<'a> {
     pub fn name(&self) -> &str {
         &self.call.name
+    }
+
+    /// What writes its figures.
+    pub fn pen(&self) -> Pen<'a> {
+        Pen::new(self.source.budget)
     }
 
     fn argument(&self, name: &str) -> Option<&N> {

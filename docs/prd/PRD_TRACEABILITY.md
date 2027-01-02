@@ -295,7 +295,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-296 | `src-tauri/src/agent/websearch/page_reader.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-297 | `src-tauri/src/agent/prompts/turn_context.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-298 | `src-tauri/src/agent/data/drawn.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
-| FR-AI-299 | `src-tauri/src/agent/data/dashboard/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-299 | `src-tauri/src/agent/data/dashboard/mod.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

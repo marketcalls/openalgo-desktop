@@ -21,6 +21,8 @@ use super::times::ist;
 use crate::agent::contract::viz::{DATA_VIEW_KIND, SNAPSHOT_KIND};
 use crate::agent::indicators::json::Json;
 use crate::agent::openui::written::{written, View, Written};
+use crate::agent::redact::redact_text;
+use indexmap::IndexMap;
 use serde_json::Value;
 use url::Url;
 
@@ -30,6 +32,7 @@ const TYPED: &str = "Numbers typed by the assistant";
 /// What names the parts a report leaves to the view, and how many it names.
 const ONLY_IN_VIEW: &str = "Only in the view in OpenAlgo";
 const NAMED_PARTS: usize = 8;
+const NAME_CHARS: usize = 100;
 /// How long the tables of one dashboard are together. What goes past it is
 /// named as only in the view, so a long dashboard is never left out whole.
 const DASHBOARD_CHARS: usize = 5_000;
@@ -216,13 +219,29 @@ fn fitting(cards: &[CardTable]) -> (Vec<TextTable>, Cards<'_>, Cards<'_>) {
     (tables, told, left_out)
 }
 
-fn only_in_view(names: &[String]) -> Option<String> {
+/// The line that names what only the view shows: `names`, each with whether
+/// the rest of that card is told.
+fn only_in_view(names: &IndexMap<&str, bool>) -> Option<String> {
     let more = match names.len().saturating_sub(NAMED_PARTS) {
         0 => String::new(),
         more => format!(" and {more} more"),
     };
-    let named: Vec<&str> = names.iter().take(NAMED_PARTS).map(String::as_str).collect();
+    let named = names.iter().take(NAMED_PARTS).map(|(name, is_told)| {
+        let of = if *is_told { "part of " } else { "" };
+        of.to_string() + &short_name(name)
+    });
+    let named: Vec<String> = named.collect();
     (!named.is_empty()).then(|| format!("{ONLY_IN_VIEW}: {}{more}.", named.join(", ")))
+}
+
+/// A name as that line has it. Its keys are masked before it is cut, since
+/// half a key is no longer known as one.
+fn short_name(name: &str) -> String {
+    let name = redact_text(name);
+    match name.char_indices().nth(NAME_CHARS) {
+        Some((end, _)) => format!("{}...", &name[..end]),
+        None => name,
+    }
 }
 
 /// Where a view's own figures came from, as the view labels them.

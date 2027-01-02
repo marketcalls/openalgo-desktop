@@ -256,6 +256,38 @@ fn a_long_dashboard_says_what_it_has_no_room_for() {
     assert_eq!(none, "Only in the view in OpenAlgo: One.");
 }
 
+/// One that is too large to be read takes nothing else out of the report: a
+/// line says so in its place.
+#[test]
+fn a_dashboard_too_large_to_read_leaves_the_rest_of_the_report() {
+    let all = vec!["1"; 800].join(", ");
+    let large = card("Now", "Table(@Each(l, \"i\", Column(\"a\", n ? l : [i])))")
+        + &format!("\nl = [{all}]\nn = true");
+    let small = card("Staff", "Stat(51)");
+    let told = tables_drawn(&[typed(&small), typed(&large), typed(&small)]);
+    assert_eq!(told.len(), 3);
+    assert!(told[0].contains("| Value | 51 |"), "{}", told[0]);
+    assert_eq!(
+        told[1],
+        "Only in the view in OpenAlgo: the whole dashboard."
+    );
+    assert_eq!(told[2], told[0]);
+}
+
+/// The names of that line are short, and a key in one is masked before it is
+/// cut: half a key would not be known as one.
+#[test]
+fn a_long_name_is_cut_after_its_keys_are_masked() {
+    let key = format!("sk-{}", "abcdefghijkl".repeat(4));
+    let title = format!("{} {key} and more", "long".repeat(22));
+    let told = tables_drawn(&[typed(&(card(&title, "Stat($n)") + "\n$n = 1"))]).remove(0);
+    assert!(!told.contains("abcdef"), "{told}");
+    assert!(
+        told.ends_with("....") && told.chars().count() < 200,
+        "{told}"
+    );
+}
+
 /// A dashboard of many parts names eight of those that only it shows.
 #[test]
 fn a_report_names_eight_parts_and_counts_the_others() {

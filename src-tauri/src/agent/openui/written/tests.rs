@@ -117,3 +117,72 @@ fn a_dashboard_too_large_to_read_says_so() {
         assert_eq!(read(steps), told, "{steps}");
     }
 }
+
+/// A dashboard as long as a program may be, of what a bot draws: it is read
+/// whole with half of what one reading may cost.
+#[test]
+fn the_longest_dashboard_a_bot_writes_is_read_whole() {
+    let section = |n: usize| {
+        let figures = |from: usize, count: usize| {
+            let all = (0..count).map(|at| format!("{}.{}", from + at * 7, at % 10));
+            all.collect::<Vec<_>>().join(", ")
+        };
+        let words = |word: &str, count: usize| {
+            let all = (1..=count).map(|at| format!("\"{word} {at}\""));
+            all.collect::<Vec<_>>().join(", ")
+        };
+        format!(
+            "s{n} = Section(\"Results of group {n}\", [Kpis([Kpi(\"Revenue\", 63437, \"number\", 61237), \
+             Kpi(\"Margin\", 24.5, \"percent\", 22.1), Kpi(\"Staff\", 601546, \"compact\")]), \
+             Row([a{n}, b{n}]), c{n}])\n\
+             a{n} = Card(\"Revenue by quarter, group {n}\", [TimeSeries(q{n}, \
+             [Series(\"Sales\", [{}]), Series(\"Costs\", [{}])], \"bar\")])\n\
+             q{n} = [{}]\n\
+             b{n} = Card(\"Peers of group {n}\", [Leaderboard([{}], [{}], \"percent\")])\n\
+             c{n} = Card(\"All companies of group {n}\", [Table([Column(\"Company\", [{}]), \
+             Column(\"Revenue\", [{}], \"number\", null, null, null, \"sum\"), \
+             Column(\"Change\", [{}], \"delta\"), Column(\"Margin\", [{}], \"number\", \"percent\")], \
+             10, true, \"company\")])\n",
+            figures(900, 12),
+            figures(700, 12),
+            words("Quarter", 12),
+            words("Peer", 10),
+            figures(3, 10),
+            words("Company", 15),
+            figures(4_000, 15),
+            figures(1, 15),
+            figures(12, 15),
+        )
+    };
+    let sections: Vec<String> = (1..=12).map(section).collect();
+    let names: Vec<String> = (1..=12).map(|n| format!("s{n}")).collect();
+    let program = format!(
+        "root = Dashboard([{}])\n{}",
+        names.join(", "),
+        sections.concat()
+    );
+    let length = program.chars().count();
+    assert!((18_000..=20_000).contains(&length), "{length}");
+    let budget = Budget::default();
+    budget.spend(300_000).unwrap();
+    budget.text(2_000_000).unwrap();
+    match written_within(&program, &budget) {
+        Written::Dashboard(text) => assert_eq!((text.tables.len(), text.unread), (48, vec![])),
+        Written::View(view) => panic!("{view:?}"),
+    }
+}
+
+/// A chart can name one field as often as its program has room for, over all
+/// of its rows.
+#[test]
+fn a_chart_that_names_a_field_thousands_of_times_gives_nothing() {
+    let chart = |rows: usize, named: usize| {
+        view(&format!(
+            "root = Col([c])\nc = Chart(\"bar\", [{}], \"a\", [{}])",
+            vec!["{a:1}"; rows].join(","),
+            vec!["\"a\""; named].join(",")
+        ))
+    };
+    assert_eq!(chart(3, 2).tables.len(), 1);
+    assert_eq!(chart(450, 1_500), View::default());
+}

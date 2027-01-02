@@ -284,6 +284,18 @@ impl<'a> Reader<'a> {
         });
         let columns = heads.into_iter().chain(drawn).collect();
         let picked: Vec<usize> = along.into_iter().chain(series.iter().copied()).collect();
+        // One field can be named as often as the program has room for.
+        let cells = table.rows.len().saturating_mul(picked.len());
+        self.budget.spend(cells)?;
+        let of_row = |row: &Vec<Json>| -> usize {
+            let cells = picked.iter().filter_map(|at| row.get(*at));
+            let bytes = cells.map(|cell| match cell {
+                Json::Str(text) => text.len(),
+                _ => 0,
+            });
+            bytes.sum()
+        };
+        self.budget.text(table.rows.iter().map(of_row).sum())?;
         let rows = table.rows.iter().map(|row| {
             let cells = picked.iter().filter_map(|at| row.get(*at));
             cells.map(|cell| json!(cell)).collect()

@@ -10,6 +10,7 @@
 use super::text::{in_groups, LAKHS};
 use crate::agent::openui::budget::number_text;
 use crate::agent::openui::constant::Constant;
+use crate::agent::openui::tree::Text;
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::{Decimal, RoundingStrategy};
 use std::str::FromStr;
@@ -68,9 +69,9 @@ impl Unit {
 pub struct Format {
     unit: Unit,
     decimals: Option<u32>,
-    currency: String,
-    prefix: String,
-    suffix: String,
+    currency: Text,
+    prefix: Text,
+    suffix: Text,
 }
 
 impl Format {
@@ -99,18 +100,23 @@ impl Format {
             found.map(|(_, value)| value)
         };
         let words = |name: &str| match entry(name) {
-            Some(Constant::Text(text)) => text.to_string(),
-            Some(Constant::Number(number)) if *number != 0.0 => number_text(*number),
-            _ => String::new(),
+            Some(Constant::Text(text)) => Text::clone(text),
+            Some(Constant::Number(number)) if *number != 0.0 => number_text(*number).into(),
+            _ => Text::default(),
         };
         let decimals = entry("decimals").and_then(Constant::number);
         Some(Format {
             unit: Unit::named(&words("type")),
             decimals: decimals.map(|given| given.clamp(0.0, MOST_DECIMALS) as u32),
-            currency: words("currency").to_uppercase(),
+            currency: words("currency").to_uppercase().into(),
             prefix: words("prefix"),
             suffix: words("suffix"),
         })
+    }
+
+    /// How many bytes of its own it adds to every figure.
+    pub fn words(&self) -> usize {
+        self.currency.len() + self.prefix.len() + self.suffix.len()
     }
 
     /// Whether it measures a rate, whose change reads in points.
@@ -188,7 +194,7 @@ fn symbol(currency: &str) -> Option<&'static str> {
 }
 
 fn money(value: Decimal, format: &Format) -> String {
-    let currency = format.currency.as_str();
+    let currency = &*format.currency;
     let digits = if format.unit == Unit::MoneyCompact {
         scaled(value, format.decimals)
     } else {

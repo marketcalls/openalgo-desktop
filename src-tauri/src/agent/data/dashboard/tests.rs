@@ -131,3 +131,122 @@ fn a_search_over_a_column_that_is_read_is_not_told() {
     assert!(text.tables.is_empty());
     assert_eq!(text.unread, ["Now"]);
 }
+
+/// The numbers from 1 to `count` as a list of the program.
+fn numbers(count: usize) -> String {
+    let all: Vec<String> = (1..=count).map(|n| n.to_string()).collect();
+    format!("[{}]", all.join(", "))
+}
+
+/// A name stands for its whole list or text wherever it is read, so a program
+/// that fits in a message can ask for millions of cells and for gigabytes.
+/// Each is refused before that is made; a small one of its kind is told.
+#[test]
+fn a_short_program_that_asks_for_too_much_is_refused() {
+    let chain = |count: usize| {
+        let down = |from: usize| (from..from + count).rev().map(|n| n.to_string());
+        let list = |from: usize| down(from).collect::<Vec<_>>().join(", ");
+        format!("m = [{}]\nk = [{}]", list(1), list(2))
+    };
+    let (cells, grids) = (
+        "Table(@Each(l, \"i\", Column(\"a\", i == 1 ? l : [i])))",
+        "@Each(l, \"i\", Heatmap(g, g, g))",
+    );
+    let unit = "Table([Column(\"a\", l, \"number\", {suffix: t})], 10, true)";
+    let search = "Table([Column(\"a\", @Each(l, \"i\", t))], 10, false, \"x\")";
+    let stats = "@Each(l, \"i\", Row(@Each(l, \"j\", Stat(j))))";
+    // What is drawn, with how many numbers, and how long its text or title is.
+    for (about, title, part, count, letters) in [
+        ("short columns beside a long one", "Now", cells, 800, 0),
+        ("grids that are mostly blank", "Now", grids, 150, 0),
+        ("a long unit in every figure", "Now", unit, 1_000, 8_000),
+        (
+            "a long text in every row that is searched",
+            "Now",
+            search,
+            150,
+            4_000,
+        ),
+        (
+            "links that follow one another",
+            "Now",
+            "Flow(m, k, m)",
+            1_000,
+            0,
+        ),
+        ("a table for each pair of numbers", "", stats, 125, 0),
+        (
+            "a long title over many tables",
+            "t",
+            "@Each(l, \"i\", Stat(i))",
+            300,
+            8_000,
+        ),
+    ] {
+        let read = |count: usize, letters: usize| {
+            let text = "x".repeat(letters);
+            let program = format!(
+                "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\n\
+                 c = Card({}, [{part}])\nl = {}\ng = {}\nt = \"{text}\"\n{}",
+                if title == "t" {
+                    "t".into()
+                } else {
+                    format!("\"{title}\"")
+                },
+                numbers(count),
+                numbers(70),
+                chain(if part.starts_with("Flow") { count } else { 1 }),
+            );
+            assert!(program.chars().count() < 20_000, "{about}");
+            told(&program)
+        };
+        let small = read(3, 20);
+        assert!(
+            !small.tables.is_empty() && small.unread.is_empty(),
+            "{about}"
+        );
+        let large = read(count, letters);
+        assert_eq!(large.unread, ["the whole dashboard"], "{about}");
+        assert!(large.tables.is_empty(), "{about}");
+    }
+}
+
+/// The same for the names of what is not told: a long title is written again
+/// for every part under it.
+#[test]
+fn a_long_title_over_many_parts_that_are_read_is_refused() {
+    for part in [
+        "@Each(l, \"i\", Stat($n))",
+        "KeyValues(@Each(l, \"i\", KeyValue(\"a\", $n)))",
+        "KeyValues(@Each(l, \"i\", KeyValue(i, $n)))",
+    ] {
+        let read = |count: usize, letters: usize| {
+            told(&format!(
+                "root = Dashboard([lead])\nlead = Section(\"\", [Row([c])])\n\
+                 c = Card(\"{}\", [{part}])\nl = {}\n$n = 1",
+                "x".repeat(letters),
+                numbers(count)
+            ))
+        };
+        let small = read(3, 2);
+        assert!(
+            small.unread.iter().all(|name| name.ends_with("xx")),
+            "{part}"
+        );
+        assert_eq!(small.unread.len(), 3, "{part}");
+        assert_eq!(read(1_000, 8_000).unread, ["the whole dashboard"], "{part}");
+    }
+}
+
+/// A long title of a Section stands over each of its headline numbers, and
+/// is not written again for those that show nothing.
+#[test]
+fn a_long_section_of_empty_headline_numbers_costs_nothing() {
+    let text = told(&format!(
+        "root = Dashboard([lead])\nlead = Section(\"{}\", [@Each(l, \"i\", Kpis([])), \
+         Kpis([Kpi(\"Staff\", 4)])])\nl = {}",
+        "x".repeat(8_000),
+        numbers(1_000)
+    ));
+    assert_eq!((text.tables.len(), text.unread.len()), (1, 0));
+}

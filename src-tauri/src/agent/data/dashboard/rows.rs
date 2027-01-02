@@ -1,8 +1,9 @@
 //! One component as rows of text, and what several of them share: a list of
 //! values, the parts of a whole, lists that go together, and a grid.
 
-use super::super::shown::{shown, shown_list, Format};
+use super::super::shown::{Format, NOTHING};
 use super::part::{Part, Read, Unread};
+use super::pen::Pen;
 use crate::agent::openui::constant::Constant;
 use indexmap::{IndexMap, IndexSet};
 use std::cmp::Ordering;
@@ -60,10 +61,10 @@ pub fn named(labels: Vec<String>, values: Vec<Option<f64>>) -> Read<Vec<(String,
     Ok(labels.into_iter().zip(values).collect())
 }
 
-fn values_of(rows: Vec<(String, f64)>, format: &Format, hidden: usize) -> Rows {
+fn values_of(pen: Pen<'_>, rows: Vec<(String, f64)>, format: &Format, hidden: usize) -> Read<Rows> {
     let values: Vec<Constant> = rows.iter().map(|(_, v)| Constant::Number(*v)).collect();
-    let texts = shown_list(&values, format).into_iter();
-    Rows {
+    let texts = pen.shown_list(&values, format)?.into_iter();
+    Ok(Rows {
         headers: headers([LABEL, VALUE]),
         rows: rows
             .into_iter()
@@ -72,7 +73,7 @@ fn values_of(rows: Vec<(String, f64)>, format: &Format, hidden: usize) -> Rows {
             .collect(),
         hidden,
         ..Rows::default()
-    }
+    })
 }
 
 /// The largest first; equal ones keep their order.
@@ -91,11 +92,8 @@ pub fn ranked(part: &Part<'_>) -> Read<Rows> {
         known.truncate(limit as usize);
     }
     let hidden = all - known.len();
-    Ok(values_of(
-        known,
-        &part.format("format")?.unwrap_or_default(),
-        hidden,
-    ))
+    let format = part.format("format")?.unwrap_or_default();
+    values_of(part.pen(), known, &format, hidden)
 }
 
 /// The parts of a whole that are drawn, the smallest as one past `most`, and
@@ -127,11 +125,8 @@ fn folded(part: &Part<'_>, most: Option<(usize, usize)>) -> Read<(Vec<(String, f
 
 pub fn of_a_whole(part: &Part<'_>, most: Option<(usize, usize)>) -> Read<Rows> {
     let (drawn, hidden) = folded(part, most)?;
-    Ok(values_of(
-        drawn,
-        &part.format("format")?.unwrap_or_default(),
-        hidden,
-    ))
+    let format = part.format("format")?.unwrap_or_default();
+    values_of(part.pen(), drawn, &format, hidden)
 }
 
 /// What a headline number is made of, each part as its share.
@@ -143,13 +138,14 @@ pub fn shares(part: &Part<'_>) -> Read<Rows> {
     }
     Ok(Rows {
         headers: headers(["Part", "Share"]),
-        ..values_of(drawn, &Format::percent(), hidden)
+        ..values_of(part.pen(), drawn, &Format::percent(), hidden)?
     })
 }
 
 /// Lists that go together, each a column with its own format. A row is drawn
 /// only with a figure in each of the first `drawn` of them.
 pub fn listed(
+    pen: Pen<'_>,
     headers: Vec<String>,
     labels: Vec<String>,
     columns: Vec<(Vec<Option<f64>>, Format)>,
@@ -162,9 +158,9 @@ pub fn listed(
     let shown_rows: Vec<usize> = (0..labels.len()).filter(is_drawn).collect();
     let texts = columns.iter().map(|(column, format)| {
         let values: Vec<Constant> = shown_rows.iter().map(|row| figure(column[*row])).collect();
-        shown_list(&values, format)
+        pen.shown_list(&values, format)
     });
-    let texts: Vec<Vec<String>> = texts.collect();
+    let texts = texts.collect::<Read<Vec<Vec<String>>>>()?;
     let rows = shown_rows.iter().enumerate().map(|(at, row)| {
         let cells = texts.iter().map(|column| column[at].clone());
         std::iter::once(labels[*row].clone()).chain(cells).collect()
@@ -187,23 +183,30 @@ pub fn cells(rows: Vec<String>, columns: Vec<String>, values: Vec<Constant>) -> 
 }
 
 /// A grid in order of first appearance, or a row for each cell when it is
-/// mostly blank. A cell nothing was written for is missing.
-pub fn grid(cells: &Cells, format: &Format, sizes: &IndexMap<String, String>) -> Rows {
+/// mostly blank. A cell nothing was written for is missing, and is paid for
+/// as the others are: a list of places makes a grid of as many squared.
+pub fn grid(
+    pen: Pen<'_>,
+    cells: &Cells,
+    format: &Format,
+    sizes: &IndexMap<String, String>,
+) -> Read<Rows> {
     let rows: IndexSet<&String> = cells.keys().map(|(row, _)| row).collect();
     let columns: IndexSet<&String> = cells.keys().map(|(_, column)| column).collect();
     let values: Vec<Constant> = cells.values().cloned().collect();
-    let texts = shown_list(&values, format);
-    if rows.len() * columns.len() > GRID_CELLS {
+    let texts = pen.shown_list(&values, format)?;
+    if rows.len().saturating_mul(columns.len()) > GRID_CELLS {
         let each = cells.keys().zip(texts);
-        return Rows {
+        return Ok(Rows {
             headers: headers(["Row", "Column", VALUE]),
             rows: each
                 .map(|((row, column), text)| vec![row.clone(), column.clone(), text])
                 .collect(),
             ..Rows::default()
-        };
+        });
     }
-    let nothing = || shown(&Constant::Null, format);
+    pen.cells(rows.len(), columns.len())?;
+    let nothing = || NOTHING.to_string();
     let size = (!sizes.is_empty()).then_some("Size");
     let heads = [LABEL].into_iter().chain(size).map(String::from);
     let filled = rows.iter().map(|row| {
@@ -215,9 +218,9 @@ pub fn grid(cells: &Cells, format: &Format, sizes: &IndexMap<String, String>) ->
         let start = std::iter::once((*row).clone()).chain(size);
         start.chain(along).collect()
     });
-    Rows {
+    Ok(Rows {
         headers: heads.chain(columns.iter().map(|c| (*c).clone())).collect(),
         rows: filled.collect(),
         ..Rows::default()
-    }
+    })
 }

@@ -2,15 +2,16 @@
 //! dashboard library draws it by: a running total is worked out, a ranking
 //! is sorted and cut, parts of a whole are folded.
 
-use super::super::shown::{shown, shown_list, Format};
+use super::super::shown::Format;
 use super::part::{label, Part, Read, Unread};
+use super::pen::Pen;
 use super::rows::{
     cells, figure, figures, grid, headers, listed, named, of_a_whole, ranked, shares, together,
     Rows, LABEL, VALUE, WHOLE_PARTS,
 };
 use super::table::table;
 use crate::agent::openui::constant::Constant;
-use indexmap::IndexMap;
+use indexmap::{IndexMap, IndexSet};
 use std::collections::{HashMap, HashSet};
 
 /// The parts a funnel's stages are split into.
@@ -105,11 +106,12 @@ fn waterfall(part: &Part<'_>) -> Read<Rows> {
         Constant::Null => HashSet::new(),
         _ => part.labels("subtotals")?.into_iter().collect(),
     };
+    let written = |value: Option<f64>| part.pen().shown(&figure(value), &format);
     let mut running: Option<f64> = None;
     let mut rows = Vec::with_capacity(steps.len());
     for (at, (label, value)) in steps.into_iter().enumerate() {
         if at > 0 && subtotals.contains(&label) {
-            rows.push(vec![label, shown(&figure(running), &format)]);
+            rows.push(vec![label, written(running)?]);
             continue;
         }
         running = match value {
@@ -120,15 +122,9 @@ fn waterfall(part: &Part<'_>) -> Read<Rows> {
             Some(change) if at > 0 && change >= 0.0 => "+",
             _ => "",
         };
-        rows.push(vec![
-            label,
-            sign.to_string() + &shown(&figure(value), &format),
-        ]);
+        rows.push(vec![label, sign.to_string() + &written(value)?]);
     }
-    let end = vec![
-        header(part, "endLabel", "End")?,
-        shown(&figure(running), &format),
-    ];
+    let end = vec![header(part, "endLabel", "End")?, written(running)?];
     Ok(Rows {
         headers: headers([LABEL, VALUE]),
         foot: (!rows.is_empty()).then_some(end).into_iter().collect(),
@@ -174,7 +170,7 @@ fn funnel(part: &Part<'_>) -> Read<Rows> {
     }
     Ok(Rows {
         unread: segments.unread,
-        ..listed(heads, part.labels("labels")?, columns, 0)?
+        ..listed(part.pen(), heads, part.labels("labels")?, columns, 0)?
     })
 }
 
@@ -203,7 +199,7 @@ fn series(part: &Part<'_>) -> Read<Rows> {
     }
     Ok(Rows {
         unread: found.unread,
-        ..listed(heads, labels, columns, 0)?
+        ..listed(part.pen(), heads, labels, columns, 0)?
     })
 }
 
@@ -222,7 +218,7 @@ fn scatter(part: &Part<'_>) -> Read<Rows> {
         heads.push(header(part, "sizeLabel", "Size")?);
         columns.push((part.numbers("sizes")?, Format::default()));
     }
-    listed(heads, part.labels("labels")?, columns, 2)
+    listed(part.pen(), heads, part.labels("labels")?, columns, 2)
 }
 
 fn dumbbell(part: &Part<'_>) -> Read<Rows> {
@@ -263,7 +259,7 @@ fn columns_of<const N: usize>(
         .iter()
         .map(|name| Ok((part.numbers(name)?, format.clone())));
     let columns = columns.collect::<Read<Vec<_>>>()?;
-    listed(heads, part.labels("labels")?, columns, drawn)
+    listed(part.pen(), heads, part.labels("labels")?, columns, drawn)
 }
 
 /// The links a Flow draws: those with both ends and a value above zero that
@@ -273,21 +269,24 @@ fn flow(part: &Part<'_>) -> Read<Rows> {
     let values = part.numbers("values")?;
     together([from.len(), to.len(), values.len()])?;
     let all = from.len();
-    let mut links = Links::default();
+    let (places, ends) = numbered(&from, &to);
+    let mut links = Links(vec![Vec::new(); ends]);
     let mut drawn = Vec::new();
     let mut sizes = Vec::new();
-    for ((start, end), value) in from.into_iter().zip(to).zip(values) {
+    let pen = part.pen();
+    let ends = from.into_iter().zip(to).zip(places);
+    for (((start, end), (at, next)), value) in ends.zip(values) {
         let value = value.filter(|value| *value > 0.0);
         let has_ends = !start.is_empty() && !end.is_empty();
-        if value.is_none() || !has_ends || links.reaches(&end, &start) {
+        if value.is_none() || !has_ends || links.reaches(pen, next, at)? {
             continue;
         }
-        links.add(&start, &end);
+        links.0[at].push(next);
         drawn.push((start, end));
         sizes.push(value);
     }
     let hidden = all - drawn.len();
-    let texts = shown_list(&figures(&sizes), &format_of(part)?);
+    let texts = pen.shown_list(&figures(&sizes), &format_of(part)?)?;
     let rows = drawn.into_iter().zip(texts);
     Ok(Rows {
         headers: headers(["From", "To", VALUE]),
@@ -299,29 +298,33 @@ fn flow(part: &Part<'_>) -> Read<Rows> {
     })
 }
 
-/// Which ends follow which, by the links drawn so far.
-#[derive(Default)]
-struct Links(HashMap<String, Vec<String>>);
+/// The two ends of each link by number, and how many there are.
+fn numbered(from: &[String], to: &[String]) -> (Vec<(usize, usize)>, usize) {
+    let mut ends: IndexSet<&str> = IndexSet::new();
+    let links = from.iter().zip(to);
+    let links = links.map(|(from, to)| (ends.insert_full(from).0, ends.insert_full(to).0));
+    let links = links.collect();
+    (links, ends.len())
+}
+
+/// The ends that follow each one, by the links drawn so far.
+struct Links(Vec<Vec<usize>>);
 
 impl Links {
-    fn add(&mut self, start: &str, end: &str) {
-        self.0.entry(start.into()).or_default().push(end.into());
-    }
-
-    fn reaches(&self, start: &str, end: &str) -> bool {
-        let mut seen: HashSet<&str> = HashSet::from([start]);
+    /// Whether the links lead from `start` to `end`. Every step is paid for:
+    /// it is asked for each link, over all those before it.
+    fn reaches(&self, pen: Pen<'_>, start: usize, end: usize) -> Read<bool> {
+        let mut seen = HashSet::from([start]);
         let mut pending = vec![start];
         while let Some(at) = pending.pop() {
             if at == end {
-                return true;
+                return Ok(true);
             }
-            for next in self.0.get(at).into_iter().flatten() {
-                if seen.insert(next) {
-                    pending.push(next);
-                }
-            }
+            let next = &self.0[at];
+            pen.steps(next.len() + 1)?;
+            pending.extend(next.iter().filter(|next| seen.insert(**next)));
         }
-        false
+        Ok(false)
     }
 }
 
@@ -333,7 +336,7 @@ fn heatmap(part: &Part<'_>) -> Read<Rows> {
     let is_negative = |value: &Constant| value.number().is_some_and(|number| number < 0.0);
     let shares = part.value("midpoint")? == Constant::Null && !cells.values().any(is_negative);
     if !shares || !matches!(view.as_str(), "total" | "row") {
-        return Ok(grid(&cells, &format_of(part)?, &IndexMap::new()));
+        return grid(part.pen(), &cells, &format_of(part)?, &IndexMap::new());
     }
     let of = |row: &str| match view.as_str() {
         "row" => row.to_string(),
@@ -347,7 +350,7 @@ fn heatmap(part: &Part<'_>) -> Read<Rows> {
         let whole = whole.get(&of(row)).copied().filter(|whole| *whole != 0.0);
         *value = figure(value.number().map(|v| v / whole.unwrap_or(1.0) * 100.0));
     }
-    Ok(grid(&cells, &Format::percent(), &IndexMap::new()))
+    grid(part.pen(), &cells, &Format::percent(), &IndexMap::new())
 }
 
 /// A grid of each cohort's periods, with its size when the values are shares
@@ -365,35 +368,35 @@ fn cohorts(part: &Part<'_>) -> Read<Rows> {
     }
     let mut cells = cells(names, periods, values)?;
     let texts = sizes.iter().map(|(name, size)| {
-        let size = shown(&figure(*size), &Format::default());
-        (name.clone(), size)
+        let size = part.pen().shown(&figure(*size), &Format::default())?;
+        Ok((name.clone(), size))
     });
-    let texts: IndexMap<String, String> = texts.collect();
+    let texts = texts.collect::<Read<IndexMap<String, String>>>()?;
     let in_people = part.value("showValues")? == Constant::Flag(true);
     if sizes.is_empty() || !in_people || part.text("view")? != "people" {
-        return Ok(grid(&cells, &format, &texts));
+        return grid(part.pen(), &cells, &format, &texts);
     }
     for ((name, _), value) in &mut cells {
         let size = sizes.get(name).copied().flatten();
         let people = size.zip(value.number());
         *value = figure(people.map(|(size, share)| (size * share / 100.0 + 0.5).trunc()));
     }
-    Ok(grid(&cells, &Format::default(), &texts))
+    grid(part.pen(), &cells, &Format::default(), &texts)
 }
 
 fn statuses(part: &Part<'_>) -> Read<Rows> {
     let states = part.labels("states")?.into_iter();
     let states = states.map(|state| Constant::Text(state.into())).collect();
     let cells = cells(part.labels("labels")?, part.labels("periods")?, states)?;
-    Ok(grid(&cells, &Format::default(), &IndexMap::new()))
+    grid(part.pen(), &cells, &Format::default(), &IndexMap::new())
 }
 
 fn goal(part: &Part<'_>) -> Read<Rows> {
     let format = format_of(part)?;
     let row = vec![
         label(&part.value("label")?)?,
-        shown(&part.value("value")?, &format),
-        shown(&part.value("target")?, &format),
+        part.pen().shown(&part.value("value")?, &format)?,
+        part.pen().shown(&part.value("target")?, &format)?,
     ];
     Ok(Rows {
         headers: headers([LABEL, VALUE, "Target"]),
@@ -419,14 +422,11 @@ fn fact(part: &Part<'_>, label: String) -> Read<Fact> {
     }
     let previous = part.number("previous")?;
     let previous = previous.filter(|_| value.number().is_some());
+    let written = |number| part.pen().shown(&Constant::Number(number), &format);
     Ok(Fact {
         label,
-        value: shown(&value, &format),
-        beside: [
-            previous.map(|number| shown(&Constant::Number(number), &format)),
-            None,
-            None,
-        ],
+        value: part.pen().shown(&value, &format)?,
+        beside: [previous.map(written).transpose()?, None, None],
     })
 }
 
@@ -492,7 +492,8 @@ fn one_fact(part: &Part<'_>) -> Read<(Fact, Option<Rows>)> {
             "Progress" => {
                 let given = chart.number("target")?;
                 let format = format_of(part)?;
-                *target = given.map(|number| shown(&Constant::Number(number), &format));
+                let written = |number| part.pen().shown(&Constant::Number(number), &format);
+                *target = given.map(written).transpose()?;
                 break;
             }
             "States" => {

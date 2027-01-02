@@ -71,6 +71,11 @@ names stay free for them.
   - A dashboard holds 5,000 characters of a report. A table that does not fit is
     left out whole and its card is named with the others that only the view
     shows. The web has no such limit and cuts the report instead.
+  - Every cell, figure and name is paid for from the budget the program is read
+    with before it is made, and so is a field a plain chart names again. The web
+    pays for what it reads and not for what it makes of it: a program of 1,000
+    characters can ask it for hundreds of grids of thousands of cells.
+  - A name in the line of what only the view shows has 100 characters at most.
   - Maps are not told, as no view of the desktop draws one.
 
 ## Events
