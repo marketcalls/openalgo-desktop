@@ -27,6 +27,7 @@ mod parse;
 mod reader;
 mod tree;
 pub mod web_pages;
+pub mod written;
 
 pub use check::{check, Checked, UI_GUIDE_TOOL};
 pub use connectors::ConnectorRead;

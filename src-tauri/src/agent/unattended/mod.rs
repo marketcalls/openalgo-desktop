@@ -201,6 +201,11 @@ pub struct TurnEnd {
     pub ended: Ended,
     /// What the bot said, as the chat keeps it; empty when it said nothing.
     pub answer: String,
+    /// The tables of what it drew ([`tables_drawn`]), for where the answer is
+    /// told as text: its report, and the channels it is also sent to.
+    ///
+    /// [`tables_drawn`]: crate::agent::data::drawn::tables_drawn
+    pub tables: Vec<String>,
 }
 
 /// One kind of work OpenAlgo starts itself.

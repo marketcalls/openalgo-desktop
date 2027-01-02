@@ -114,6 +114,7 @@ impl Bench {
             run_id: run.run_id.unwrap(),
             ended: Ended::Answered,
             answer: "Flat.".into(),
+            tables: Vec::new(),
         };
         assert!(close(&self.conn(), &end, now).unwrap().is_some());
     }

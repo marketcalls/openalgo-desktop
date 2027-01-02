@@ -22,6 +22,7 @@ use crate::agent::attachments;
 use crate::agent::bots;
 use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
+use crate::agent::data::drawn::tables_drawn;
 use crate::agent::long_chats;
 use crate::agent::prompts::turn_context;
 use crate::agent::run::output::FrameOut;
@@ -359,15 +360,21 @@ fn launch(
     }
     let (me, caller) = (app.clone(), caller.clone());
     app.spawn(async move {
-        let (ended, answer) = run::drive(spec, client, out).await;
+        let came = run::drive(spec, client, out).await;
         if let Some((started_for, run_id)) = started {
+            let drawn = came.drawn;
+            let tables = me.blocking(move |_| Ok(tables_drawn(&drawn))).await;
             let end = TurnEnd {
                 started_for,
                 user: caller.user.clone(),
                 conversation,
                 run_id,
-                ended,
-                answer,
+                ended: came.ended,
+                answer: came.answer,
+                tables: tables.unwrap_or_else(|e| {
+                    tracing::error!("What an answer drew could not be told as text: {}", e);
+                    Vec::new()
+                }),
             };
             unattended::ended(&me, &end).await;
         }

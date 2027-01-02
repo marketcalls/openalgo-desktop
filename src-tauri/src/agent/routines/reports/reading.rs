@@ -19,6 +19,9 @@ pub const RULES: &str = concat!(
     "the trader answers it in that chat."
 );
 
+/// What a report says when a table of its run found no room in it.
+const NOT_ALL: &str = "Not every table of this run fitted here: they are all in its own chat.";
+
 /// What a model dresses a line with.
 const DRESS: &str = r"[\s*_`~>#]*";
 
@@ -48,6 +51,58 @@ pub enum Reading {
         text: String,
         question: Option<String>,
     },
+}
+
+impl Reading {
+    /// The same with the tables of what the run drew: after what it said and
+    /// before what it asks. A run that says there is nothing new keeps them in
+    /// its own chat, and one that said nothing else reports them.
+    ///
+    /// The report stays within `most` characters, and a table that does not
+    /// fit is left out whole: cut in a row, it would show half a figure.
+    pub fn with_tables(self, tables: &[String], most: usize) -> Reading {
+        if tables.is_empty() {
+            return self;
+        }
+        let (text, question) = match self {
+            Reading::Quiet => return Reading::Quiet,
+            Reading::Empty => (String::new(), None),
+            Reading::Report { text, question } => (text, question),
+        };
+        let asks = question.as_ref().map(|q| format!("Question: {}", q));
+        let said = asks.as_ref().and_then(|asks| text.strip_suffix(asks));
+        let said = said.unwrap_or(&text).trim_end();
+        let long = |part: &str| part.chars().count() + 2;
+        let mut parts: Vec<&str> = [said].into_iter().filter(|s| !s.is_empty()).collect();
+        let mut room =
+            most.saturating_sub(long(said) + asks.as_deref().map_or(0, long) + long(NOT_ALL));
+        let mut left_out = false;
+        for table in tables {
+            match room.checked_sub(long(table)) {
+                Some(left) => {
+                    room = left;
+                    parts.push(table);
+                }
+                None => left_out = true,
+            }
+        }
+        parts.extend(left_out.then_some(NOT_ALL));
+        parts.extend(asks.as_deref());
+        Reading::Report {
+            text: parts.join("\n\n"),
+            question,
+        }
+    }
+}
+
+/// At most `most` characters of a report, in whole lines where it has more
+/// than one: half a row of a table would show half a figure.
+pub fn shortened(text: &str, most: usize) -> &str {
+    let Some((end, _)) = text.char_indices().nth(most) else {
+        return text;
+    };
+    let head = &text[..end];
+    head.rfind('\n').map_or(head, |line| &head[..line])
 }
 
 /// Read a run's answer by its last line.

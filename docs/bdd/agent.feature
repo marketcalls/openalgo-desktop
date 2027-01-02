@@ -4790,6 +4790,47 @@ Feature: The Agent and the chart Assistant
     Then the report is in its chat
     And the automation says that Telegram did not take it
 
+  # Source: src-tauri/src/agent/data/drawn.rs
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "its_report_carries_the_figures_it_drew"
+  # Test: src-tauri/src/agent/chat/tests/check_backs.rs "its_answer_takes_the_figures_it_drew_along"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_card_says_when_it_was_read_and_in_which_mode"
+  @FR-AI-298
+  Scenario: The morning report has the positions in it
+    Given analyzer mode is on and an automation that also sends to Slack
+    When its run draws the positions card and answers "One position is open."
+    Then the report in the chat and the message in Slack hold that sentence and a table of the positions
+    And the table's title says Analyzer and when the positions were read
+    And a last price the broker did not give is shown as "-"
+
+  # Source: src-tauri/src/agent/routines/reports/reading.rs
+  # Test: src-tauri/src/agent/routines/reports/tests.rs "a_table_that_finds_no_room_is_left_out_whole"
+  # Test: src-tauri/src/agent/routines/reports/tests.rs "the_tables_of_what_a_run_drew_follow_what_it_said"
+  @FR-AI-298
+  Scenario: A run that drew more than a report holds
+    Given a run that drew two tables and asks the trader a question
+    When only one of the tables fits in the report
+    Then the report has that table whole and says the others are in the run's own chat
+    And the question stands at its end
+
+  # Source: src-tauri/src/agent/openui/written.rs
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "every_card_and_view_reads_as_the_web_writes_it"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_cell_makes_no_link_and_holds_no_key"
+  # Test: src-tauri/src/agent/data/drawn/tests.rs "a_dashboard_names_its_cards"
+  # Test: src-tauri/src/agent/openui/written/tests.rs "a_loop_gives_what_it_draws"
+  @FR-AI-298
+  Scenario Outline: What a report takes from a view
+    Given an answer that drew <view>
+    When it is told as text
+    Then the text holds <told>
+
+    Examples:
+      | view                                          | told                                                     |
+      | a table whose rows the model wrote            | the rows, and "Numbers typed by the assistant"           |
+      | a table whose figures come from a page        | the rows, and the name of the site                       |
+      | a chart of the positions read as it is drawn  | nothing of it                                            |
+      | a table shown only when the trader picks it   | nothing of it                                            |
+      | a dashboard with a card "Results"             | "Only in the view in OpenAlgo: Results."                 |
+
   # Source: src-tauri/src/agent/routines/switches.rs
   # Test: src-tauri/src/agent/routines/running/tests.rs "no_time_that_passed_while_it_was_off_runs"
   # Test: src/components/agent/automations/AutomationsPage.test.tsx "pauses every bot from All bots, says so, and resumes them"

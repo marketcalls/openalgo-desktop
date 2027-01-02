@@ -149,7 +149,7 @@ impl Source for CheckBacks {
                 inbox::tell(app, after);
                 events::check_backs_changed(app, end.conversation);
                 if end.ended == Ended::Answered {
-                    send_on(app, row, &end.answer).await;
+                    send_on(app, row, end).await;
                 }
             }
             Ok(None) => {}
@@ -188,13 +188,16 @@ fn closed_by(
     Ok(Some((row, after)))
 }
 
-async fn send_on(app: &Arc<AppState>, row: CheckBack, answer: &str) {
-    if row.set_with.to.is_empty() || answer.trim().is_empty() {
+/// Send an answer on, with the tables of what it drew.
+async fn send_on(app: &Arc<AppState>, row: CheckBack, end: &TurnEnd) {
+    let said = Some(&end.answer).filter(|said| !said.trim().is_empty());
+    let parts: Vec<&str> = said.into_iter().chain(&end.tables).map(|p| &**p).collect();
+    if row.set_with.to.is_empty() || parts.is_empty() {
         return;
     }
     let out = Outgoing {
         heading: inbox::words::subject_of(&row.opening(row.due_at)),
-        text: answer.to_string(),
+        text: parts.join("\n\n"),
         to: row.set_with.to,
         keeper: &CHECK_BACKS,
         row: row.id,

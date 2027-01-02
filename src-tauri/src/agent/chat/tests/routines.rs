@@ -11,6 +11,7 @@ use crate::agent::contract::policy::{RunPolicy, RunSettings};
 use crate::agent::contract::tool::{Capability, Surface};
 use crate::agent::conversations::store;
 use crate::agent::routines::reports::reading::RULES;
+use crate::agent::tools::openui;
 use crate::agent::unattended::clock::look;
 use crate::messaging::channels::settings::save_webhook;
 use crate::messaging::channels::testkit::{url, with_provider, Provider, SLACK_URL};
@@ -462,6 +463,90 @@ async fn its_report_also_goes_where_the_trader_chose() {
     assert!(system.contains("THIS TURN: ALSO SENT AS TEXT"));
     assert_eq!(runs(&h, id).await[0]["report"], "posted");
     assert_eq!(card(&h).await["delivery_error"], Value::Null);
+}
+
+/// Reads the trader's positions, in sandbox mode, and draws the card.
+struct Positions(ToolSpec);
+
+#[async_trait]
+impl AgentTool for Positions {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+    async fn call(&self, ctx: &ToolCtx, _: Map<String, Value>) -> ToolOutcome {
+        let spec = json!({
+            "read": "positions", "args": {}, "mode": "analyze", "as_of": 1_765_600_000.0,
+            "data": {"positions": [
+                {"symbol": "SBIN", "quantity": -10, "ltp": null, "pnl": 1_234_567.5},
+            ]},
+        });
+        let spec = spec.as_object().cloned().unwrap_or_default();
+        ctx.viz
+            .emit(self.0.name, "snapshot", spec, "Positions", "Positions");
+        ToolOutcome::Ok("One position.".into())
+    }
+}
+
+const DRAWS: &[ToolGroup] = &[
+    ToolGroup {
+        key: "draws",
+        build: |_| {
+            vec![Arc::new(Positions(ToolSpec {
+                name: "draw_positions",
+                description: "Draws the positions.".into(),
+                parameters: json!({"type": "object", "properties": {}, "required": []}),
+                needs_approval: false,
+            }))]
+        },
+        ..TEST_TOOLKITS[0]
+    },
+    openui::GROUP,
+];
+
+/// The web's `test_a_routine_turn_sends_its_typed_table_and_positions_card_as
+/// _text`: a card and a view are drawn in the run's own chat alone, so their
+/// figures go with the report as tables, to its chat and to where the trader
+/// also sends it. A figure that is missing stays missing.
+#[tokio::test]
+async fn its_report_carries_the_figures_it_drew() {
+    let view = "root = Col([h, t])\nh = Title(\"Staff\")\n\
+                t = Table([\"Company\", \"Employees\"], [[\"TCS\", 601546]])";
+    let script = vec![
+        Reply::Calls(vec![("c1", "draw_positions", "{}".into())]),
+        Reply::Calls(vec![(
+            "c2",
+            "render_ui",
+            json!({"markup": view}).to_string(),
+        )]),
+        Reply::Text(vec!["One position is open."]),
+    ];
+    let (h, id, provider) = with_slack(script).await;
+    h.ctx().agent.set_toolkits(DRAWS);
+    look_after(&h, 5).await;
+    assert_eq!(sent_on(&h, id).await, json!({"slack": "delivered"}));
+    look(h.ctx()).await;
+    let run = runs(&h, id).await.remove(0);
+    let chat = chat_of(&h, run["report_to"].as_i64().unwrap()).await;
+    assert_eq!(
+        chat["messages"][0]["content"],
+        "One position is open.\n\n\
+         **Positions, Analyzer, snapshot 13 Dec 2025 09:56 IST**\n\n\
+         | Symbol | Quantity | LTP | P&L |\n|---|---|---|---|\n| SBIN | -10 | - | 12,34,567.5 |\n\n\
+         Numbers typed by the assistant:\n\n**Staff**\n\n\
+         | Company | Employees |\n|---|---|\n| TCS | 6,01,546 |"
+    );
+    let text = provider.text(0);
+    for said in [
+        "Positions, Analyzer, snapshot 13 Dec 2025 09:56 IST",
+        "12,34,567.5",
+        "Numbers typed by the assistant:",
+        "6,01,546",
+    ] {
+        assert!(text.contains(said), "{said}: {text}");
+    }
+    // The run's own chat holds what was drawn, and its answer as it was said.
+    let own = chat_of(&h, run["conversation_id"].as_i64().unwrap()).await;
+    assert_eq!(own["messages"][1]["content"], "One position is open.");
 }
 
 /// Nothing to tell sends nothing, and neither does a channel the trader took

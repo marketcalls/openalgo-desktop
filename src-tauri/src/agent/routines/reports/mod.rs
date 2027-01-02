@@ -3,7 +3,8 @@
 //!
 //! - [`reading`]: a last line `NOTHING NEW` keeps a run quiet, and one that
 //!   starts with `NEEDS INPUT:` asks the trader something; anything else is
-//!   the report. [`places`]: which chat it goes to.
+//!   the report. The tables of what the run drew follow what it said: a card
+//!   and a view are in its own chat alone. [`places`]: which chat it goes to.
 //! - **It waits for that chat to be free.** [`of_run`] holds it on the run's
 //!   row in the transaction that closes the run, and [`flush`] writes what is
 //!   held on each look of the clock, which comes at once when the run gives
@@ -74,9 +75,13 @@ pub fn of_run(tx: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Opti
         Ended::Answered => reading::read(&end.answer),
         Ended::Failed(why) => reading::read_broken(&end.answer, why),
     };
-    let (text, question) = match reading {
-        Reading::Empty | Reading::Quiet => {
-            reports::nothing(tx, run, reading == Reading::Quiet)?;
+    let tables: &[String] = match &end.ended {
+        Ended::Stopped => &[],
+        _ => &end.tables,
+    };
+    let (text, question) = match reading.with_tables(tables, reports::REPORT_CHARS) {
+        silent @ (Reading::Empty | Reading::Quiet) => {
+            reports::nothing(tx, run, silent == Reading::Quiet)?;
             return Ok(None);
         }
         Reading::Report { text, question } => (text, question),
@@ -252,7 +257,7 @@ fn notice(routine: &Routine, held: &Held, run_chat: Option<i64>) -> Value {
 /// in the chat the report is in; it may trade where the run could.
 fn item(routine: &Routine, held: &Held, question: &str, chat: i64) -> NewItem {
     let options = &routine.fields.options;
-    let report: String = held.text.chars().take(ITEM_CHARS).collect();
+    let report = reading::shortened(&held.text, ITEM_CHARS);
     NewItem {
         conversation: Some(chat),
         routine_id: Some(routine.id),
@@ -297,8 +302,8 @@ pub fn section(conn: &Connection, chat: i64) -> Option<PromptSection> {
             ("at", at.as_deref()),
             ("asks", asks),
         ];
-        let text: String = row.text.chars().take(TOLD_CHARS).collect();
-        wrap_outside_event("routine_report", &text, &labels).ok()
+        let text = reading::shortened(&row.text, TOLD_CHARS);
+        wrap_outside_event("routine_report", text, &labels).ok()
     });
     let body: Vec<String> = [INTRO.to_string()].into_iter().chain(blocks).collect();
     Some(PromptSection::new(

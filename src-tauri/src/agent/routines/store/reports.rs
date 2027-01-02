@@ -25,7 +25,7 @@ pub const NOTICE: &str = "report";
 pub const UNNAMED: &str = "An automation";
 
 /// The longest report and the longest question a run keeps.
-const REPORT_CHARS: usize = 8000;
+pub const REPORT_CHARS: usize = 8000;
 /// The longest notice of what could not be sent.
 const ERROR_CHARS: usize = 300;
 /// The most reports written in one look.

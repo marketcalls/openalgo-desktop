@@ -58,7 +58,11 @@ names stay free for them.
   transaction that writes the report, also where the run's chat is gone.
 - What an answer to a report's question may do follows the run and the
   automation as it is now.
-- Tables and cards a run drew are in its own chat and not in the report.
+- The tables of what a run drew follow what it said, before its question, as on
+  the web (marketcalls/openalgo#2884). A report holds 8,000 characters: a table
+  that does not fit is left out whole and a line says so, where the web cuts the
+  report in the middle of a row. The cards of a dashboard are named in a line
+  and not written out (#2888): their figures are worked out as they are drawn.
 
 ## Events
 

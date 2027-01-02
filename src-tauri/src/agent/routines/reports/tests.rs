@@ -1,7 +1,7 @@
 //! How a run reports, without a model: the cases of the web's
 //! `test/test_agent_reports.py` that are decided in the database.
 
-use super::reading::{read, read_broken, RULES};
+use super::reading::{read, read_broken, shortened, RULES};
 use super::*;
 use crate::agent::bots::lasting::{has_read_outside, remember_outside, Asker, Why};
 use crate::agent::bots::{self, store::Owner, Bot};
@@ -78,6 +78,7 @@ impl Bench {
             run_id,
             ended: Ended::Answered,
             answer: String::new(),
+            tables: Vec::new(),
         }
     }
 
@@ -185,6 +186,57 @@ fn the_last_line_decides() {
     );
 }
 
+/// The web's `test_the_tables_of_the_turn_s_views_follow_its_text`; a question
+/// stays at the end, where it is answered from.
+#[test]
+fn the_tables_of_what_a_run_drew_follow_what_it_said() {
+    let tables = ["T1".to_string(), "T2".to_string()];
+    let with = |answer: &str| read(answer).with_tables(&tables, 1000);
+    assert_eq!(with("SBIN led."), report("SBIN led.\n\nT1\n\nT2", None));
+    assert_eq!(with(""), report("T1\n\nT2", None));
+    assert_eq!(with("All calm.\nNOTHING NEW"), Reading::Quiet);
+    assert_eq!(
+        with("SBIN led.\nNEEDS INPUT: Buy it?"),
+        report(
+            "SBIN led.\n\nT1\n\nT2\n\nQuestion: Buy it?",
+            Some("Buy it?")
+        )
+    );
+    assert_eq!(
+        with("NEEDS INPUT: Buy it?"),
+        report("T1\n\nT2\n\nQuestion: Buy it?", Some("Buy it?"))
+    );
+    assert_eq!(read("").with_tables(&[], 1000), Reading::Empty);
+}
+
+/// A table is told whole or not at all, and a report is cut between its
+/// lines: half a row would show half a figure.
+#[test]
+fn a_table_that_finds_no_room_is_left_out_whole() {
+    let tables = ["| 12,34,567.5 |".repeat(40), "| 7 |".to_string()];
+    let most = 300;
+    let Reading::Report { text, question } =
+        read("SBIN led.\nNEEDS INPUT: Buy it?").with_tables(&tables, most)
+    else {
+        panic!("it reports");
+    };
+    assert_eq!(
+        text,
+        "SBIN led.\n\n| 7 |\n\nNot every table of this run fitted here: they are all in its own \
+         chat.\n\nQuestion: Buy it?"
+    );
+    assert_eq!(question.as_deref(), Some("Buy it?"));
+    let long = "S".repeat(290);
+    let Reading::Report { text, .. } = read(&long).with_tables(&tables, most) else {
+        panic!("it reports");
+    };
+    assert!(text.starts_with(&long) && !text.contains("| 7 |"));
+
+    assert_eq!(shortened("| 1 |\n| 234 |", 9), "| 1 |");
+    assert_eq!(shortened("| 1 |\n| 234 |", 13), "| 1 |\n| 234 |");
+    assert_eq!(shortened("\u{20b9}234", 2), "\u{20b9}2");
+}
+
 #[test]
 fn a_run_is_told_the_words_that_are_read() {
     assert!(RULES.contains("exactly NOTHING NEW:"));
@@ -256,6 +308,7 @@ async fn a_quiet_run_and_a_stopped_one_write_nothing() {
     let silent = b.answered(&routine, 1, "");
     let stopped = TurnEnd {
         answer: "SBIN is".into(),
+        tables: vec!["| SBIN | 812.5 |".into()],
         ended: Ended::Stopped,
         ..b.run(&routine, 2)
     };

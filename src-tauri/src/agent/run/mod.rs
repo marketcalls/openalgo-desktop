@@ -59,6 +59,7 @@ use calls::{Calls, PendingCall};
 use genai::chat::ChatMessage;
 use output::FrameOut;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -200,13 +201,19 @@ enum Ending {
     StillPaused(PausedState),
 }
 
+/// What one turn came to.
+pub struct Came {
+    pub ended: Ended,
+    /// What the bot said, as the chat keeps it.
+    pub answer: String,
+    /// What it drew, for an answer OpenAlgo started itself: such a one is also
+    /// told as text.
+    pub drawn: Vec<Value>,
+}
+
 /// Run one turn to its end, sending frames into `out`, then store the run
-/// and the answer. How it ended, and what the bot said.
-pub async fn drive(
-    spec: RunSpec,
-    client: Arc<client::ModelClient>,
-    mut out: FrameOut,
-) -> (Ended, String) {
+/// and the answer. What it came to.
+pub async fn drive(spec: RunSpec, client: Arc<client::ModelClient>, mut out: FrameOut) -> Came {
     let app = spec.ctx.app.clone();
     let turn_limit = app.agent.turn_limit();
     let origin = match &spec.start {
@@ -453,7 +460,7 @@ async fn persist(
     ending: Ending,
     asked: Asked,
     mut out: FrameOut,
-) -> (Ended, String) {
+) -> Came {
     let app = ctx.app.clone();
     let now = app.now();
     let run_id = ctx.run_id.clone();
@@ -495,10 +502,14 @@ async fn persist(
     for frame in &last {
         out.recorder.observe(frame);
     }
-    let ended = (
-        ended_as(&ending, saved, &out.recorder),
-        out.recorder.content().to_string(),
-    );
+    let came = Came {
+        ended: ended_as(&ending, saved, &out.recorder),
+        answer: out.recorder.content().to_string(),
+        drawn: match ctx.unattended {
+            Some(_) => out.recorder.drawn().to_vec(),
+            None => Vec::new(),
+        },
+    };
     let used = out.recorder.usage().cloned();
     let recorder = std::mem::take(&mut out.recorder);
     let waits = waits.and(store_answer(&app, conversation, asked.by, recorder).await);
@@ -524,7 +535,7 @@ async fn persist(
     for frame in &last {
         out.turn().push(frame);
     }
-    ended
+    came
 }
 
 /// The last frames of a turn that paused: its card once it is `saved`, else
