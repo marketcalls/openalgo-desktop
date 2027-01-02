@@ -99,7 +99,7 @@ fn a_proposal_gives_no_tool() {
         toolkits: Some(named(&["market", "memory"])),
         ..new_bot()
     };
-    let within = |tools: &[&str], bot| tools_within(&named(tools), bot, &known());
+    let within = |tools: &[&str], bot: &Bot| tools_within(&named(tools), bot, &known());
     assert_eq!(
         within(&["market", "market"], &narrowed),
         Ok(named(&["market"]))
