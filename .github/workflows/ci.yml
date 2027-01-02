@@ -318,6 +318,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Make room for the instrumented build and its profiles
+        # Filled the disk on 2 January 2027. Nothing here uses these toolkits.
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/dotnet
+          df -h /
       - uses: ./.github/actions/linux-tauri-deps
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -336,6 +342,9 @@ jobs:
       - name: Run tests with coverage instrumentation
         working-directory: src-tauri
         run: cargo llvm-cov nextest --locked --all-targets --no-fail-fast --no-report
+      - name: Room left on the disk
+        if: always()
+        run: df -h /
       - name: Build coverage reports
         id: report
         working-directory: src-tauri
