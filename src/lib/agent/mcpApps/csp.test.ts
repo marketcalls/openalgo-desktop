@@ -170,12 +170,10 @@ describe('the page the frame writes', () => {
   it('leads with the policy, before any byte of the page', () => {
     const html = '﻿  <!-- hi --><?xml version="1.0"?><!DOCTYPE html><html><body>x</body></html>'
     const written = viewDocument(html, "default-src 'none'")
-    expect(
-      written.startsWith(
-        '<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'
-      )
-    ).toBe(true)
-    expect(written.endsWith('<html><body>x</body></html>')).toBe(true)
+    const policy =
+      '<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src \'none\'">'
+    // Nothing of the page's own preamble is left between the two.
+    expect(written).toBe(`${policy}<html><body>x</body></html>`)
   })
 
   it('escapes the policy as an attribute', () => {

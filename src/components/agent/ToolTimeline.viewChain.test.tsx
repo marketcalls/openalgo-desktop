@@ -102,6 +102,14 @@ describe('a view drawn in steps', () => {
     expect(screen.getAllByTestId('view').map((node) => node.textContent)).toEqual(['view 2'])
   })
 
+  it.each(['failed', 'unclear'] as const)('shows no view of a call that %s', (ended) => {
+    const drawn = { ...draw('d1', 10, view('1'), '214fb170341b4848a5', null), [ended]: true }
+
+    inChat(<ToolTimeline tools={[drawn]} />)
+
+    expect(screen.queryByTestId('view')).toBeNull()
+  })
+
   it('carries on across prose when the later call names the earlier drawing', () => {
     const turn = [
       draw('d1', 10, view('1'), '214fb170341b4848a5', null),
