@@ -193,7 +193,7 @@ async fn a_due_time_runs_once_in_a_chat_of_its_own() {
         ("run", "Brief, Fri 9 Oct 09:20")
     );
     // The sidebar has the chat its report went to, and leaves it out.
-    let listed = list_conversations(&conn, USER, &[], OfBot::Any, 50).unwrap();
+    let listed = list_conversations(&conn, USER, &[], OfBot::Any, None, 50).unwrap();
     let listed: Vec<i64> = listed.iter().map(|chat| chat.id).collect();
     assert_eq!(listed.len(), 1);
     assert!(!listed.contains(&run.chat.unwrap()));

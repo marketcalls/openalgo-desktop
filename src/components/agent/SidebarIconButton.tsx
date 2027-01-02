@@ -74,12 +74,14 @@ export function SidebarIconButton({
 interface SidebarIconLinkProps {
   to: string
   label: string
+  /** Hidden on a phone's folded row, where the open list carries it instead. */
+  phoneHidden?: boolean
   children: ReactNode
 }
 
-export function SidebarIconLink({ to, label, children }: SidebarIconLinkProps) {
+export function SidebarIconLink({ to, label, phoneHidden, children }: SidebarIconLinkProps) {
   return (
-    <Button asChild {...iconLook({ label })}>
+    <Button asChild {...iconLook({ label, phoneHidden })}>
       <Link to={to}>{children}</Link>
     </Button>
   )

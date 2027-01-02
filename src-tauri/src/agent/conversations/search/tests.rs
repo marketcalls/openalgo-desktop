@@ -2,7 +2,8 @@
 //! routes.
 
 use super::super::store::{
-    add_message, create_conversation, list_messages, migrate, migrate_identity, rows_back_to,
+    add_message, beside_chart, create_conversation, list_messages, migrate, migrate_identity,
+    rows_back_to,
 };
 use super::*;
 use crate::agent::chat::tests::{harness, Harness};
@@ -16,6 +17,7 @@ fn db() -> Connection {
     let c = Connection::open_in_memory().unwrap();
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
+    beside_chart::migrate(&c).unwrap();
     crate::agent::follow_ups::store::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     c
@@ -148,6 +150,7 @@ fn a_hit_names_its_chat_message_and_match() {
             "title": "Monday",
             "bot_id": null,
             "surface": "chat",
+            "opened_on": null,
         })
     );
 }
@@ -229,8 +232,13 @@ fn a_surface_narrows_the_chats_searched_and_a_limit_the_hits() {
     let c = db();
     chat(&c, "Typed", &[("user", "NIFTY 1"), ("user", "NIFTY 2")]);
     chat_of(&c, USER, "Spoken", "voice", &[("user", "NIFTY?")]);
+    // The web's `test_a_trading_panel_chat_is_searched_with_the_typed_chats`.
+    chat_of(&c, USER, "Trading", "chart", &[("user", "NIFTY?")]);
     let typed = search(&c, USER, "nifty", &["chat".to_string()], LIMIT).unwrap();
-    assert!(typed.iter().all(|hit| hit.surface == "chat") && typed.len() == 2);
+    assert!(typed.iter().all(|hit| hit.surface == "chat") && typed.len() == 3);
+    let beside: Vec<_> = typed.iter().filter(|hit| hit.opened_on.is_some()).collect();
+    assert_eq!(beside.len(), 1);
+    assert_eq!(beside[0].title.as_deref(), Some("Trading"));
     assert_eq!(search(&c, USER, "nifty", &[], 1).unwrap().len(), 1);
 }
 

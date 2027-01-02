@@ -372,10 +372,9 @@ fn compared(path: &str, ours: &str, webs: &str) -> (Value, Value) {
         }
         "settings.json" => {
             let (ours, mut webs) = values();
-            // Of the engines and of the web's chat, which are not here.
+            // Of the engines, which are not here.
             let listed = webs["settings"].as_object_mut().unwrap();
-            listed
-                .retain(|key, _| !["engine_retest", "color_user_bubbles"].contains(&key.as_str()));
+            listed.remove("engine_retest");
             (ours, webs)
         }
         "connectors.json" => {

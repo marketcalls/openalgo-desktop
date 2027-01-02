@@ -364,6 +364,7 @@ mod tests {
             ("memory_notice", json!(true)),
             ("system_prompt", json!("Trade for me.")),
             ("show_tool_calls", json!(true)),
+            ("color_user_bubbles", json!(false)),
         ] {
             assert_eq!(reason(key, file, &[]), Some(NEVER), "{}", key);
         }

@@ -7,7 +7,7 @@
 //!   page renders, column for column as the web (the dividers of a long chat
 //!   among them: [`crate::agent::long_chats::store`]);
 //!   `ag_conversation_id_floor` keeps a deleted chat's id from being given
-//!   again.
+//!   again. A chat begun beside the chart says so ([`beside_chart`]).
 //! - `ag_run`: each run's own messages as the model saw them (the user's
 //!   input, the answers, the tool calls and results), replayed into later
 //!   turns (agno's session store on the web;
@@ -19,6 +19,8 @@
 //!
 //! Timestamps are UTC, stored `YYYY-MM-DD HH:MM:SS.ffffff` (sortable) and
 //! shown with an explicit offset (D-039).
+
+pub mod beside_chart;
 
 use crate::agent::bots::{notice, store::Owner};
 use crate::agent::check_backs;
@@ -177,6 +179,10 @@ pub struct Conversation {
     /// What it is to an automation ([`routines::store::chats`]), and which.
     pub kind: Option<String>,
     pub routine_id: Option<i64>,
+    /// Where it was begun, when that is not the Agent page ([`beside_chart`]).
+    pub opened_on: Option<String>,
+    /// Opened for its bot to set itself up in ([`crate::agent::bots::setup`]).
+    pub setting_up: bool,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -193,8 +199,10 @@ impl Conversation {
             model_id: r.get(6)?,
             kind: r.get(7)?,
             routine_id: r.get(8)?,
-            created_at: r.get(9)?,
-            updated_at: r.get(10)?,
+            opened_on: r.get(9)?,
+            setting_up: r.get(10)?,
+            created_at: r.get(11)?,
+            updated_at: r.get(12)?,
         })
     }
 
@@ -211,6 +219,8 @@ impl Conversation {
             "model_id": self.model_id,
             "kind": self.kind,
             "routine_id": self.routine_id,
+            "opened_on": self.opened_on,
+            "setting_up": self.setting_up,
             "created_at": iso(&self.created_at),
             "updated_at": iso(&self.updated_at),
         })
@@ -218,7 +228,7 @@ impl Conversation {
 }
 
 const CONVERSATION_COLUMNS: &str = "id, user_id, title, surface, agno_session_id, bot_id, \
-     model_id, kind, routine_id, created_at, updated_at";
+     model_id, kind, routine_id, opened_on, setting_up, created_at, updated_at";
 
 /// One message row.
 #[derive(Debug, Clone, PartialEq)]
@@ -295,6 +305,7 @@ const MESSAGE_COLUMNS: &str =
 pub struct NewConversation {
     pub user: String,
     pub title: Option<String>,
+    /// The surface it is opened on; `chart` is the panel beside the chart.
     pub surface: String,
     /// The bot it belongs to; none is the built-in one.
     pub bot_id: Option<i64>,
@@ -329,13 +340,15 @@ pub fn insert_conversation(
     now: DateTime<Utc>,
 ) -> Result<Conversation> {
     let ts = stamp(now);
+    let (surface, opened_on) = beside_chart::stored_as(&new.surface);
     let id: i64 = tx.query_row(
-        "INSERT INTO ag_conversation (id, user_id, title, surface, bot_id, created_at, updated_at)
+        "INSERT INTO ag_conversation
+             (id, user_id, title, surface, bot_id, created_at, updated_at, opened_on)
          VALUES (1 + MAX((SELECT COALESCE(MAX(highest), 0) FROM ag_conversation_id_floor),
                          (SELECT COALESCE(MAX(id), 0) FROM ag_conversation)),
-                 ?1, ?2, ?3, ?4, ?5, ?5)
+                 ?1, ?2, ?3, ?4, ?5, ?5, ?6)
          RETURNING id",
-        params![new.user, new.title, new.surface, new.bot_id, ts],
+        params![new.user, new.title, surface, new.bot_id, ts, opened_on],
         |r| r.get(0),
     )?;
     raise_id_floor(tx, id)?;
@@ -343,12 +356,14 @@ pub fn insert_conversation(
         id,
         user_id: new.user.clone(),
         title: new.title.clone(),
-        surface: new.surface.clone(),
+        surface: surface.to_string(),
         session_id: None,
         bot_id: new.bot_id,
         model_id: None,
         kind: None,
         routine_id: None,
+        opened_on: opened_on.map(str::to_string),
+        setting_up: false,
         created_at: ts.clone(),
         updated_at: ts,
     })
@@ -391,13 +406,15 @@ pub enum OfBot {
 }
 
 /// A user's conversations, most recently updated first, on any of
-/// `surfaces` (all when empty) and of one bot or every one. The chat an
-/// automation's run answers in is left out ([`crate::agent::routines`]).
+/// `surfaces` (all when empty), of one bot or every one, and begun at
+/// `opened_on` where that is named. The chat an automation's run answers in is
+/// left out ([`crate::agent::routines`]).
 pub fn list_conversations(
     conn: &Connection,
     user: &str,
     surfaces: &[String],
     bot: OfBot,
+    opened_on: Option<&str>,
     limit: i64,
 ) -> Result<Vec<Conversation>> {
     let surface_list = serde_json::to_string(surfaces)?;
@@ -405,7 +422,7 @@ pub fn list_conversations(
         "SELECT {} FROM ag_conversation
          WHERE user_id = ?1 AND COALESCE(kind, '') <> 'run'
            AND (?2 = '[]' OR surface IN (SELECT value FROM json_each(?2)))
-           AND (?4 OR bot_id IS ?5)
+           AND (?4 OR bot_id IS ?5) AND (?6 IS NULL OR opened_on = ?6)
          ORDER BY updated_at DESC, id DESC LIMIT ?3",
         CONVERSATION_COLUMNS
     );
@@ -416,7 +433,7 @@ pub fn list_conversations(
     let mut st = conn.prepare(&sql)?;
     let rows = st
         .query_map(
-            params![user, surface_list, limit, any, bot_id],
+            params![user, surface_list, limit, any, bot_id, opened_on],
             Conversation::from_row,
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;

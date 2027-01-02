@@ -5,6 +5,7 @@ import { render, screen, userEvent } from '@/test/test-utils'
 import {
   APPROVAL_HELD,
   FILES_HELD,
+  PAGE_HELD,
   QueuedMessages,
   SWITCHES_HELD,
   WAITS_FOR_YOU,
@@ -127,6 +128,11 @@ describe('QueuedMessages', () => {
   it('says when other switches wait for the next turn', () => {
     renderStrip({ items: [item(1, 'Buy one lot', { held: 'switches' })] })
     expect(screen.getByText(SWITCHES_HELD)).toBeInTheDocument()
+  })
+
+  it('says when the other page of the chat is answering', () => {
+    renderStrip({ items: [item(1, 'And my funds?', { held: 'page' })] })
+    expect(screen.getByText(PAGE_HELD)).toBeInTheDocument()
   })
 
   it('offers Send now once an approval no card on screen shows has run out', () => {

@@ -5,6 +5,7 @@
 use super::store::Waiting;
 use crate::agent::chat::request::MAX_MESSAGE_CHARS;
 use crate::agent::chat::Refusal;
+use crate::agent::contract::tool::Surface;
 use crate::agent::run::steering::Switches;
 use serde_json::{Map, Value};
 
@@ -53,6 +54,9 @@ pub enum Hold {
     /// It was sent with Trading or Web search set otherwise than the
     /// answer's, so it needs an answer of its own.
     Switches,
+    /// It was sent beside the chart into an answer begun on the Agent page,
+    /// or the other way round, so it needs an answer of its own page.
+    Page,
 }
 
 impl Hold {
@@ -62,6 +66,7 @@ impl Hold {
             Hold::Person => "person",
             Hold::Restart => "restart",
             Hold::Switches => "switches",
+            Hold::Page => "page",
         }
     }
 }
@@ -98,17 +103,22 @@ pub fn admit(choice: FollowUp, now: Situation, messages: &[Waiting]) -> Admissio
     if messages.iter().any(|m| !m.files.is_empty()) {
         return Admission::Wait(Some(Hold::Files));
     }
-    if messages.iter().any(|m| switches_of(&m.options) != running) {
+    let sent_with = || messages.iter().map(|m| switches_of(&m.options));
+    if sent_with().any(|s| s.beside_chart != running.beside_chart) {
+        return Admission::Wait(Some(Hold::Page));
+    }
+    if sent_with().any(|s| s != running) {
         return Admission::Wait(Some(Hold::Switches));
     }
     Admission::Steer
 }
 
 fn switches_of(options: &Map<String, Value>) -> Switches {
-    use crate::agent::chat::request::{trading_asked, web_search_of};
+    use crate::agent::chat::request::{surface_of, trading_asked, web_search_of};
     Switches {
         trading: trading_asked(options),
         web_search: web_search_of(options),
+        beside_chart: surface_of(options).is_ok_and(|s| s == Surface::Chart),
     }
 }
 

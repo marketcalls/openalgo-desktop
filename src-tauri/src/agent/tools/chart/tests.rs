@@ -13,7 +13,7 @@ use crate::agent::tools::spec_contract;
 use crate::agent::tools::testkit::{body, call_checked, Kit};
 use crate::agent::tools::{build_tools, select, TOOLKITS};
 use crate::brokers::types::Candle;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
 const DAY: i64 = 86_400;
@@ -160,7 +160,8 @@ async fn the_chart_toolkit_stays_chart_only() {
 
 /// Q-114: orders reach the chart panel through the trading capability alone,
 /// the same gate as chat and voice. Every toolkit of the conversation page is
-/// beside the chart (the web's `tools.NOT_ON_CHART` is empty, openalgo#2750).
+/// beside the chart (the web's `tools.NOT_ON_CHART` is empty, openalgo#2750),
+/// but the one a new bot sets itself up with, which is never the panel's.
 #[tokio::test]
 async fn the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading() {
     let kit = Kit::new();
@@ -179,7 +180,7 @@ async fn the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading
         let on_the_page = group.surfaces.contains(Surface::Chat);
         let beside_the_chart = group.surfaces.contains(Surface::Chart);
         assert!(
-            beside_the_chart || !on_the_page,
+            beside_the_chart != (group.key == "bot_setup") || !on_the_page,
             "{} is not beside the chart",
             group.key
         );

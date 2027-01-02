@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { BotAvatar } from './BotAvatar'
 import { BotRowMenu } from './BotRowMenu'
 import { RunningLine } from './RunningLine'
+import { TradingTag } from './TradingTag'
 
 /** How many of a bot's chats show before "Show all". */
 const CHATS_SHOWN = 6
@@ -200,7 +201,7 @@ function BotRow({
         onClick={() => onToggle(bot.id)}
         aria-expanded={open}
         aria-controls={listId}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pl-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring pointer-coarse:py-2.5"
       >
         <ChevronRight
           className={cn(
@@ -223,7 +224,10 @@ function BotRow({
         type="button"
         variant="ghost"
         size="icon-sm"
-        className={cn('size-7 text-text-3 hover:text-foreground', ON_HOVER)}
+        className={cn(
+          'size-7 text-text-3 hover:text-foreground max-md:size-11 md:pointer-coarse:size-9',
+          ON_HOVER
+        )}
         onClick={() => onNewChat(bot.id)}
         disabled={busy}
         aria-label={`New chat with ${bot.name}`}
@@ -332,7 +336,7 @@ function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete 
         disabled={busy}
         aria-current={active ? 'true' : undefined}
         title={`${label}\n${fullStamp(conversation.updated_at)}`}
-        className="flex min-w-0 flex-1 flex-col items-start gap-1 rounded-md py-1.5 pr-9 pl-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+        className="flex min-w-0 flex-1 flex-col items-start gap-1 rounded-md py-1.5 pr-9 pl-2.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:py-2.5 max-md:pr-12 md:pointer-coarse:pr-11"
       >
         <span
           className={cn(
@@ -342,15 +346,18 @@ function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete 
         >
           {label}
         </span>
-        {conversation.running ? (
-          <RunningLine conversation={conversation} color={color} active={active} />
-        ) : (
-          <span className={cn('text-xs leading-none', quiet)}>
-            {conversation.queued
-              ? `${conversation.queued} queued`
-              : formatRelative(conversation.updated_at)}
-          </span>
-        )}
+        <span className="flex items-center gap-2">
+          {conversation.running ? (
+            <RunningLine conversation={conversation} color={color} active={active} />
+          ) : (
+            <span className={cn('text-xs leading-none', quiet)}>
+              {conversation.queued
+                ? `${conversation.queued} queued`
+                : formatRelative(conversation.updated_at)}
+            </span>
+          )}
+          <TradingTag conversation={conversation} />
+        </span>
       </button>
       <div className="absolute right-1 flex items-center">
         {opening ? (
@@ -360,7 +367,10 @@ function ChatRow({ conversation, color, active, opening, busy, onOpen, onDelete 
             type="button"
             variant="ghost"
             size="icon-sm"
-            className={cn('size-7 text-text-3 hover:text-loss', ON_HOVER)}
+            className={cn(
+              'size-7 text-text-3 hover:text-loss max-md:size-11 md:pointer-coarse:size-9',
+              ON_HOVER
+            )}
             onClick={() => onDelete(conversation)}
             disabled={busy}
             aria-label={`Delete ${label}`}

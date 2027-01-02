@@ -72,6 +72,9 @@ const shelf = {
   updated: [] as Array<[number, unknown]>,
 }
 
+/** Chats of the built-in bot begun in the panel on the Charts page. */
+let besideTheChart: Conversation[] = []
+
 const answering = new Set<number>()
 /** How many questions wait in a chat. */
 const waiting = new Map<number, number>()
@@ -100,7 +103,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     const rows =
       params?.bot_id === OPTIONS_DESK.id
         ? deskChats
-        : [chat(1, 'Nifty outlook'), chat(2, 'Weekly straddle')]
+        : [chat(1, 'Nifty outlook'), chat(2, 'Weekly straddle'), ...besideTheChart]
     return rows.map((row) => ({
       ...row,
       running: answering.has(row.id),
@@ -120,6 +123,7 @@ vi.mock('@/api/agent', async (importOriginal) => ({
 beforeEach(() => {
   window.localStorage.setItem('oa-agent-sidebar-collapsed', '0')
   answering.clear()
+  besideTheChart = []
   waiting.clear()
   testSocket.reset()
   _resetLiveStatusForTests()
@@ -148,6 +152,16 @@ function renderSidebar(first: Partial<ConversationSidebarProps>) {
 }
 
 describe('ConversationSidebar bots', () => {
+  it('tags a chat opened beside the chart on the Charts page', async () => {
+    besideTheChart = [{ ...chat(3, 'Levels on RELIANCE'), opened_on: 'trading' }]
+    renderSidebar({})
+
+    const trading = await screen.findByRole('button', { name: /^Levels on RELIANCE/ })
+    expect(within(trading).getByText('Charts')).toBeInTheDocument()
+    const typed = screen.getByRole('button', { name: /^Nifty outlook/ })
+    expect(within(typed).queryByText('Charts')).toBeNull()
+  })
+
   it("lists the built-in bot first with its chats open, and a bot's chats once it is opened", async () => {
     const user = userEvent.setup()
     renderSidebar({})
@@ -177,6 +191,70 @@ describe('ConversationSidebar bots', () => {
     await user.click(screen.getByRole('button', { name: 'Hide conversations' }))
     expect(link()).toHaveAttribute('href', '/agent/automations/all')
   })
+
+  it('stays 256 px wide, as the sidebar was before the row', async () => {
+    renderSidebar({})
+    await screen.findByText('Nifty outlook')
+
+    expect(screen.getByRole('complementary', { name: 'Conversations' })).toHaveClass('w-64')
+  })
+
+  it('holds the Search pill, then Inbox, Automations and New chat as icons, with no rows under them', async () => {
+    renderSidebar({})
+    await screen.findByText('Nifty outlook')
+
+    const search = screen.getByRole('searchbox', { name: 'Search chats' })
+    expect(search).toHaveAttribute('aria-keyshortcuts', 'Control+K Meta+K')
+    expect(search).toHaveAttribute('title', 'Search chats (Ctrl+K)')
+    const collapse = screen.getByRole('button', { name: 'Hide conversations' })
+    const inboxIcon = screen.getByRole('button', { name: 'Inbox' })
+    const automations = screen.getByRole('link', { name: 'Automations' })
+    const newChat = screen.getByRole('button', { name: 'New chat' })
+    const row = newChat.parentElement
+    const inOrder = [collapse, search, inboxIcon, automations, newChat]
+    for (const control of inOrder) expect(row?.contains(control)).toBe(true)
+    for (const [index, control] of inOrder.slice(1).entries()) {
+      const before = inOrder[index].compareDocumentPosition(control)
+      expect(before & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+    for (const [icon, words] of [
+      [inboxIcon, 'Inbox'],
+      [automations, 'Automations'],
+      [newChat, 'New chat'],
+    ] as const) {
+      expect(icon).toHaveTextContent(/^$/)
+      expect(icon).toHaveAttribute('title', words)
+      expect(icon).toHaveAttribute('data-variant', 'ghost')
+      expect(screen.queryByText(words)).toBeNull()
+    }
+  })
+
+  it('fills the Inbox icon while the Inbox is open', async () => {
+    renderSidebar({})
+    await screen.findByText('Nifty outlook')
+    const icon = screen.getByRole('button', { name: 'Inbox' })
+    expect(icon).toHaveAttribute('aria-expanded', 'false')
+
+    await userEvent.click(icon)
+
+    expect(await screen.findByRole('dialog', { name: 'Inbox' })).toBeInTheDocument()
+    expect(icon).toHaveAttribute('aria-expanded', 'true')
+    expect(icon).toHaveAttribute('data-variant', 'default')
+  })
+
+  it.each([false, true])(
+    'starts a chat with the bot on screen from the New chat icon, the list folded: %s',
+    async (folded) => {
+      const onNewChat = vi.fn()
+      renderSidebar({ activeBotId: OPTIONS_DESK.id, onNewChat })
+      await screen.findByRole('button', { name: /^Desk chat 1/ })
+      if (folded) await userEvent.click(screen.getByRole('button', { name: 'Hide conversations' }))
+
+      await userEvent.click(screen.getByRole('button', { name: 'New chat' }))
+
+      expect(onNewChat).toHaveBeenCalledWith(OPTIONS_DESK.id)
+    }
+  )
 
   it('shows six chats under a bot and the rest behind Show all', async () => {
     const user = userEvent.setup()
@@ -524,6 +602,20 @@ describe('ConversationSidebar search', () => {
     expect(box()).toHaveValue('')
     expect(box()).toHaveFocus()
     expect(await list()).toBeInTheDocument()
+  })
+
+  it('passes Escape on from an empty pill, which keeps its focus', async () => {
+    const onKeyDown = vi.fn()
+    window.addEventListener('keydown', onKeyDown)
+    renderSidebar({})
+    await list()
+
+    await userEvent.click(box())
+    await userEvent.keyboard('{Escape}')
+
+    window.removeEventListener('keydown', onKeyDown)
+    expect(onKeyDown.mock.calls[0][0].defaultPrevented).toBe(false)
+    expect(box()).toHaveFocus()
   })
 
   it('opens another chat far enough back to show the message found', async () => {

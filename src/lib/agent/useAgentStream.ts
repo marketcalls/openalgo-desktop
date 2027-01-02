@@ -374,6 +374,8 @@ export interface AgentTurnOptions {
    * question withheld.
    */
   webSearch?: boolean
+  /** Opens the chat a new bot sets itself up in; an open chat sends nothing of it. */
+  setup?: boolean
 }
 
 export interface UseAgentStreamResult {
@@ -854,10 +856,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
 
       const files = turn.attachments ?? []
       if (files.length > 0) body.attachments = files.map(attachmentPayload)
-      // Only the off case is sent. Absent means on, which is the default the
-      // backend already had, so a caller that never touches the switch sends
-      // the body it always sent.
+      // Only the off case is sent: absent means on.
       if (turn.webSearch === false) body.web_search = false
+      if (turn.setup && conversationIdRef.current === null) body.setup = true
 
       const { kept } = await runTurn('/chat/stream', body, [
         createAgentMessage('user', message, { attachments: files.map(attachmentMeta) }),

@@ -509,7 +509,7 @@ async fn it_follows_an_answer_and_holds_up_no_question() {
 }
 
 /// A bot that keeps no memory hands its chat to no pass, and neither does a
-/// spoken chat or the chart's.
+/// spoken chat.
 #[tokio::test]
 async fn only_a_chat_whose_bot_keeps_a_memory_is_read() {
     let h = noticing(vec![]).await;
@@ -520,12 +520,10 @@ async fn only_a_chat_whose_bot_keeps_a_memory_is_read() {
     assert_eq!(Chat::of(&ctx, None).unwrap().id, chat.id);
     ctx.scope.toolkits = Some(["market".to_string()].into());
     assert!(Chat::of(&ctx, None).is_none());
-    for surface in ["chart", "voice"] {
-        let conn = h.ctx().sqlite.conn().unwrap();
-        conn.execute("UPDATE ag_conversation SET surface = ?1", [surface])
-            .unwrap();
-        drop(conn);
-        pass(&h, &chat).await;
-    }
+    let conn = h.ctx().sqlite.conn().unwrap();
+    conn.execute("UPDATE ag_conversation SET surface = 'voice'", [])
+        .unwrap();
+    drop(conn);
+    pass(&h, &chat).await;
     assert_eq!(asked(&h), 0);
 }

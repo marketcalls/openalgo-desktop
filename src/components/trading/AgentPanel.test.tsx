@@ -66,6 +66,7 @@ let tradingOn = false
 let usageOn = false
 /** And each step an answer took. */
 let stepsOn = false
+let colourOn: boolean | undefined
 
 vi.mock('@/api/agent', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/agent')>()),
@@ -84,7 +85,12 @@ vi.mock('@/api/agent', async (importOriginal) => ({
     toolkits: [],
   }),
   getSettings: async () => ({
-    data: { trading_enabled: tradingOn, show_usage: usageOn, show_tool_calls: stepsOn },
+    data: {
+      trading_enabled: tradingOn,
+      show_usage: usageOn,
+      show_tool_calls: stepsOn,
+      color_user_bubbles: colourOn,
+    },
     defaults: { trading_enabled: false },
   }),
   updateBot: async (bot: BotRef, values: BotValues) => {
@@ -105,7 +111,11 @@ vi.mock('@/api/agent', async (importOriginal) => ({
   getBotMemoryChanges: async () => [],
   listConversations: async (params: unknown) => {
     listed.push(params)
-    return [{ ...storedChat(7).conversation, title: 'Levels on RELIANCE' }]
+    return recentChats.map((id) => ({
+      ...storedChat(id).conversation,
+      title: 'Levels on RELIANCE',
+      updated_at: '2026-12-04T09:00:00Z',
+    }))
   },
   getConversation: async (id: number) => {
     const read = chats[id]
@@ -155,6 +165,9 @@ let move = async (id: number, modelId: number | null): Promise<unknown> => ({
   id,
   model_id: modelId,
 })
+
+/** The chats every list answers with. */
+let recentChats = [7]
 
 /** The stored chats, by id; the reads of each, in order. */
 let chats: Record<number, () => Promise<unknown>> = {}
@@ -221,23 +234,43 @@ beforeEach(() => {
   tradingOn = false
   usageOn = false
   stepsOn = false
+  colourOn = undefined
   models = []
   builtin = {}
   saved.length = 0
   listed.length = 0
+  recentChats = [7]
   chats = {}
   inbox = []
   localStorage.clear()
   sessionStorage.clear()
 })
 
-/** A stored chat asked beside the chart, with an answer or still without one. */
-function storedChat(id: number, { answer = '', running = false, surface = 'chart' } = {}) {
+interface Stored {
+  answer?: string
+  running?: boolean
+  opened_on?: 'trading' | null
+  model_id?: number | null
+}
+
+/** A stored chat begun beside the chart, with an answer or still without one. */
+function storedChat(
+  id: number,
+  { answer = '', running = false, opened_on = 'trading', model_id = null }: Stored = {}
+) {
   const row = { conversation_id: id, tools: [], notices: [], created_at: '2026-12-04T09:00:00Z' }
   const asked = { ...row, id: id * 10, role: 'user', content: `Question in chat ${id}` }
   const answered = { ...row, id: id * 10 + 1, role: 'assistant', content: answer }
   return {
-    conversation: { id, surface, running, title: '', user_id: 'trader' },
+    conversation: {
+      id,
+      surface: 'chat',
+      opened_on,
+      model_id,
+      running,
+      title: '',
+      user_id: 'trader',
+    },
     messages: answer ? [asked, answered] : [asked],
     openRequests: [],
   }
@@ -411,6 +444,72 @@ describe("AgentPanel and the Inbox's items", () => {
   })
 })
 
+describe('AgentPanel recent chats', () => {
+  const panel = () => <AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />
+
+  async function choose(name: RegExp | string) {
+    await userEvent.click(await screen.findByRole('button', { name: 'Recent chats' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name }))
+  }
+
+  it("lists the panel's own chats and reopens one with its model", async () => {
+    models = [
+      model(1, 'gpt-4.1', { is_default: true }),
+      model(2, 'claude-sonnet-5-5', { provider_kind: 'anthropic' }),
+    ]
+    chats[7] = async () => storedChat(7, { answer: 'Four levels held.', model_id: 2 })
+    wrap(panel())
+
+    await choose(/Levels on RELIANCE/)
+
+    expect(await screen.findByText('Four levels held.')).toBeVisible()
+    expect(listed).toContainEqual({ bot_id: 'builtin', opened_on: 'trading', limit: 20 })
+    // The chat's own model shows in the picker, as on /agent.
+    expect(await screen.findByRole('button', { name: /claude-sonnet-5-5/ })).toBeInTheDocument()
+
+    await userEvent.type(box(), 'and the zones{Enter}')
+    await waitFor(() => expect(streams).toHaveLength(1))
+    expect(streams[0].body.conversation_id).toBe(7)
+    expect(streams[0].body.surface).toBe('chart')
+  })
+
+  it('says so when the panel has no chats yet', async () => {
+    recentChats = []
+    wrap(panel())
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Recent chats' }))
+
+    expect(await screen.findByText(/No chats yet/)).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem')).toBeNull()
+  })
+
+  it('opens its chat in the Agent page', async () => {
+    chats[7] = async () => storedChat(7, { answer: 'Four levels held.' })
+    wrap(panel())
+    await choose(/Levels on RELIANCE/)
+    await screen.findByText('Four levels held.')
+
+    await choose('Open this chat in the Agent page')
+
+    await waitFor(() => expect(window.location.pathname).toBe('/agent/c/7'))
+  })
+
+  it('leaves a chat opened on the Agent page there', async () => {
+    chats[41] = async () => storedChat(41, { answer: 'Here.', opened_on: null })
+    wrap(
+      <AgentPanel
+        getChartContext={() => context()}
+        onChartCommand={vi.fn()}
+        openConversation={41}
+        onOpened={vi.fn()}
+      />
+    )
+
+    expect(await screen.findByText(/opened on the Agent page/)).toBeInTheDocument()
+    expect(screen.queryByText('Here.')).not.toBeInTheDocument()
+  })
+})
+
 describe('AgentPanel context', () => {
   /** Put the chat of `storedChat(61)` beside the chart. */
   async function opened() {
@@ -503,6 +602,21 @@ describe('the steps of an answer beside the chart', () => {
     await screen.findByText('Support holds.')
 
     expect(screen.queryAllByTestId('tool-step')).toHaveLength(shown)
+  })
+})
+
+describe("the trader's messages beside the chart", () => {
+  it.each([
+    ["the bot's colour", undefined, false],
+    ["the theme's colour", false, true],
+  ])('wear %s', async (_whose, stored, theme) => {
+    colourOn = stored
+    replies = [{ type: 'token', delta: 'Support holds.' }]
+    wrap(<AgentPanel getChartContext={() => context()} onChartCommand={vi.fn()} />)
+    await userEvent.type(box(), 'read this chart{Enter}')
+    await screen.findByText('Support holds.')
+
+    expect(screen.getByTestId('user-bubble').classList.contains('bg-primary')).toBe(theme)
   })
 })
 
@@ -962,7 +1076,19 @@ describe('AgentPanel draws and edits the built-in bot', () => {
     await user.click(await screen.findByRole('button', { name: /^Levels on RELIANCE/ }))
 
     expect(await screen.findByText('Four levels held.')).toBeInTheDocument()
-    expect(listed).toContainEqual(expect.objectContaining({ surface: ['chart'] }))
+    // The bot's panel lists every chat of the bot, as it does on /agent.
+    expect(listed).toContainEqual(expect.objectContaining({ surface: ['chat', 'voice'] }))
+  })
+
+  it('opens a chat begun on the Agent page there, from the list of every chat', async () => {
+    chats[7] = async () => storedChat(7, { answer: 'Four levels held.', opened_on: null })
+    const user = userEvent.setup()
+    wrap(panel())
+    await user.click(await screen.findByRole('button', { name: 'OpenAlgo' }))
+    await user.click(await screen.findByRole('button', { name: /^Levels on RELIANCE/ }))
+
+    await waitFor(() => expect(window.location.pathname).toBe('/agent/c/7'))
+    expect(screen.queryByText('Four levels held.')).toBeNull()
   })
 
   it('stays on a new chat started while the chosen one was still being read', async () => {

@@ -41,6 +41,28 @@ describe('MessageSearchResults', () => {
     expect(await screen.findByText('No messages contain "nifty"')).toBeInTheDocument()
   })
 
+  it('tags what was said beside the chart on the Charts page', async () => {
+    const hit = (message_id: number, title: string, opened_on: MessageHit['opened_on']) => ({
+      conversation_id: message_id,
+      message_id,
+      role: 'user' as const,
+      created_at: '2026-12-04T09:00:00Z',
+      snippet: 'nifty levels',
+      match_start: 0,
+      match_length: 5,
+      title,
+      bot_id: null,
+      surface: 'chat' as const,
+      opened_on,
+    })
+    api.hits = [hit(1, 'Beside', 'trading'), hit(2, 'Typed', null)]
+    renderResults()
+
+    const beside = await screen.findByRole('button', { name: /^Beside/ })
+    expect(beside).toHaveTextContent('Charts')
+    expect(screen.getByRole('button', { name: /^Typed/ })).not.toHaveTextContent('Charts')
+  })
+
   it('says when the search failed, and not that nothing was found', async () => {
     api.fails = true
     renderResults()

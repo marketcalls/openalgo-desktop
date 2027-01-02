@@ -23,9 +23,12 @@ pub async fn list(
     let r = service::list(
         &ctx,
         &c.user,
-        q.get("surface").map(String::as_str),
-        q.get("bot_id").map(String::as_str),
-        q.get("limit").map(String::as_str),
+        service::Listed {
+            surface: q.get("surface").map(String::as_str),
+            bot: q.get("bot_id").map(String::as_str),
+            opened_on: q.get("opened_on").map(String::as_str),
+            limit: q.get("limit").map(String::as_str),
+        },
     )
     .await;
     answer(r, StatusCode::OK)

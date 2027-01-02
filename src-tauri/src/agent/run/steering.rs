@@ -21,11 +21,15 @@ use crate::agent::usage::spend_cap;
 use genai::chat::ChatMessage;
 use parking_lot::Mutex;
 
-/// The switches of the composer a question is sent with.
+/// The switches of the composer a question is sent with, and its page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Switches {
     pub trading: bool,
     pub web_search: bool,
+    /// Sent in the panel beside the chart, whose answers have the chart's
+    /// tools. A chat begun there is open on the Agent page too, and a message
+    /// typed on one page is never given what the other's answer has.
+    pub beside_chart: bool,
 }
 
 /// One message on its way into an answer.
@@ -207,6 +211,7 @@ mod tests {
     const ON: Switches = Switches {
         trading: false,
         web_search: true,
+        beside_chart: false,
     };
 
     fn message(id: i64, session: &str) -> Steered {

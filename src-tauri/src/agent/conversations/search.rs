@@ -40,6 +40,8 @@ pub struct Hit {
     pub title: Option<String>,
     pub bot_id: Option<i64>,
     pub surface: String,
+    /// Where its chat was begun, when that is beside the chart.
+    pub opened_on: Option<String>,
 }
 
 /// The line of a message around a match. The match is counted in UTF-16
@@ -72,7 +74,7 @@ pub fn search(
     };
     let mut st = conn.prepare(
         "SELECT m.conversation_id, m.id, m.role, m.created_at, m.content,
-                c.title, c.bot_id, c.surface, m.origin
+                c.title, c.bot_id, c.surface, m.origin, c.opened_on
          FROM ag_message m JOIN ag_conversation c ON c.id = m.conversation_id
          WHERE c.user_id = ?1
            AND m.role IN ('user', 'assistant')
@@ -96,6 +98,7 @@ pub fn search(
                     bot_id: r.get(6)?,
                     surface: r.get(7)?,
                     origin: r.get(8)?,
+                    opened_on: r.get(9)?,
                 })
             },
         )?

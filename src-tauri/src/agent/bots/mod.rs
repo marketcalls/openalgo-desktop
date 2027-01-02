@@ -20,6 +20,7 @@
 //!   either waits for the trader. [`kept`]: what an answer is told of them.
 //! - [`journal`]: what it did on one day, read and never written.
 //! - [`levels`]: whether its saves ask the trader first.
+//! - [`setup`]: what a new bot proposes to be, in its first chat.
 //! - `chat/build.rs` reads the bot of a turn, once, when the turn starts.
 
 pub mod checks;
@@ -32,6 +33,7 @@ pub mod levels;
 pub mod memory;
 pub mod notice;
 pub mod service;
+pub mod setup;
 pub mod store;
 #[cfg(test)]
 pub(in crate::agent) mod tests;
@@ -58,8 +60,8 @@ pub const BUILTIN_STAYS: &str = "The built-in bot answers every chat without a b
 /// `skills` and `skill_card` which skills are on for it and which are not,
 /// `show_data` draws only what the answer's own reads returned, `sdk_guide`
 /// reads a guide of OpenAlgo's own that every bot's prompt names, `usage` reads
-/// only the usage ledger's totals, and `settings_card` names a switch that is
-/// off.
+/// only the usage ledger's totals, `settings_card` names a switch that is off,
+/// and `bot_setup` is there only in the chat a new bot sets itself up in.
 const NOT_CHOSEN: &[&str] = &[
     "orders",
     "skills",
@@ -68,6 +70,7 @@ const NOT_CHOSEN: &[&str] = &[
     "sdk_guide",
     "usage",
     "settings_card",
+    "bot_setup",
 ];
 
 /// One bot, whole.
@@ -166,6 +169,7 @@ impl Bot {
             connectors: self.connectors.as_ref().map(set),
             sandbox_only: sandbox_only || self.sandbox,
             skills: RunSkills::default(),
+            setting_up: false,
         }
     }
 

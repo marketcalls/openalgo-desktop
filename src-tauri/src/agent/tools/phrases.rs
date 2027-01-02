@@ -213,6 +213,11 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Plain("Looking through its notes"),
     ),
     ("skill_manage", Step::Memory, Plain("Updating a skill")),
+    (
+        "propose_setup",
+        Step::Planning,
+        Plain("Writing its setup for you to read"),
+    ),
     // Coming back
     (
         "check_back",

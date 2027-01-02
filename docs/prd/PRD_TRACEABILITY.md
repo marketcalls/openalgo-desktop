@@ -323,6 +323,14 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-287 | `src-tauri/src/agent/chat_apps/discord/arriving.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-288 | `src-tauri/src/agent/data/text.rs` | [agent](../bdd/agent.feature) | 6 of 6 |
 | FR-AI-289 | `src-tauri/src/agent/usage/text.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-315 | `src/lib/agent/userBubble.ts` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-316 | `src/components/agent/SidebarTopRow.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-317 | `src/pages/agent/AgentChat.tsx` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-318 | `src-tauri/src/agent/conversations/store/beside_chart.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-319 | `src-tauri/src/agent/chat/build.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-320 | `src-tauri/src/agent/bots/setup/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-321 | `src-tauri/src/agent/bots/setup/service.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
+| FR-AI-322 | `src-tauri/src/agent/bots/setup/proposal.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

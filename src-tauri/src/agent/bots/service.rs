@@ -5,7 +5,7 @@
 
 use super::checks::{self, Known};
 use super::store::Owner;
-use super::{choices, history, of_ref, store, Bot, BUILTIN_STAYS, NOT_FOUND};
+use super::{choices, history, of_ref, setup, store, Bot, BUILTIN_STAYS, NOT_FOUND};
 use crate::agent::conversations::store::Conversation;
 use crate::agent::events;
 use crate::agent::follow_ups;
@@ -15,6 +15,7 @@ use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::services::analyzer_service::AnalyzerService;
 use crate::state::AppState;
+use chrono::{DateTime, Utc};
 use rusqlite::Connection;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -71,7 +72,7 @@ pub(crate) async fn of_bot<T: Send + 'static>(
     .map_err(failed(what))?
 }
 
-fn known(app: &AppState) -> Known {
+pub(super) fn known(app: &AppState) -> Known {
     Known {
         toolkits: choices(app.agent.toolkits())
             .map(|g| g.key.to_string())
@@ -159,22 +160,10 @@ pub async fn update(
             let known = known(ctx);
             let conn = ctx.sqlite.conn()?;
             let tx = write_transaction(&conn)?;
-            let Some(before) = store::get(&tx, id, &user)? else {
-                return Ok(Err(not_found()));
+            let (before, after) = match change(&tx, &known, &user, id, &values, now)? {
+                Ok(changed) => changed,
+                Err(refused) => return Ok(Err(refused)),
             };
-            let mut after = before.clone();
-            if let Err(wrong) = checks::set(&tx, &mut after, &values, &known)? {
-                return Ok(Err(Refusal::bad_request(wrong)));
-            }
-            if id.is_none() {
-                if after.archived {
-                    return Ok(Err(Refusal::new(409, BUILTIN_STAYS, None)));
-                }
-                after.position = before.position;
-            }
-            let after = store::save(&tx, &user, after, now)?;
-            let told = history::changes(&tx, &before, &after);
-            store::record(&tx, &user, id, &told, now)?;
             if before.archived && !after.archived {
                 let owner = Owner { user, bot: id };
                 routines::store::due_from_now(&tx, Some(&owner), now)?;
@@ -186,6 +175,38 @@ pub async fn update(
         .map_err(failed("Could not update the bot"))??;
     changed(app, before.sandbox != after.sandbox).await;
     Ok(json!({"status": "success", "data": after.to_json()}))
+}
+
+/// Store what `values` sets of a bot, checked, and keep what changed, in the
+/// caller's transaction. The bot before and after.
+pub(super) fn change(
+    tx: &Connection,
+    known: &Known,
+    user: &str,
+    id: Option<i64>,
+    values: &Map<String, Value>,
+    now: DateTime<Utc>,
+) -> Result<Kept<(Bot, Bot)>> {
+    let Some(before) = store::get(tx, id, user)? else {
+        return Ok(Err(not_found()));
+    };
+    let mut after = before.clone();
+    if let Err(wrong) = checks::set(tx, &mut after, values, known)? {
+        return Ok(Err(Refusal::bad_request(wrong)));
+    }
+    if id.is_none() {
+        if after.archived {
+            return Ok(Err(Refusal::new(409, BUILTIN_STAYS, None)));
+        }
+        after.position = before.position;
+    }
+    let after = store::save(tx, user, after, now)?;
+    let told = history::changes(tx, &before, &after);
+    store::record(tx, user, id, &told, now)?;
+    if let Some(bot) = id.filter(|_| !setup::unfinished(&after)) {
+        setup::store::is_over(tx, bot)?;
+    }
+    Ok(Ok((before, after)))
 }
 
 /// `GET /agent/api/bots/{ref}/changes`: what was changed in the bot and by

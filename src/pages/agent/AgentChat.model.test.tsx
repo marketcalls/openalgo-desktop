@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AgentModel, Conversation } from '@/api/agent'
 import type { AgentFrame, AgentStreamRequest } from '@/lib/agent/stream'
 import { MODEL_CHOICE_KEY } from '@/lib/agent/useModelChoice'
@@ -285,5 +285,50 @@ describe('AgentChat with no default model', () => {
     expect(await screen.findByRole('menuitemradio', { name: follow })).not.toHaveTextContent(
       'Terra'
     )
+  })
+})
+
+describe("where the chat's model menu is", () => {
+  const wide = window.innerWidth
+  afterEach(() => {
+    window.innerWidth = wide
+  })
+
+  /** Every model menu on the page, by where it is. */
+  async function places() {
+    await picker('Luna')
+    const header = screen.getByRole('banner')
+    return screen
+      .getAllByRole('button', { name: /^Model / })
+      .map((menu) => (header.contains(menu) ? 'header' : 'message box'))
+  }
+
+  it('is in the header of a wide page', async () => {
+    window.innerWidth = 768
+    open()
+    expect(await places()).toEqual(['header'])
+  })
+
+  it('is in the message box of a narrow page, and not in the header too', async () => {
+    window.innerWidth = 767
+    open()
+    expect(await places()).toEqual(['message box'])
+  })
+
+  it('moves with its model when the page is made narrow', async () => {
+    const watched = vi.spyOn(window, 'matchMedia')
+    open()
+    await pick('Luna', /^Sol/)
+    const narrowed = watched.mock.results
+      .filter((_, call) => watched.mock.calls[call][0] === '(max-width: 767px)')
+      .flatMap(({ value }) => vi.mocked((value as MediaQueryList).addEventListener).mock.calls)
+      .map(([, listener]) => listener as () => void)
+
+    window.innerWidth = 375
+    act(() => {
+      for (const tell of narrowed) tell()
+    })
+
+    expect(screen.getByRole('banner')).not.toContainElement(await picker('Sol'))
   })
 })

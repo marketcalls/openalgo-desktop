@@ -42,6 +42,9 @@ vi.mock('@/components/agent/config/AgentBehaviourRows', () => ({
   InstructionsRow: stub('instructions row'),
   ReasoningRow: stub('reasoning row'),
 }))
+vi.mock('@/components/agent/config/ColorUserBubblesRow', () => ({
+  ColorUserBubblesRow: stub('message colour row'),
+}))
 vi.mock('@/components/agent/config/FollowUpDefaultRow', () => ({
   FollowUpDefaultRow: stub('follow-up default row'),
 }))
@@ -157,6 +160,7 @@ describe('AgentConfig', () => {
     expect(screen.getByText('memory row')).toBeInTheDocument()
     expect(screen.getByText('quick row')).toBeInTheDocument()
     expect(screen.getByText('show usage row')).toBeInTheDocument()
+    expect(screen.getByText('message colour row')).toBeInTheDocument()
     expect(screen.getByText('spend limit row')).toBeInTheDocument()
     expect(within(sectionList()).getByRole('link', { current: 'page' })).toHaveTextContent(
       /^Behaviour and limits/

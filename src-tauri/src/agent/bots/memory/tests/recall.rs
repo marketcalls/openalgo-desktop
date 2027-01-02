@@ -87,11 +87,11 @@ fn only_this_bots_other_chats_with_this_trader_are_read() {
         ..of(who.bot)
     };
     chat(&conn, &stranger, &[("user", &said("Someone else"))]);
-    let beside_the_chart = Chat {
-        surface: "chart",
+    let spoken = Chat {
+        surface: "voice",
         ..of(who.bot)
     };
-    chat(&conn, &beside_the_chart, &[("user", &said("Chart"))]);
+    chat(&conn, &spoken, &[("user", &said("Spoken"))]);
     let earlier = Chat {
         title: "Expiry day",
         ..of(who.bot)

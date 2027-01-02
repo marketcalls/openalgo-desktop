@@ -30,6 +30,7 @@ const settings: AgentSettings = {
   monthly_spend_limit_usd: '0',
   memory_notice: false,
   show_usage: false,
+  color_user_bubbles: true,
 }
 
 const api = vi.hoisted(() => ({

@@ -257,7 +257,10 @@ mod tests {
     use crate::agent::mcp::testing as mcp;
     use crate::agent::skills::{run::RunSkills, shipped};
     use crate::agent::switches::Switch;
-    use crate::agent::tools::{build_tools, testing};
+    use crate::agent::tools::{bot_setup, build_tools, testing};
+
+    /// The toolkits the web does not have.
+    const OURS: &[&str] = &[bot_setup::GROUP.key];
 
     #[test]
     fn the_fixture_holds_every_web_tool() {
@@ -292,7 +295,7 @@ mod tests {
             ctx.scope.skills = RunSkills::of(shipped(), &["openscript".into()], surface);
             ctx
         };
-        for group in TOOLKITS {
+        for group in TOOLKITS.iter().filter(|g| !OURS.contains(&g.key)) {
             let surface = SURFACES
                 .into_iter()
                 .find(|s| group.surfaces.contains(*s))

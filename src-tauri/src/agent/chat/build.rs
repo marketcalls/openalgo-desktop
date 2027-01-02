@@ -9,7 +9,7 @@ use super::{operator_history, paused_state, still_answering, Caller, Refusal, NO
 use crate::agent::also_send;
 use crate::agent::attachments::Carried;
 use crate::agent::bots::service::{of_turn, unreadable};
-use crate::agent::bots::{self, Bot};
+use crate::agent::bots::{self, setup, Bot};
 use crate::agent::chat_apps;
 use crate::agent::check_backs;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
@@ -20,13 +20,13 @@ use crate::agent::contract::tool::{
     AgentTool, BotScope, Capabilities, Surface, ToolCtx, ToolGroup, TurnResults,
 };
 use crate::agent::contract::viz::VizSink;
+use crate::agent::conversations;
 use crate::agent::conversations::store::{self, Conversation};
-use crate::agent::conversations::{self, TRADING_PANEL_BOT};
 use crate::agent::follow_ups::{self, store::Asked};
 use crate::agent::inbox;
 use crate::agent::long_chats::store::{past, Past, Summary};
 use crate::agent::long_chats::summary::section as summary_section;
-use crate::agent::prompts::{self, turn_context, PromptSection, SystemPrompt};
+use crate::agent::prompts::{self, chart_away, turn_context, PromptSection, SystemPrompt};
 use crate::agent::quick_model;
 use crate::agent::routines;
 use crate::agent::run::client::{effective_effort, ModelClient};
@@ -194,12 +194,16 @@ pub async fn conversation_for(
 ) -> Result<(Conversation, bool), Refusal> {
     let title: String = message.chars().take(80).collect();
     let raw = body.get("conversation_id");
+    let sets_up = setup::asked(body, surface)?;
     if matches!(raw, None | Some(Value::Null)) || raw == Some(&Value::String(String::new())) {
         let bot = match surface {
             Surface::Chat | Surface::Voice => bots::named(body.get("bot_id"))?,
             Surface::Chart => None,
         };
-        let opened = conversations::open(app, &caller.user, &title, surface.as_str(), bot).await?;
+        let opened = match sets_up {
+            true => setup::service::open(app, &caller.user, &title, bot).await?,
+            false => conversations::open(app, &caller.user, &title, surface.as_str(), bot).await?,
+        };
         return Ok((opened, true));
     }
     let id = whole_number(raw)
@@ -207,6 +211,9 @@ pub async fn conversation_for(
     let conv = owned_conversation(app, id, &caller.user)
         .await?
         .ok_or_else(|| Refusal::new(404, NOT_FOUND, None))?;
+    if sets_up && !conv.setting_up {
+        return Err(setup::refused(setup::NEW_CHAT_ONLY));
+    }
     if conv.title.as_deref().unwrap_or("").is_empty() {
         let (user, now) = (caller.user.clone(), app.now());
         let _ = app
@@ -328,8 +335,8 @@ struct Before {
 /// The bot of a turn (the one place it is read), what it narrows the run
 /// to, and what is taken over from the run that asked for what is approved.
 ///
-/// The chart's Assistant is the built-in bot, so it answers in no other's
-/// chat; a spoken question in a bot's chat is answered by that bot. An
+/// The chart's Assistant is the built-in bot and answers only in the chats
+/// begun there; a spoken question in a bot's chat is answered by that bot. An
 /// approval of a run that was bound to the sandbox stays there, and one of a
 /// run that was not goes there when its bot trades there now. What a bot
 /// asked for that was deleted since is not approved: its chat is the
@@ -340,8 +347,8 @@ fn bot_of(
     key: &Turnkey,
 ) -> Result<(Bot, BotScope, Before), Refusal> {
     let bot = of_turn(conn, key.conversation.bot_id, &key.caller.user)?;
-    if key.surface == Surface::Chart && bot.id.is_some() {
-        return Err(Refusal::bad_request(TRADING_PANEL_BOT));
+    if key.surface == Surface::Chart {
+        key.conversation.refuse_beside_chart()?;
     }
     bot.refuse_archived()?;
     let (mut bound, mut before) = (false, Before::default());
@@ -360,6 +367,9 @@ fn bot_of(
         };
     }
     let mut scope = bot.scope(groups, bound);
+    let typed_here =
+        key.surface == Surface::Chat && key.started_for.or(before.started_for).is_none();
+    scope.setting_up = typed_here && key.conversation.setting_up && setup::unfinished(&bot);
     scope.skills = RunSkills::read(conn, bot.skills.as_deref().unwrap_or_default(), key.surface);
     Ok((bot, scope, before))
 }
@@ -532,14 +542,14 @@ async fn model_for(app: &Arc<AppState>, key: &Turnkey, r: &Reads) -> Result<Answ
             notice: None,
         });
     }
-    let quick = quick_model::for_question(
-        app,
-        &model,
-        key.conversation.id,
-        &key.question,
-        key.files.count,
-    )
-    .await;
+    // A bot sets itself up with the model it will run on (the web's order).
+    let quick = match r.scope.setting_up {
+        true => None,
+        false => {
+            let (chat, files) = (key.conversation.id, key.files.count);
+            quick_model::for_question(app, &model, chat, &key.question, files).await
+        }
+    };
     let is_quick = quick.is_some();
     let model = quick.unwrap_or(model);
     let notice = spend_cap::check(app, &model).await?;
@@ -610,6 +620,8 @@ fn system_prompt(
     quick_keeps_out: bool,
 ) -> String {
     let mut extra = extra_sections(app, key.surface, caps, r);
+    let away = key.surface == Surface::Chat && key.conversation.begun_beside_chart();
+    extra.extend(away.then(chart_away::section));
     extra.extend(r.past.summary.as_ref().map(|s| summary_section(&s.text)));
     extra.extend(quick_keeps_out.then(quick_model::section));
     extra.extend(
@@ -659,6 +671,7 @@ fn steered_with(
     (surface != Surface::Voice && !quick).then_some(Switches {
         trading,
         web_search,
+        beside_chart: surface == Surface::Chart,
     })
 }
 
@@ -779,6 +792,7 @@ fn extra_sections(
         .flat_map(|s| s.sections(app, surface, caps, &r.scope))
         .collect();
     extra.extend(r.bot.section());
+    extra.extend(r.scope.setting_up.then(setup::section));
     extra.extend(r.kept.iter().cloned());
     extra.extend(web_sources_section(&r.web_sources));
     extra

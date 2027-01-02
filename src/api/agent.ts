@@ -300,6 +300,8 @@ export interface AgentSettings {
   follow_up_default: 'steer' | 'queue'
   /** Whether a chat shows each tool step and the bot's reasoning, and not only what it does in plain words. */
   show_tool_calls: boolean
+  /** The trader's own messages wear the answering bot's colour. On by default. */
+  color_user_bubbles: boolean
 }
 
 /**
@@ -715,6 +717,8 @@ export interface Conversation {
   bot_id?: number | null
   /** The model this chat was given; null follows the default. */
   model_id?: number | null
+  /** Where it was opened when not the Agent page: `trading` for the panel beside the chart. */
+  opened_on?: 'trading' | null
   /** True while the server is writing an answer in this chat. */
   running?: boolean
   /** How many messages wait in this chat for its answer to end. */
@@ -1347,7 +1351,7 @@ export interface QueuedMessage {
  * (the trader stopped the turn to send it) or, on the desktop, `switches` (it
  * was sent with Trading or Web search set otherwise than the turn's).
  */
-export type FollowUpHeld = 'files' | 'person' | 'restart' | 'switches'
+export type FollowUpHeld = 'files' | 'page' | 'person' | 'restart' | 'switches'
 
 /** What a waiting question carries: its text and the turn's switches. */
 export interface QueueMessagePayload {
@@ -1890,6 +1894,8 @@ export interface ListConversationsParams {
   surface?: AgentSurface | readonly AgentSurface[]
   /** Only this bot's chats; left out, every bot's. */
   bot_id?: BotRef
+  /** Only the chats opened there: `trading` lists the panel's. */
+  opened_on?: 'trading'
   /** Clamped server side to between 1 and 200. Defaults to 100. */
   limit?: number
 }
@@ -2179,6 +2185,8 @@ export interface MessageHit {
   title: string | null
   bot_id: number | null
   surface: AgentSurface
+  /** `trading` when its chat was opened beside the chart. */
+  opened_on?: 'trading' | null
 }
 
 /** The fewest characters a search looks for; the server finds nothing for fewer. */

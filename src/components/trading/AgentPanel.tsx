@@ -36,8 +36,12 @@
  *   being written.
  *
  * - **The header is the bot's.** It draws the built-in bot's own look and name
- *   and opens the same settings panel `/agent` does, over this one, with the
- *   chats asked beside the chart to come back to.
+ *   and opens the same settings panel `/agent` does, over this one. The chats
+ *   begun here have their own list beside it.
+ *
+ * - **A chat begun here is one of the bot's chats.** `/agent` lists it with a
+ *   Charts tag and goes on with it without the chart; a chat begun there opens
+ *   there, because the panel asks only in its own.
  *
  * A narrow column is the constraint the layout answers to. The header carries
  * no instrument, because the pane toolbar beside it already does; the chips
@@ -46,7 +50,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Inbox as InboxIcon, SquarePen } from 'lucide-react'
+import { AlertCircle, ExternalLink, Inbox as InboxIcon, SquarePen } from 'lucide-react'
 import { Fragment, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
@@ -55,11 +59,14 @@ import {
   type ConversationDetail,
   getConversation,
   getSettings,
+  type ListConversationsParams,
+  listConversations,
   type ReasoningEffort,
 } from '@/api/agent'
 import { AgentSetupGate, useAgentConfigured } from '@/components/agent/AgentSetupGate'
 import { BotAvatar } from '@/components/agent/BotAvatar'
 import { BotSidePanel } from '@/components/agent/bot-panel/BotSidePanel'
+import { ChatCommandLevel } from '@/components/agent/ChatCommandLevel'
 import { CheckBacks } from '@/components/agent/CheckBacks'
 import { Composer, type ComposerTurn } from '@/components/agent/Composer'
 import { ContextRing } from '@/components/agent/ContextRing'
@@ -73,6 +80,14 @@ import { QueuedMessages } from '@/components/agent/QueuedMessages'
 import { Watches } from '@/components/agent/Watches'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { useCheckBacks } from '@/lib/agent/checkBacks'
 import { prefillComposer } from '@/lib/agent/composer'
 import { type FollowUp, newestTurn } from '@/lib/agent/followUp'
@@ -81,6 +96,7 @@ import { INBOX_PATH, inboxLabel, useInbox } from '@/lib/agent/inbox'
 import { useTurnBeat } from '@/lib/agent/mascot/useTurnBeat'
 import type { MemoryBot } from '@/lib/agent/memory'
 import type { PanelView } from '@/lib/agent/panelPages'
+import { formatRelative } from '@/lib/agent/relativeTime'
 import { useReportChannels } from '@/lib/agent/routines'
 import { useAnsweredElsewhere } from '@/lib/agent/storedThread'
 import type { AgentChartCommand } from '@/lib/agent/stream'
@@ -96,9 +112,13 @@ import { useStoredChat } from '@/lib/agent/useStoredChat'
 import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import { useWatches } from '@/lib/agent/watches'
 import type { ChartContext } from '@/lib/trading/chartContract'
+import { ChromeIcon, lineStroke24 } from '@/lib/trading/glyphs'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
 import { COUNT, FOCUS, HELP, RULE } from './panels/panelStyles'
+
+/** The header's icon controls: the app's ghost button at 28, in the secondary text colour. */
+const HEADER_ICON = 'size-7 shrink-0 text-text-2 hover:bg-raised hover:text-foreground'
 
 /**
  * The starting prompts, and deliberately four.
@@ -137,8 +157,17 @@ const OPEN_FAILED =
 
 const CHOSEN_FAILED = 'Could not open that chat. Choose it again, or ask below.'
 
-/** The chats the panel lists: the ones asked beside the chart. */
-const PANEL_SURFACES = ['chart'] as const
+const NOT_A_PANEL_CHAT = 'That chat was opened on the Agent page. Continue it there.'
+
+/** The panel's own chats: the built-in bot's, opened beside the chart. */
+const RECENT_CHATS: ListConversationsParams = {
+  bot_id: 'builtin',
+  opened_on: 'trading',
+  limit: 20,
+}
+
+/** The bot panel lists every chat of the bot, as it does on `/agent`. */
+const BOT_CHAT_SURFACES = ['chat', 'voice'] as const
 
 /** Whether an order can be asked for here, in the words of the empty panel. */
 function ordersLine(accountOn: boolean, botOn: boolean, botName: string): string {
@@ -170,6 +199,84 @@ function writeOpenChat(id: number | null): void {
   } catch {
     // Not remembered: the panel opens on an empty chat.
   }
+}
+
+/** The panel's recent chats, read only while the list is open. */
+function RecentChats({
+  conversationId,
+  disabled,
+  onOpen,
+  onOpenOnAgentPage,
+}: {
+  conversationId: number | null
+  disabled: boolean
+  onOpen: (id: number) => void
+  onOpenOnAgentPage: (id: number) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const recent = useQuery({
+    queryKey: agentQueryKeys.conversations(RECENT_CHATS),
+    queryFn: () => listConversations(RECENT_CHATS),
+    enabled: open,
+    staleTime: 0,
+  })
+
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn(HEADER_ICON, 'data-[state=open]:bg-pressed')}
+          disabled={disabled}
+          aria-label="Recent chats"
+          title="Recent chats"
+        >
+          <ChromeIcon id="recent" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
+        <DropdownMenuLabel className="text-xs font-normal text-text-3">
+          Chats opened beside the chart
+        </DropdownMenuLabel>
+        {recent.isPending ? (
+          <p className="px-2 py-1.5 text-xs text-text-3">Loading chats</p>
+        ) : recent.isError ? (
+          <p className="px-2 py-1.5 text-xs text-loss">
+            {agentErrorMessage(recent.error, 'Could not load the chats')}
+          </p>
+        ) : (recent.data ?? []).length === 0 ? (
+          <p className="px-2 py-1.5 text-xs text-text-3">
+            No chats yet. Ask something below to start one.
+          </p>
+        ) : (
+          (recent.data ?? []).map((chat) => (
+            <DropdownMenuItem
+              key={chat.id}
+              onSelect={() => onOpen(chat.id)}
+              aria-current={chat.id === conversationId ? 'true' : undefined}
+              className="flex min-w-0 items-center gap-2 text-xs aria-[current=true]:bg-raised"
+            >
+              <span className="min-w-0 flex-1 truncate">{chat.title || 'New chat'}</span>
+              <span className="shrink-0 font-mono text-xs text-text-3">
+                {chat.running ? 'Answering' : formatRelative(chat.updated_at)}
+              </span>
+            </DropdownMenuItem>
+          ))
+        )}
+        {conversationId !== null && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => onOpenOnAgentPage(conversationId)}>
+              <ExternalLink className="size-3.5" strokeWidth={lineStroke24(14)} aria-hidden />
+              Open this chat in the Agent page
+            </DropdownMenuItem>
+          </>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
 }
 
 export interface AgentPanelProps {
@@ -225,6 +332,7 @@ export function AgentPanel({
   const canOrder = tradingEnabled && bot.may_trade
   const showUsage = settings.data?.data.show_usage ?? false
   const showToolCalls = settings.data?.data.show_tool_calls ?? false
+  const colorBubble = settings.data?.data.color_user_bubbles ?? true
 
   const {
     messages,
@@ -289,17 +397,23 @@ export function AgentPanel({
   /**
    * Open a chat of the panel.
    *
-   * @param chosen - The trader chose it in the list, so its absence is said.
+   * @param chosen - The trader chose it, so its absence is said.
+   * @param elsewhere - One opened on `/agent` opens there; otherwise it is said.
    */
   const openChat = useCallback(
-    async (id: number, chosen: boolean) => {
+    async (id: number, { chosen = true, elsewhere = false } = {}) => {
       shown.current += 1
       const mine = shown.current
       try {
         const detail = await getConversation(id)
         if (shown.current !== mine) return
-        if (detail.conversation.surface !== 'chart') {
+        if (detail.conversation.opened_on !== 'trading') {
+          if (elsewhere) {
+            navigate(`/agent/c/${id}`)
+            return
+          }
           writeOpenChat(null)
+          if (chosen) setOpenError(NOT_A_PANEL_CHAT)
           return
         }
         setOpenError(null)
@@ -313,7 +427,7 @@ export function AgentPanel({
         else setOpenError(agentErrorMessage(cause, OPEN_FAILED))
       }
     },
-    [showChat]
+    [navigate, showChat]
   )
 
   const restored = useRef(false)
@@ -323,12 +437,12 @@ export function AgentPanel({
     // A chat the address asks for is opened below, in place of the last one.
     if (openConversation !== null) return
     const id = readOpenChat()
-    if (id !== null) void openChat(id, false)
+    if (id !== null) void openChat(id, { chosen: false })
   }, [openChat, openConversation])
 
   const openAsked = useEffectEvent((id: number) => {
     onOpened?.()
-    if (id !== conversationId) void openChat(id, true)
+    if (id !== conversationId) void openChat(id)
   })
   useEffect(() => {
     if (openConversation !== null) openAsked(openConversation)
@@ -399,7 +513,7 @@ export function AgentPanel({
   return (
     <PanelShell
       id="oa-panel-agent"
-      label="Assistant"
+      label="Agent"
       storageKey="oa-trading-agent-width"
       defaultWidth={400}
     >
@@ -432,7 +546,6 @@ export function AgentPanel({
           />
           <span className="min-w-0 truncate text-sm font-medium text-foreground">{bot.name}</span>
         </button>
-        <UsedInSession turns={turnTools} className="text-text-2" />
         <Button
           asChild
           variant="ghost"
@@ -440,21 +553,30 @@ export function AgentPanel({
           className="h-7 shrink-0 gap-1 px-1.5 text-text-2 hover:bg-raised hover:text-foreground"
         >
           <Link to={INBOX_PATH} aria-label={inboxLabel(inboxCount)} title="Inbox">
-            <InboxIcon className="size-4" aria-hidden />
+            <InboxIcon className="size-4" strokeWidth={lineStroke24(16)} aria-hidden />
             {inboxCount > 0 ? <span className={COUNT}>{inboxCount}</span> : null}
           </Link>
         </Button>
+        <UsedInSession turns={turnTools} className="text-text-2" />
+        {(loading || configured) && (
+          <RecentChats
+            conversationId={conversationId}
+            disabled={running}
+            onOpen={(id) => void openChat(id)}
+            onOpenOnAgentPage={(id) => navigate(`/agent/c/${id}`)}
+          />
+        )}
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
-          className="shrink-0 text-text-2 hover:text-foreground"
+          size="icon"
+          className={HEADER_ICON}
           onClick={startChat}
           disabled={running || compacting || messages.length === 0}
           aria-label="Start a new conversation"
           title="New conversation"
         >
-          <SquarePen className="size-4" aria-hidden />
+          <SquarePen className="size-4" strokeWidth={lineStroke24(16)} aria-hidden />
         </Button>
       </div>
 
@@ -494,6 +616,7 @@ export function AgentPanel({
                       busy={running}
                       showUsage={showUsage}
                       showToolCalls={showToolCalls}
+                      colorBubble={colorBubble}
                       conversationId={conversationId}
                       onConfirm={handleConfirm}
                       onAnswer={message === newest ? handleAnswer : undefined}
@@ -587,15 +710,18 @@ export function AgentPanel({
               // agree about which model has to read a file or a screenshot.
               modelId={model.own ?? model.followed}
               controls={
-                <ModelPicker
-                  value={model.own}
-                  onChange={(next) => changeModel(conversationId, next)}
-                  effort={effort}
-                  onEffortChange={setEffort}
-                  follow={{ botName: bot.name, modelId: model.followed }}
-                  onManage={() => navigate(sectionPath('models'))}
-                  disabled={running || model.moving}
-                />
+                <>
+                  <ModelPicker
+                    value={model.own}
+                    onChange={(next) => changeModel(conversationId, next)}
+                    effort={effort}
+                    onEffortChange={setEffort}
+                    follow={{ botName: bot.name, modelId: model.followed }}
+                    onManage={() => navigate(sectionPath('models'))}
+                    disabled={running || model.moving}
+                  />
+                  <ChatCommandLevel conversationId={conversationId} />
+                </>
               }
               onCaptureChart={onCaptureChart}
               // An answer's Buy and Sell controls write an order request into
@@ -612,7 +738,7 @@ export function AgentPanel({
           bot={bot}
           builtinName={bot.name}
           toolkits={listing?.toolkits ?? []}
-          surface={PANEL_SURFACES}
+          surface={BOT_CHAT_SURFACES}
           activeId={conversationId}
           running={running}
           state={mascotState}
@@ -620,7 +746,7 @@ export function AgentPanel({
           onViewChange={setView}
           onClose={() => setView(null)}
           onOpenMemory={setMemoryOf}
-          onSelectChat={(id) => void openChat(id, true)}
+          onSelectChat={(id) => void openChat(id, { elsewhere: true })}
           onNewChat={startChat}
           onDeleted={() => setView(null)}
         />

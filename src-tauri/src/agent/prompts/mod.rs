@@ -14,6 +14,7 @@
 //!   sections, the skills and external data sections a caller adds
 //!   ([`SystemPrompt::extra_sections`]), the trader's override and the session
 //!   section (trading on or off, analyzer mode).
+//! - [`chart_away`]: a chat begun beside the chart, where there is none.
 //! - [`turn_context`]: what changes with every message (the time, the chart),
 //!   which goes with the message.
 //!
@@ -22,6 +23,7 @@
 //! away the chat behind it every minute.
 
 mod ahead;
+pub mod chart_away;
 pub mod openui;
 pub mod turn_context;
 pub mod untrusted;

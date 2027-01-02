@@ -18,9 +18,8 @@ import {
   usageWeekKey,
 } from '@/api/agentUsage'
 import { formatCost, formatTokens } from '@/components/agent/UsageBadge'
-import { RowsBoundary, Toggle } from '@/components/agent/viz/chartFrame'
+import { CardSkeleton, RowsBoundary, Toggle } from '@/components/agent/viz/chartFrame'
 import { NativeSelect } from '@/components/ui/native-select'
-import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -29,11 +28,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { dashboardMarkup } from '@/lib/agent/dataView'
 import { billingChart, ON_YOUR_PLAN, sourceChart, type UsageChart } from '@/lib/agent/usageCharts'
 import { SettingsGroup } from './SettingsList'
 
-// Loaded only when a chart is shown: it brings the charting library.
-const UsageStack = lazy(async () => ({ default: (await import('./UsageStack')).UsageStack }))
+const DashboardChart = lazy(async () => ({
+  default: (await import('@/components/agent/viz/DashboardChart')).DashboardChart,
+}))
 
 /** How far back the picker reaches; the server reads up to a year. */
 const WEEKS_SHOWN = 13
@@ -193,7 +194,10 @@ function Totals({ total }: { total: UsageFigures }) {
 
 function ChartCard({ title, usage }: { title: string; usage: UsageChart }) {
   const [side, setSide] = useState<'chart' | 'table'>('chart')
+  const [failed, setFailed] = useState(false)
   const rows = <FigureTable caption={title} usage={usage} />
+  const markup = dashboardMarkup(usage.chart, false, { title })
+  const charted = side === 'chart' && !failed && markup !== null
   return (
     <figure className="m-0 min-w-0" aria-label={title}>
       <fieldset className="m-0 mb-2 flex flex-wrap gap-1 border-0 p-0">
@@ -205,10 +209,10 @@ function ChartCard({ title, usage }: { title: string; usage: UsageChart }) {
           Table
         </Toggle>
       </fieldset>
-      {side === 'chart' ? (
-        <RowsBoundary key={usage.labels.join()} rows={rows}>
-          <Suspense fallback={<Skeleton className="h-[260px] w-full" />}>
-            <UsageStack usage={usage} />
+      {charted ? (
+        <RowsBoundary key={markup} rows={rows}>
+          <Suspense fallback={<CardSkeleton />}>
+            <DashboardChart markup={markup} marks={usage.marks} onError={() => setFailed(true)} />
           </Suspense>
         </RowsBoundary>
       ) : (

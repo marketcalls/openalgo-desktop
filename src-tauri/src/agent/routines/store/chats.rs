@@ -112,12 +112,12 @@ fn found(
 }
 
 /// Whether a bot's automation may report into a chat: one of the same bot's
-/// on the Agent page, and not the one a run worked in.
+/// begun on the Agent page, and not the one a run worked in.
 pub fn takes_reports(conn: &Connection, chat: i64, owner: &Owner) -> Result<bool> {
     let sql = "SELECT EXISTS (
                    SELECT 1 FROM ag_conversation
                    WHERE id = ?1 AND user_id = ?2 AND bot_id IS ?3 AND surface = 'chat'
-                     AND COALESCE(kind, '') <> 'run')";
+                     AND opened_on IS NULL AND COALESCE(kind, '') <> 'run')";
     Ok(conn.query_row(sql, params![chat, owner.user, owner.bot], |r| r.get(0))?)
 }
 

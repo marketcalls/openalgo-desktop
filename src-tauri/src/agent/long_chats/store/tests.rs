@@ -4,8 +4,9 @@
 
 use super::*;
 use crate::agent::conversations::store::{
-    add_message, awaits_trader, create_conversation, delete_runs, insert_run, list_messages,
-    migrate, migrate_identity, save_paused, save_run, stamp, truncate_from, PausedRow,
+    add_message, awaits_trader, beside_chart, create_conversation, delete_runs, insert_run,
+    list_messages, migrate, migrate_identity, save_paused, save_run, stamp, truncate_from,
+    PausedRow,
 };
 use crate::agent::follow_ups::store as waiting;
 use chrono::{Duration, TimeZone};
@@ -22,6 +23,7 @@ fn db() -> (Connection, i64) {
     c.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
     migrate(&c).unwrap();
     migrate_identity(&c).unwrap();
+    beside_chart::migrate(&c).unwrap();
     waiting::migrate(&c).unwrap();
     crate::agent::unattended::store::migrate(&c).unwrap();
     crate::agent::inbox::store::migrate(&c).unwrap();

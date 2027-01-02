@@ -185,10 +185,6 @@ routes, answers and the sentences are the web's.
 
 What is different:
 
-- **The charts are drawn with Plotly**, which the desktop has. The web uses
-  `@openuidev/dashboard-library`, which the desktop does not, and one page is no
-  reason to add it. The colours are the web's, and the table beside each chart has
-  the same figures.
 - **Bots are listed once there is one.** The web always lists them, so a desktop
   without chat bots would show a table with one line, "OpenAlgo".
 - **"Not recorded" is explained only in a week that has some.** It is usage from

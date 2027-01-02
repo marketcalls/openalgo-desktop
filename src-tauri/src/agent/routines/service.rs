@@ -140,6 +140,10 @@ fn check_chat(
             "Chat {} is not one to report into. {}",
             id, instead
         )),
+        Some(chat) if chat.begun_beside_chart() => Err(format!(
+            "Chat {} is on the Charts page, where an automation's results are never written. {}",
+            id, instead
+        )),
         Some(chat) if chat.bot_id != owner.bot => {
             Err(format!("Chat {} belongs to another bot. {}", id, instead))
         }

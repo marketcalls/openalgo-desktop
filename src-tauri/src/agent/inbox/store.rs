@@ -7,6 +7,7 @@
 //! that was not settled in time offers nothing that is over.
 
 use super::words::{approval_card, calls_in_words, one_line, subject_of, SUBJECT_CHARS};
+use crate::agent::conversations::store::beside_chart::answered_on;
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::run::PausedState;
 use crate::agent::unattended::TurnOrigin;
@@ -174,8 +175,9 @@ pub struct Item {
     pub settled_by: Option<String>,
     pub outcome: Option<String>,
     pub created_at: String,
-    /// The surface its chat is answered on.
+    /// The surface of its chat, and where that was begun.
     surface: Option<String>,
+    opened_on: Option<String>,
     /// What an approval's run keeps, with its session.
     pub paused: Option<(PausedState, String)>,
 }
@@ -198,7 +200,7 @@ macro_rules! items {
                 i.run_id, i.request_id, i.routine_id, ",
             waits!(),
             ", i.expires_at, i.settled_at, i.settled_by, i.outcome, i.created_at, c.surface,
-                CASE WHEN i.kind = 'approval' THEN p.pending END, p.session_id
+                CASE WHEN i.kind = 'approval' THEN p.pending END, p.session_id, c.opened_on
             FROM ag_inbox i
             LEFT JOIN ag_conversation c ON c.id = i.conversation_id
             LEFT JOIN ag_paused_run p ON p.run_id = i.run_id
@@ -235,6 +237,7 @@ impl Item {
             outcome: r.get(16)?,
             created_at: r.get(17)?,
             surface: r.get(18)?,
+            opened_on: r.get(21)?,
             paused: pending
                 .and_then(|p| serde_json::from_str(&p).ok())
                 .map(|state| (state, session.unwrap_or_default())),
@@ -247,9 +250,11 @@ impl Item {
 
     /// Where its chat is answered: a spoken chat has no page of its own.
     fn answered_on(&self) -> Option<&str> {
-        self.surface
-            .as_deref()
-            .map(|s| if s == "voice" { "chat" } else { s })
+        let surface = self.surface.as_deref()?;
+        Some(match answered_on(surface, self.opened_on.as_deref()) {
+            "voice" => "chat",
+            page => page,
+        })
     }
 
     /// The web's `inbox_item_to_dict`.

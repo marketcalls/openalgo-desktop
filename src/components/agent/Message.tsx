@@ -61,6 +61,7 @@ import { failedActions } from '@/lib/agent/failedActions'
 import { type BotLook, BUILTIN_LOOK } from '@/lib/agent/mascot/look'
 import { turnMedia } from '@/lib/agent/media'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
+import { userBubbleStyle } from '@/lib/agent/userBubble'
 import { ViewHostContext } from '@/lib/agent/viewHost'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -464,6 +465,8 @@ export interface MessageProps {
    * approvals, questions, charts, errors and failed actions show either way.
    */
   showToolCalls?: boolean
+  /** Whether the trader's own message wears the bot's colour: `color_user_bubbles`. */
+  colorBubble?: boolean
   /** The chat's bot trades in the sandbox, so an order waiting here goes there. */
   sandboxBot?: boolean
   /** The chat the turn is in, for a card that reads again. Null until it is saved. */
@@ -488,6 +491,7 @@ export const Message = memo(function Message({
   busy = false,
   showUsage = false,
   showToolCalls = true,
+  colorBubble = false,
   sandboxBot = false,
   conversationId = null,
   look = BUILTIN_LOOK,
@@ -578,10 +582,24 @@ export const Message = memo(function Message({
             ))}
           </div>
         )}
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-primary px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words text-primary-foreground">
+        <div
+          className={cn(
+            'max-w-[85%] rounded-2xl rounded-br-md px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap break-words',
+            !colorBubble && 'bg-primary text-primary-foreground'
+          )}
+          style={colorBubble ? userBubbleStyle(look.color) : undefined}
+          data-testid="user-bubble"
+        >
           {message.content}
           {message.sentMidTurn && (
-            <div className="mt-1 text-xs leading-4 text-primary-foreground/75">sent mid-turn</div>
+            <div
+              className={cn(
+                'mt-1 text-xs leading-4',
+                colorBubble ? 'opacity-90' : 'text-primary-foreground/75'
+              )}
+            >
+              sent mid-turn
+            </div>
           )}
         </div>
         <ExactTimeLine text={time.shown} />

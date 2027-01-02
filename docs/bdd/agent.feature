@@ -433,6 +433,91 @@ Feature: The Agent and the chart Assistant
     Then it is called "Desk" and has its look
     And it cannot answer in the chat of another bot
 
+  # Source: src-tauri/src/agent/conversations/store/beside_chart.rs
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "it_is_listed_with_the_built_in_bots_chats"
+  # Test: src-tauri/src/agent/conversations/store/tests.rs "the_panels_chats_of_before_become_the_built_in_bots"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "tags a chat opened beside the chart on the Charts page"
+  # Test: src/components/trading/AgentPanel.test.tsx "opens its chat in the Agent page"
+  @FR-AI-318
+  Scenario: A chat begun beside the chart goes on in the Agent page
+    Given the trader asked about RELIANCE beside the chart
+    When they choose "Open this chat in the Agent page" in the panel's menu
+    Then the chat opens in the Agent page, and its row in the list says "Charts"
+    And the next answer knows that the chart is no longer there
+
+  # Source: src-tauri/src/agent/chat/build.rs
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "it_has_the_tools_of_a_new_chat_where_it_goes_on"
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "the_panel_asks_approves_and_leaves_nothing_in_a_chat_of_the_agent_page"
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "a_message_typed_on_one_page_goes_into_no_answer_of_the_other"
+  # Test: src-tauri/src/agent/transfer/tests/import.rs "a_chat_from_beside_the_chart_is_moved_without_the_chart"
+  @FR-AI-319
+  Scenario: A chat gains nothing on the other page
+    Given a chat begun beside the chart is open in the Agent page
+    When the trader asks something there
+    Then the answer has the tools of a new chat in the Agent page, and none of the chart's
+    And beside the chart no chat begun in the Agent page can be asked anything
+
+  # Source: src-tauri/src/agent/chat/approval.rs
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "an_order_that_waits_is_approved_once_on_either_page"
+  # Test: src-tauri/src/agent/chat/tests/beside_chart.rs "an_order_asked_in_the_sandbox_stays_there_on_the_other_page"
+  @FR-AI-319
+  Scenario: An order that waits in a chat begun beside the chart
+    Given an order asked for beside the chart waits for the trader's approval
+    When they open the chat in the Agent page and approve it there
+    Then that order is placed once, where it was going when it was asked for
+    And the answer goes on without the chart's tools
+
+  # Source: src-tauri/src/agent/bots/setup/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_pick_opens_a_chat_that_sets_the_bot_up_until_it_has_instructions"
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_bot_that_cannot_set_itself_up_opens_no_chat"
+  # Test: src/pages/agent/AgentChat.bots.test.tsx "opens its first chat on the jobs it can set itself up for, and a pick asks it to"
+  @FR-AI-320
+  Scenario: A new bot sets itself up for a job
+    Given a bot has no description and no instructions
+    When the trader opens its first chat and picks "Options: chains, Greeks and strategies"
+    Then a chat opens in which the bot asks what it needs and proposes what it would be
+    And once it has instructions, that chat is an ordinary one
+
+  # Source: src-tauri/src/agent/bots/setup/service.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "nothing_is_saved_until_the_trader_saves_it"
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_part_is_changed_or_left_out"
+  # Test: src/components/agent/viz/SetupProposalCard.test.tsx "saves the text on the card, as proposed or as the trader changed it"
+  @FR-AI-321
+  Scenario: The trader saves what a new bot proposes
+    Given a new bot has proposed its name, its instructions and an automation on a card
+    When the trader changes the name and saves it, saves the instructions and leaves the automation out
+    Then the bot has that name and those instructions, word for word as the card showed them
+    And it has no automation, and none of the parts can be answered again
+
+  # Source: src-tauri/src/agent/bots/setup/service.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "only_the_newest_card_is_answered_and_never_over_the_traders_own_words"
+  # Test: src/components/agent/viz/SetupProposalCard.test.tsx "saves nothing from a card that no longer waits"
+  @FR-AI-321
+  Scenario: The trader wrote the bot's instructions themselves in the meantime
+    Given a card with proposed instructions waits in a new bot's chat
+    When the trader writes instructions in the bot's panel and then saves the card's
+    Then the card says that the bot has instructions already, and theirs stay
+
+  # Source: src-tauri/src/agent/bots/setup/proposal.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "orders_and_trading_are_no_part_of_a_proposal"
+  # Test: src-tauri/src/agent/bots/setup/tests.rs "a_proposal_gives_no_tool"
+  # Test: src-tauri/src/agent/bots/setup/tests.rs "a_proposed_automation_has_no_orders"
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "only_the_traders_typed_question_sets_a_bot_up"
+  @FR-AI-322
+  Scenario: A new bot asks for more than it has
+    Given a new bot sets itself up in its first chat
+    When it proposes order tools, or a tool it was not given
+    Then no card is shown, and the bot is told that these are given only in its panel
+
+  # Source: src-tauri/src/agent/bots/setup/service.rs
+  # Test: src-tauri/src/agent/chat/tests/bot_setup.rs "a_card_says_when_the_chat_has_read_text_from_outside"
+  # Test: src/components/agent/viz/SetupProposalCard.test.tsx "says when text from outside may have asked for it"
+  @FR-AI-322
+  Scenario: A new bot read a web page before it proposed its setup
+    Given a new bot has read a web page in the chat it sets itself up in
+    When it proposes its instructions
+    Then the card says that the chat has read text from outside, which may have asked for them
+
   # Source: src-tauri/src/agent/tools/mod.rs
   # Test: src-tauri/src/agent/tools/chart/tests.rs "the_chart_panel_has_every_tool_of_the_page_and_orders_only_with_trading"
   # Test: src-tauri/src/agent/skills/tests.rs "the_skills_section_lists_both_skills_on_chat_and_beside_the_chart"
@@ -1736,6 +1821,45 @@ Feature: The Agent and the chart Assistant
       | switch           | shown     |
       | off, as at first | not shown |
       | on               | shown     |
+
+  # Source: src/components/agent/SidebarTopRow.tsx
+  # Test: src/components/agent/ConversationSidebar.test.tsx "holds the Search pill, then Inbox, Automations and New chat as icons, with no rows under them"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "starts a chat with the bot on screen from the New chat icon, the list folded: %s"
+  # Test: src/components/agent/ConversationSidebar.test.tsx "opens from its icon while the list is hidden, and clears from its button"
+  @FR-AI-316
+  Scenario: The row above the list of conversations
+    Given the trader talks to the bot "Options desk"
+    When they fold the list and press "New chat"
+    Then a new chat with "Options desk" opens
+    And pressing "Search chats" opens the list again with the trader in the search
+
+  # Source: src/pages/agent/AgentChat.tsx
+  # Test: src/pages/agent/AgentChat.model.test.tsx "moves with its model when the page is made narrow"
+  # Test: e2e/agent-page.spec.ts "has the chats above the chat, at most 45% high, and a message box in view"
+  # Test: e2e/agent-page.spec.ts "folds the chats into two icons over the header, which keeps them room"
+  # Test: e2e/agent-page.spec.ts "has the model's menu in the message box"
+  @FR-AI-317
+  Scenario: The Agent page on a phone
+    Given the trader opens the Agent page of a server on a phone
+    Then the list of conversations stands above the conversation, at most 45% of the height
+    And the model's menu is in the message box
+    And folding the list leaves two icons, "Show conversations" and "Inbox", in the header
+
+  # Source: src/lib/agent/userBubble.ts
+  # Test: src/lib/agent/userBubble.test.ts "reads at both ends of the gradient on %s"
+  # Test: src/components/agent/Message.bubble.test.tsx "wears the bot's colour, with text that reads on it"
+  # Test: src/pages/agent/AgentChat.usage.test.tsx "is %s"
+  # Test: src/components/trading/AgentPanel.test.tsx "wear %s"
+  @FR-AI-315
+  Scenario Outline: The colour of the trader's own messages
+    Given "Your messages in the bot's colour" is <switch> in the Agent's settings
+    When the trader asks something, on the Agent page or beside the chart
+    Then the message has <colour>, and its text reads on it
+
+    Examples:
+      | switch          | colour                       |
+      | on, as at first | a shade of the bot's colour  |
+      | off             | the theme's colour           |
 
   # Source: src/components/agent/Message.tsx
   # Test: src/components/agent/Message.steps.test.tsx "stacks what the bot said before a step and after it as two messages"

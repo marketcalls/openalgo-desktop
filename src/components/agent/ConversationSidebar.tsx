@@ -33,20 +33,18 @@
  *   followed again by opening it. `busy` is only for work that leaving would
  *   lose.
  *
+ * The top row is one line of controls: collapse the sidebar, a Search pill
+ * (Ctrl+K), then icons for the Inbox, Automations and New chat. The pill finds
+ * a question or answer in any chat; while it holds a search the list shows
+ * what it found, and choosing one opens that chat on that message.
+ *
  * The collapsed state is remembered per browser under an `oa-` key, and a
  * viewport too narrow to hold both the list and a readable answer starts
  * collapsed when there is no stored preference.
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  AlertCircle,
-  CalendarClock,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Plus,
-  Search,
-} from 'lucide-react'
+import { AlertCircle, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type AgentSurface,
@@ -70,17 +68,15 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
-import { automationsPath } from '@/lib/agent/automations'
 import { botOf, builtinOf } from '@/lib/agent/builtinBot'
 import { hydrateMessages } from '@/lib/agent/hydrate'
-import { SEARCH_ARIA_KEYS, SEARCH_KEYS, useSearchShortcut } from '@/lib/agent/searchShortcut'
+import { useSearchShortcut } from '@/lib/agent/searchShortcut'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import { cn } from '@/lib/utils'
 import { ArchivedBots } from './ArchivedBots'
 import { type BotActions, BotSection, titleOf } from './BotSection'
-import { ChatSearch, ChatSearchBox, SEARCH_LABEL } from './ChatSearch'
-import { InboxButton } from './Inbox'
-import { SidebarIconLink } from './SidebarIconButton'
+import { ChatSearch } from './ChatSearch'
+import { SidebarTopRail, SidebarTopRow } from './SidebarTopRow'
 
 /** Where the collapsed preference is remembered, namespaced like every oa- key. */
 const COLLAPSED_KEY = 'oa-agent-sidebar-collapsed'
@@ -282,7 +278,6 @@ export function ConversationSidebar({
     },
     [abandonOpen, onNewChat]
   )
-  const newChat = () => startFresh(activeBotId)
 
   const remove = useMutation({
     mutationFn: (id: number) => deleteConversation(id),
@@ -348,102 +343,52 @@ export function ConversationSidebar({
     })
   }, [])
 
-  const pages = (
-    <>
-      <InboxButton
-        bots={listing.data ?? NO_BOTS}
-        busy={busy}
-        onOpenChat={(id) => void handleOpen(id)}
-      />
-      <SidebarIconLink to={automationsPath('all')} label="Automations">
-        <CalendarClock className="h-4 w-4" aria-hidden />
-      </SidebarIconLink>
-    </>
-  )
+  const pages = {
+    bots: listing.data ?? NO_BOTS,
+    busy,
+    onOpenChat: (id: number) => void handleOpen(id),
+    onNewChat: () => startFresh(activeBotId),
+  }
 
   if (collapsed) {
     return (
+      // On a phone the folded column would cost 48 of 390 px, so its two icons
+      // sit over the left of the chat header instead (the header leaves room).
       <div
         className={cn(
-          'flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border py-2.5',
+          'flex w-12 shrink-0 flex-col border-r border-line bg-surface py-2 [--tw-border-style:var(--rule-style)]',
+          'max-md:absolute max-md:top-0 max-md:left-0 max-md:z-10 max-md:h-11 max-md:w-auto max-md:flex-row max-md:items-center max-md:border-r-0 max-md:bg-transparent max-md:px-1 max-md:py-0',
           className
         )}
       >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setCollapsed(false)}
-          aria-label="Show conversations"
-          title="Show conversations"
-        >
-          <PanelLeftOpen className="h-4 w-4" aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={openSearch}
-          aria-label={SEARCH_LABEL}
-          aria-keyshortcuts={SEARCH_ARIA_KEYS}
-          title={`${SEARCH_LABEL} (${SEARCH_KEYS})`}
-        >
-          <Search className="h-4 w-4" aria-hidden />
-        </Button>
-        {pages}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={newChat}
-          disabled={busy}
-          aria-label="New chat"
-          title="New chat"
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-        </Button>
+        <SidebarTopRail onExpand={() => setCollapsed(false)} onSearch={openSearch} {...pages} />
       </div>
     )
   }
 
   return (
     <aside
-      className={cn('flex w-64 shrink-0 flex-col border-r border-border', className)}
+      // Open on a phone, the list runs full width above the chat (the page
+      // turns its row into a column) rather than over it: picking a chat does
+      // not fold the list, so a list drawn over the thread would hide the chat
+      // just picked, and one beside it leaves the chat 134 of 390 px.
+      className={cn(
+        'flex w-64 shrink-0 flex-col border-r border-line bg-surface [--tw-border-style:var(--rule-style)]',
+        'max-md:max-h-[45%] max-md:w-full max-md:border-r-0 max-md:border-b',
+        className
+      )}
       aria-label="Conversations"
     >
-      <div className="flex shrink-0 items-center gap-1 px-2 py-2.5">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className="min-w-0 flex-1 justify-start"
-          onClick={newChat}
-          disabled={busy}
-        >
-          <Plus className="h-4 w-4" aria-hidden />
-          New chat
-        </Button>
-        {pages}
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          onClick={() => setCollapsed(true)}
-          aria-label="Hide conversations"
-          title="Hide conversations"
-        >
-          <PanelLeftClose className="h-4 w-4" aria-hidden />
-        </Button>
-      </div>
-
-      <ChatSearchBox
+      <SidebarTopRow
         query={query}
         onQuery={setQuery}
-        onClear={() => {
+        onClearSearch={() => {
           setQuery('')
           searchBox.current?.focus()
         }}
-        inputRef={searchRef}
+        searchRef={searchRef}
+        onCollapse={() => setCollapsed(true)}
+        {...pages}
       />
 
       <ChatSearch query={query} surface={surface} busy={busy} botName={botName} onOpen={openFound}>
@@ -482,29 +427,31 @@ export function ConversationSidebar({
                 <span>{agentErrorMessage(listing.error, 'Could not load your bots')}</span>
               </p>
             )}
+            {/* Pinned to the foot of the list, under a hairline, as one row. A
+                sticky box stops at the scroller's padding, so the row reaches
+                through the 8 px padding below it and no row shows through there. */}
+            <div className="sticky -bottom-2 -mx-2 mt-auto -mb-2 flex items-center justify-between gap-1 border-t border-line bg-surface px-2 pt-1.5 pb-2 [--tw-border-style:var(--rule-style)]">
+              {onCreateBot && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="justify-start max-md:h-11 md:pointer-coarse:h-9"
+                  onClick={onCreateBot}
+                  disabled={busy}
+                >
+                  <Plus className="h-4 w-4" aria-hidden />
+                  New bot
+                </Button>
+              )}
+              <ArchivedBots bots={bots} busy={busy} onDeleteBot={onDeleteBot} />
+            </div>
           </>
         )}
       </ChatSearch>
 
-      <div className="flex shrink-0 items-center justify-between gap-1 border-t border-border px-2 py-1.5">
-        {onCreateBot && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="justify-start"
-            onClick={onCreateBot}
-            disabled={busy}
-          >
-            <Plus className="h-4 w-4" aria-hidden />
-            New bot
-          </Button>
-        )}
-        <ArchivedBots bots={bots} busy={busy} onDeleteBot={onDeleteBot} />
-      </div>
-
       {(openError || deleteError) && (
-        <p className="shrink-0 border-t border-border px-3 py-2 text-[11px] leading-relaxed text-destructive">
+        <p className="shrink-0 border-t border-line px-3 py-2 text-xs leading-relaxed text-loss">
           {openError ?? deleteError}
         </p>
       )}
@@ -529,7 +476,7 @@ export function ConversationSidebar({
             // full-screen overlay, so the sidebar's own error line is covered
             // while it is open and a refused delete would read as the Delete
             // button having done nothing at all.
-            <p className="flex items-start gap-1.5 text-sm leading-relaxed text-destructive">
+            <p className="flex items-start gap-1.5 text-sm leading-relaxed text-loss">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
               <span>{deleteError}</span>
             </p>

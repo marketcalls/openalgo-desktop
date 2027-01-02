@@ -594,3 +594,23 @@ describe('useAgentStream in a chat that answers unknown to the page', () => {
     expect(result.current.messages).toHaveLength(2)
   })
 })
+
+describe('useAgentStream setup', () => {
+  it('asks for a setup chat with the first message of a new chat only', async () => {
+    replies = [liveStart]
+    const { result } = renderHook(() => useAgentStream())
+
+    await act(async () => {
+      await result.current.send('Options', { setup: true })
+    })
+    await act(async () => {
+      await result.current.send('And futures', { setup: true })
+    })
+
+    const asked = requests.map(({ body }) => body as Record<string, unknown>)
+    expect(asked.map((body) => [body.conversation_id, body.setup])).toEqual([
+      [null, true],
+      [7, undefined],
+    ])
+  })
+})

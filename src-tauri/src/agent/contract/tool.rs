@@ -145,6 +145,8 @@ pub struct BotScope {
     pub sandbox_only: bool,
     /// The skills it has on, and the ones it could have.
     pub skills: RunSkills,
+    /// The bot sets itself up in this answer ([`crate::agent::bots::setup`]).
+    pub setting_up: bool,
 }
 
 impl BotScope {

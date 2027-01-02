@@ -69,6 +69,8 @@ pub const FOLLOW_UP_DEFAULT: &str = "follow_up_default";
 /// Whether a chat shows each tool step and the model's reasoning. Off, it says
 /// in plain words what is being done, then shows the answer.
 pub const SHOW_TOOL_CALLS: &str = "show_tool_calls";
+/// Whether the trader's own messages wear the answering bot's colour.
+pub const COLOR_USER_BUBBLES: &str = "color_user_bubbles";
 
 /// `off`, `low`, `medium`, `high`: a model's thinking effort.
 pub const REASONING_EFFORTS: &[&str] = &["off", "low", "medium", "high"];
@@ -216,6 +218,7 @@ pub const FIELDS: &[Field] = &[
         choices: &["queue", "steer"],
     },
     field(SHOW_TOOL_CALLS, Kind::Bool, Shipped::Bool(false)),
+    field(COLOR_USER_BUBBLES, Kind::Bool, Shipped::Bool(true)),
 ];
 
 /// The voice block, seeded as rows by migration 098 as the web's
