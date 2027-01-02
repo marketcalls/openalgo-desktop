@@ -1,0 +1,111 @@
+{
+  "about": "Backtests worked out by hand, held against the chart's Backtest panel and the Agent's own job (src/runner/backtestCases.test.ts) and against the server build's engine (src-tauri/tests/it/agent_backtest.rs). Bars are [open, high, low, close]; a market order fills at the next bar's open, a resting one at its own price. Trades are [side, units, entry price, exit price, profit before charges, charges, tag it closed under]; an open trade has null for its exit and no profit yet: the net profit counts closed trades, and the account at the end (end) holds the open one at the last close.",
+  "bars": {
+    "daily": {
+      "interval": "D",
+      "first": 1767571200,
+      "step": 86400,
+      "rows": [
+        [100, 102, 99, 101],
+        [101, 103, 100, 102],
+        [102, 106, 101, 105],
+        [106, 108, 104, 107],
+        [107, 109, 106, 108],
+        [108, 108, 101, 102],
+        [103, 105, 102, 104],
+        [104, 110, 103, 109],
+        [110, 112, 109, 111],
+        [111, 113, 110, 112]
+      ]
+    },
+    "minutes": {
+      "interval": "5m",
+      "first": 1767584700,
+      "step": 300,
+      "rows": [
+        [200, 201, 199, 200.5],
+        [200.5, 203, 200, 202],
+        [202, 202.5, 198, 199],
+        [199, 199.5, 196, 197],
+        [197, 198, 194, 195],
+        [195, 197, 194.5, 196.5],
+        [196.5, 198, 196, 197.5],
+        [197.5, 199, 197, 198.5]
+      ]
+    }
+  },
+  "cases": [
+    {
+      "name": "a breakout that holds, loses, and is open at the end",
+      "bars": "daily",
+      "lot": 1,
+      "capital": 100000,
+      "script": "version 1\nstrategy(\"Breakout\", capital = 100000, qty = 10, qtyType = \"units\", product = \"overnight\")\nif close > high[1] and pos.isFlat\n    buy(tag = \"Up\")\nif pos.isLong and close < pos.avgPrice * 0.98\n    close(tag = \"Up\")\n",
+      "trades": [
+        ["long", 10, 106, 103, -30, 0, "Up"],
+        ["long", 10, 110, null, 0, 0, null]
+      ],
+      "net": -30,
+      "end": 99990
+    },
+    {
+      "name": "both sides of one lot, with two ticks of slippage",
+      "bars": "minutes",
+      "lot": 65,
+      "capital": 500000,
+      "script": "version 1\nstrategy(\"Both sides\", capital = 500000, qty = 65, qtyType = \"units\", slippage = 2)\nup = close > open\ndown = close < open\nif up and pos.isFlat\n    buy(tag = \"Long\")\nif down and pos.isFlat\n    sell(tag = \"Short\")\nif down and pos.isLong\n    close(tag = \"Long\")\nif up and pos.isShort\n    close(tag = \"Short\")\n",
+      "trades": [
+        ["long", 65, 200.6, 198.9, -110.5, 0, "Long"],
+        ["short", 65, 196.9, 196.6, 19.5, 0, "Short"],
+        ["long", 65, 197.6, null, 0, 0, null]
+      ],
+      "net": -91,
+      "end": 499967.5
+    },
+    {
+      "name": "a commission the script declares",
+      "bars": "daily",
+      "lot": 1,
+      "capital": 100000,
+      "script": "version 1\nstrategy(\"Costed\", capital = 100000, qty = 10, qtyType = \"units\", product = \"overnight\", commissionType = \"percent\", commission = 0.1)\nif close > high[1] and pos.isFlat and bar.index < 5\n    buy(tag = \"Up\")\nif pos.isLong and close < pos.avgPrice * 0.98\n    close(tag = \"Up\")\n",
+      "trades": [["long", 10, 106, 103, -30, 2.09, "Up"]],
+      "net": -32.09
+    },
+    {
+      "name": "the capital, the size and the first day as inputs, after bars that only warm up",
+      "bars": "daily",
+      "lot": 1,
+      "capital": 200000,
+      "size": 20,
+      "from": 3,
+      "script": "version 1\ntradeFrom = input(0, \"Trade from\")\nunits = input(1, \"Size\")\nstrategy(\"Warm\", capital = input(1000, \"Capital\"), qtyType = \"units\", product = \"overnight\")\nif close > high[1] and pos.isFlat and time >= tradeFrom\n    buy(qty = units, tag = \"Up\")\nif pos.isLong and close < pos.avgPrice * 0.98\n    close(tag = \"Up\")\n",
+      "trades": [
+        ["long", 20, 107, 103, -80, 0, "Up"],
+        ["long", 20, 110, null, 0, 0, null]
+      ],
+      "net": -80,
+      "end": 199960
+    },
+    {
+      "name": "a resting limit order in and a resting stop order out",
+      "bars": "daily",
+      "lot": 1,
+      "capital": 100000,
+      "script": "version 1\nstrategy(\"Resting\", capital = 100000, qty = 10, qtyType = \"units\", product = \"overnight\")\nif bar.index == 0\n    buy(limit = 100.5, tag = \"Dip\")\nif bar.index == 2\n    sell(stop = 104.5, tag = \"Stop\")\n",
+      "trades": [["long", 10, 100.5, 104.5, 40, 0, "Stop"]],
+      "net": 40
+    },
+    {
+      "name": "the rate card's charges on the first case's trades",
+      "bars": "daily",
+      "lot": 1,
+      "capital": 100000,
+      "charges": [
+        { "name": "stt", "base": "turnover", "side": "both", "rate": 0.001, "min": null, "max": null, "of": [] }
+      ],
+      "script": "version 1\nstrategy(\"Breakout\", capital = 100000, qty = 10, qtyType = \"units\", product = \"overnight\")\nif close > high[1] and pos.isFlat and bar.index < 5\n    buy(tag = \"Up\")\nif pos.isLong and close < pos.avgPrice * 0.98\n    close(tag = \"Up\")\n",
+      "trades": [["long", 10, 106, 103, -30, 2.09, "Up"]],
+      "net": -32.09
+    }
+  ]
+}

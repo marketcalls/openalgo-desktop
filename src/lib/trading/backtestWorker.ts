@@ -70,7 +70,9 @@ export function workersAvailable(): boolean {
  */
 export function runOnWorker(
   message: BacktestMessage,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  // Desktop: the Agent's runs have a limit of their own.
+  patienceMs = PATIENCE_MS
 ): Promise<BacktestReply> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -109,7 +111,7 @@ export function runOnWorker(
 
     const timer = window.setTimeout(
       () => finish(() => reject(new Error('the run did not finish in time'))),
-      PATIENCE_MS
+      patienceMs
     )
 
     worker.onmessage = (event: MessageEvent<BacktestReply>) => {

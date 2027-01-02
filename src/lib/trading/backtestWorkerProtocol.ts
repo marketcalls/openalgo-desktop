@@ -12,7 +12,7 @@
  * below is the first kind, so nothing is lost in the crossing.
  */
 
-import type { InstrumentFacts } from 'openalgo-script'
+import type { ChargeSchedule, InstrumentFacts } from 'openalgo-script'
 
 /**
  * What the engine is told about the instrument beside the contract.
@@ -83,6 +83,20 @@ export interface BacktestMessage {
    * is given no provider at all, exactly as before.
    */
   served?: readonly ServedBars[]
+  /**
+   * Desktop: what part of the bars the report covers, in milliseconds, both ends
+   * included (the Agent's `run_backtest`, whose bars begin with a warm-up).
+   * Absent, the report covers every bar, which is every run of the chart's
+   * panel.
+   */
+  range?: { from: number; to: number }
+  /**
+   * Desktop: the charges every fill pays, from the app's rate card (the Agent's
+   * `run_backtest`). Absent, a fill pays what the script declares.
+   */
+  costs?: ChargeSchedule
+  /** Desktop: whether to answer what the script printed (the Agent's runs). */
+  print?: boolean
 }
 
 /** One series a read asked for, keyed the way the engine asks for it. */
@@ -119,6 +133,8 @@ export type BacktestReply =
       ranMs: number
       /** The diagnostic that stopped the run on a bar, or null for a run that reached the last bar. */
       stopped: RunStop | null
+      /** Desktop: the lines `print` wrote, where the run was asked for them. */
+      printed?: readonly string[]
     }
   | {
       ok: false

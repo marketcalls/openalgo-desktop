@@ -58,6 +58,30 @@ function stopOf(engine: Engine, record: RunRecord, bars: readonly unknown[]): Ru
   }
 }
 
+/** Desktop: the most lines of `print` a run answers, its last ones. */
+export const MAX_PRINTED = 200
+
+/**
+ * Desktop: the last lines the script printed, as text.
+ *
+ * The engine keeps every line, so they are asked for only where their number
+ * has a bound: a program with no loop prints at most once per call and bar
+ * (see `foldBacktest`).
+ */
+function printedBy(log: readonly { value: unknown }[] | undefined): string[] {
+  return (log ?? []).slice(-MAX_PRINTED).map((line) => {
+    const { value } = line
+    if (value === null || value === undefined) return 'none'
+    return typeof value === 'object' ? JSON.stringify(value) : String(value)
+  })
+}
+
+/** Desktop: a program with no loop, whose printed lines have a bound. */
+function hasNoLoop(program: unknown): boolean {
+  const loops = (program as { loops?: unknown } | null)?.loops
+  return Array.isArray(loops) && loops.length === 0
+}
+
 /**
  * One run, on whichever thread called this.
  *
@@ -93,12 +117,21 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
             return hit === undefined ? undefined : { bars: hit.bars }
           }
 
+    const print = message.print === true && hasNoLoop(message.program)
+
     const started = performance.now()
     const out = engine.backtest(
       message.program as Parameters<typeof engine.backtest>[0],
       message.bars as Parameters<typeof engine.backtest>[1],
-      { ...settings, inputs },
       {
+        ...settings,
+        inputs,
+        // Desktop: only the Agent's runs state these; the panel's never do.
+        ...(message.range === undefined ? {} : { range: message.range }),
+        ...(message.costs === undefined ? {} : { costs: message.costs }),
+      },
+      {
+        ...(print ? { log: true } : {}),
         instrument: message.instrument,
         ...(requestBars === undefined
           ? {}
@@ -133,6 +166,7 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
         markers: report.markers as unknown as Record<string, unknown>[],
       },
       stopped: stopOf(engine, out.record, message.bars),
+      ...(print ? { printed: printedBy(out.log) } : {}),
     }
   } catch (failed) {
     return {

@@ -175,6 +175,15 @@ function parseEntry(body: unknown): Entry | undefined {
   return { facts: Object.freeze(facts), today: parseToday(body.today) }
 }
 
+/**
+ * Desktop: the facts in an answer of `/openscript/instrument` somebody else
+ * fetched, or nothing when it is not one. A backtest of the Agent's gets the
+ * answer with its job and asks no route of its own.
+ */
+export function factsIn(answer: unknown): InstrumentFacts | undefined {
+  return parseEntry(answer)?.facts
+}
+
 /** Today's date in a zone, `YYYY-MM-DD`, or nothing for a zone this browser cannot read. */
 function dateIn(zone: string): string | undefined {
   try {

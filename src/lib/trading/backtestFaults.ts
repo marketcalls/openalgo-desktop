@@ -216,6 +216,18 @@ function lotFault(program: unknown, inputs: Values, lot: number): Fault {
   }
 }
 
+/** Everything that would make a compiled strategy's run wrong, for a caller that
+ * knows the lot size before it reads any bars. */
+export function allFaultsIn(
+  program: unknown,
+  inputs: Values,
+  instrument: RunInstrument,
+  lot: number
+): Fault[] {
+  const lots = lotFaultIn(program, inputs, lot)
+  return [...faultsIn(program, inputs, instrument), ...(lots === null ? [] : [lots])]
+}
+
 /**
  * Whether an order of the run was filled with another quantity than it asked for.
  *

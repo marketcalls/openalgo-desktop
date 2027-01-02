@@ -79,7 +79,7 @@ export type { RunInstrument, RunStop } from './backtestWorkerProtocol'
 export const MAX_BARS = 100000
 
 /** What the history API answers with, one object per bar. */
-interface HistoryRow {
+export interface HistoryRow {
   timestamp: number
   open: number
   high: number
@@ -142,6 +142,47 @@ export interface BacktestRequest {
   signal?: AbortSignal
 }
 
+/** Desktop: the run itself, once its script is compiled. */
+export interface ProgramRequest
+  extends Pick<
+      BacktestRequest,
+      'inputs' | 'symbol' | 'exchange' | 'interval' | 'startDate' | 'endDate'
+    >,
+    Pick<BacktestMessage, 'range' | 'costs' | 'print'> {}
+
+/** Desktop: the bars of one series, as a run asks for them. */
+export interface HistoryQuery {
+  symbol: string
+  exchange: string
+  interval: string
+  start_date: string
+  end_date: string
+}
+
+/** Desktop: what history answers. A question that got no answer rejects. */
+export interface HistoryAnswer {
+  status: string
+  data?: HistoryRow[]
+  message?: string
+}
+
+/**
+ * Desktop: what a run reads and where its engine runs. The panel's are the API
+ * and a worker; a backtest of the Agent's (`src/runner/backtest.ts`) gives its
+ * job's own. Everything else of a run is the same code for both, which is what
+ * makes their trades the same.
+ */
+export interface RunVia {
+  /** Never rejects: a failure is an absence. */
+  facts(): Promise<InstrumentFacts | undefined>
+  history(query: HistoryQuery): Promise<HistoryAnswer>
+  /** The contract, where the facts could not be had at all. */
+  contract(): Promise<Contract>
+  /** Answers null for a run nobody waits for any more. */
+  fold(message: BacktestMessage): Promise<BacktestReply | null>
+  stopped(): boolean
+}
+
 /** What a run produced, or the one thing that stopped it. */
 export interface BacktestOutcome {
   ok: boolean
@@ -166,6 +207,8 @@ export interface BacktestOutcome {
    * part of the range. Without this beside them they read as the whole of it.
    */
   stopped?: RunStop
+  /** Desktop: what the script printed, where the run was asked for it. */
+  printed?: readonly string[]
   /**
    * The compiled program this run was of.
    *
@@ -354,6 +397,7 @@ export function barsFromHistory(rows: readonly HistoryRow[]): EngineBar[] {
  * on the stored tick and lot size when the session facts are what is missing.
  */
 export async function runBacktest(request: BacktestRequest): Promise<BacktestOutcome> {
+  const { apiKey, signal } = request
   const compiled = await compileSource(request.file, request.source)
   if (compiled.problem) return refused(compiled.problem)
   if (!compiled.ok || !compiled.program) {
@@ -365,16 +409,41 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     )
   }
 
+  return runProgram(compiled.program, request, {
+    facts: () => factsFor(request.symbol, request.exchange),
+    async history(query) {
+      const res = await apiClient.post<HistoryAnswer>(
+        '/history',
+        { apikey: apiKey, ...query },
+        { signal }
+      )
+      return res.data
+    },
+    contract: () => contractFor(request.symbol, request.exchange, apiKey, signal),
+    fold: (message) => fold(message, signal),
+    stopped: () => signal?.aborted === true,
+  })
+}
+
+/**
+ * Desktop: one run of a compiled strategy, over what `via` reads. The second
+ * half of the web's `runBacktest`, shared with the Agent's backtests.
+ */
+export async function runProgram(
+  text: string,
+  request: ProgramRequest,
+  via: RunVia
+): Promise<BacktestOutcome> {
   let program: unknown
   try {
-    program = JSON.parse(compiled.program)
+    program = JSON.parse(text)
   } catch {
     return refused('The compiled strategy could not be read back.')
   }
   const inputs = (request.inputs ?? {}) as Record<string, unknown>
 
   // Never rejects: a failure is an absence, which the lines below handle.
-  const factsPending = factsFor(request.symbol, request.exchange)
+  const factsPending = via.facts()
 
   // Desktop: what the engine takes and does not carry out is not run at all
   // (`backtestFaults.ts`), and no history is read for it. The facts only tell
@@ -391,22 +460,17 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
 
   let rows: HistoryRow[]
   try {
-    const res = await apiClient.post<{ status: string; data?: HistoryRow[]; message?: string }>(
-      '/history',
-      {
-        apikey: request.apiKey,
-        symbol: request.symbol,
-        exchange: request.exchange,
-        interval: request.interval,
-        start_date: request.startDate,
-        end_date: request.endDate,
-      },
-      { signal: request.signal }
-    )
-    if (res.data?.status !== 'success') {
-      return refused(res.data?.message || 'History could not be read for this instrument.')
+    const answer = await via.history({
+      symbol: request.symbol,
+      exchange: request.exchange,
+      interval: request.interval,
+      start_date: request.startDate,
+      end_date: request.endDate,
+    })
+    if (answer?.status !== 'success') {
+      return refused(answer?.message || 'History could not be read for this instrument.')
     }
-    rows = res.data.data ?? []
+    rows = answer.data ?? []
   } catch {
     return refused('History could not be reached.')
   }
@@ -425,7 +489,7 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
   const facts = await factsPending
   const contract = facts
     ? contractFromFacts(request.symbol, request.exchange, facts)
-    : await contractFor(request.symbol, request.exchange, request.apiKey, request.signal)
+    : await via.contract()
   const instrument = runInstrumentFrom(request.interval, facts)
 
   const lots = lotFaultIn(program, inputs, contract.lotSize)
@@ -441,20 +505,20 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     digits: contract.digits,
   }
 
-  const served = await servedFor(program, inputs, instrument, priced, request)
+  const served = await servedFor(program, inputs, instrument, priced, request, via)
   if (typeof served === 'string') return refused(served)
 
-  const folded = await fold(
-    {
-      program,
-      bars,
-      contract: priced,
-      inputs,
-      instrument,
-      ...(served.length > 0 ? { served } : {}),
-    },
-    request.signal
-  )
+  const folded = await via.fold({
+    program,
+    bars,
+    contract: priced,
+    inputs,
+    instrument,
+    ...(served.length > 0 ? { served } : {}),
+    ...(request.range === undefined ? {} : { range: request.range }),
+    ...(request.costs === undefined ? {} : { costs: request.costs }),
+    ...(request.print === undefined ? {} : { print: request.print }),
+  })
   if (folded === null) return refused('This run was stopped.')
 
   // A run can be refused before its first bar: a cost model stated twice, a
@@ -476,6 +540,7 @@ export async function runBacktest(request: BacktestRequest): Promise<BacktestOut
     contract,
     instrument,
     ...(folded.stopped ? { stopped: folded.stopped } : {}),
+    ...(folded.printed ? { printed: folded.printed } : {}),
     program,
   }
 }
@@ -552,7 +617,8 @@ async function servedFor(
   inputs: Record<string, unknown>,
   instrument: RunInstrument,
   contract: BacktestMessage['contract'],
-  request: BacktestRequest
+  request: ProgramRequest,
+  via: RunVia
 ): Promise<ServedBars[] | string> {
   const asked: AskedRead[] = []
   try {
@@ -595,22 +661,17 @@ async function servedFor(
     if (code === null) continue
     let rows: HistoryRow[]
     try {
-      const res = await apiClient.post<{ status: string; data?: HistoryRow[]; message?: string }>(
-        '/history',
-        {
-          apikey: request.apiKey,
-          symbol: query.instrument,
-          exchange: query.exchange ?? request.exchange,
-          interval: code,
-          start_date: request.startDate,
-          end_date: request.endDate,
-        },
-        { signal: request.signal }
-      )
-      if (res.data?.status !== 'success') continue
-      rows = res.data.data ?? []
+      const answer = await via.history({
+        symbol: query.instrument,
+        exchange: query.exchange ?? request.exchange,
+        interval: code,
+        start_date: request.startDate,
+        end_date: request.endDate,
+      })
+      if (answer?.status !== 'success') continue
+      rows = answer.data ?? []
     } catch {
-      if (request.signal?.aborted) return 'This run was stopped.'
+      if (via.stopped()) return 'This run was stopped.'
       continue
     }
     if (rows.length > MAX_BARS) {
