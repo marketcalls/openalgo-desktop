@@ -5,14 +5,15 @@
  * **There is one backtest engine.** The script is compiled by the same
  * `compileSource` as the editor's, and run by the same `runProgram` as the chart's
  * Backtest panel, over the same contract, instrument facts and bar conversion.
- * What is here is what a job adds: the inputs the app fills, the charges, and what
- * goes back.
+ * What is here is what a job adds: the inputs the app fills and what goes back.
+ * The app's charges are not among them: no strategy can read them, so the app works
+ * them out from the fills afterwards (`agent/backtest/costs.rs`) and the trades stay
+ * the panel's.
  *
  * It runs in a hidden window of its own on the desktop and in QuickJS inside the
  * server build, so nothing here touches a DOM, `location` or a browser's own fetch.
  */
 
-import type { ChargeLine, ChargeSchedule } from 'openalgo-script'
 import { allFaultsIn, declaredOption } from '@/lib/trading/backtestFaults'
 import {
   type DeclaredSettings,
@@ -49,16 +50,6 @@ export interface BacktestJob {
   size: number | null
   /** The answer of `/openscript/instrument` for this symbol. */
   facts: unknown
-  /** The rate card's lines by product; null when the run is to cost nothing. */
-  charges: RateCard | null
-}
-
-/** The app's charges for this instrument, for each way a position is held. */
-export interface RateCard {
-  currency: string
-  digits: number
-  intraday: readonly ChargeLine[]
-  delivery: readonly ChargeLine[]
 }
 
 /** Something about the code the Agent can put right, with its line where it has one. */
@@ -72,7 +63,7 @@ export interface CodeProblem {
 }
 
 /** One trade: opened, closed, side, units, entry and exit price, profit before
- * charges, charges, profit after them, the tag it opened and closed under. */
+ * charges, the charges the script declares, and the tag it opened under. */
 export type TradeRow = [
   number,
   number | null,
@@ -82,13 +73,15 @@ export type TradeRow = [
   number | null,
   number | null,
   number,
-  number | null,
   string,
-  string | null,
 ]
 
-/** One bar: its time, the account's worth, what is invested, the fall from the peak. */
-export type EquityRow = [number, number, number, number]
+/** One fill: the trade it is part of, its time, whether it opened or added to it
+ * ("entry") or closed of it ("exit"), its side, units and price, and its tag. */
+export type FillRow = [number, number, string, string, number, number, string]
+
+/** One bar: its time, the account's worth and what is invested. */
+export type EquityRow = [number, number, number]
 
 /** What a run that reached its last bar answers. */
 export interface DoneResult {
@@ -97,8 +90,8 @@ export interface DoneResult {
   declared: DeclaredSettings | null
   /** Every input the script has, with the value it ran with. */
   inputs: { name: string; value: InputValue | null }[]
-  /** Whose charges the fills paid. */
-  charges: 'rate_card' | 'declared' | 'none'
+  /** Whether the script declares a commission of its own, which its figures have paid. */
+  ownCharges: boolean
   /** Whether the strategy had earlier bars to begin with. */
   warm: boolean
   /** Whether the tick size or the lot size was not known and stood in for. */
@@ -106,6 +99,7 @@ export interface DoneResult {
   lot: number
   summary: Record<string, unknown>
   trades: TradeRow[]
+  fills: FillRow[]
   equity: EquityRow[]
   printed: string[]
 }
@@ -147,10 +141,6 @@ function inputNamed(
   const wanted = name.toLowerCase()
   return declarations.find((one) => one.label.trim().toLowerCase() === wanted)
 }
-
-/** A number of the declaration, as this run has it. */
-const declaredNumber = (program: unknown, name: string, inputs: Record<string, InputValue>) =>
-  number(declaredOption(program, name, inputs))
 
 /** The inputs the app fills, and what the code has to change for the rest. */
 interface Filled {
@@ -198,32 +188,37 @@ function fill(
   return { inputs, warm: tradeFrom !== undefined, problems }
 }
 
-/** The app's charges as the engine takes them, with the slippage the script declares. */
-function scheduleFor(card: RateCard, product: string, slippageTicks: number): ChargeSchedule {
-  return {
-    currency: card.currency,
-    digits: card.digits,
-    slippageTicks,
-    lines: product === 'overnight' ? card.delivery : card.intraday,
-    source: 'supplied',
-  }
-}
-
 const numberOrNull = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null
 
-/** The trades, each with the tags of its first and its last order. */
-function tradeRows(out: BacktestOutcome): TradeRow[] {
-  const opened = new Map<number, string>()
-  const closed = new Map<number, string>()
+/** The fills. The engine counts trades from 1; a row names its trade by where it
+ * stands among the answer's trades, from 0. */
+function fillRows(out: BacktestOutcome): FillRow[] {
+  const places = new Map((out.trades ?? []).map((trade, place) => [number(trade.index), place]))
+  const rows: FillRow[] = []
   for (const mark of out.markers ?? []) {
-    const index = number(mark.tradeIndex)
-    const tag = typeof mark.tag === 'string' ? mark.tag : ''
-    if (mark.kind !== 'entry') closed.set(index, tag)
-    else if (!opened.has(index)) opened.set(index, tag)
+    const place = places.get(number(mark.tradeIndex))
+    if (place === undefined) continue
+    rows.push([
+      place,
+      number(mark.time),
+      String(mark.kind ?? ''),
+      String(mark.side ?? ''),
+      number(mark.units),
+      number(mark.price),
+      typeof mark.tag === 'string' ? mark.tag : '',
+    ])
   }
-  return (out.trades ?? []).map((trade): TradeRow => {
-    const index = number(trade.index)
+  return rows
+}
+
+/** The trades, each with the tag of the order that opened it. */
+function tradeRows(out: BacktestOutcome, fills: readonly FillRow[]): TradeRow[] {
+  const opened = new Map<number, string>()
+  for (const [trade, , kind, , , , tag] of fills) {
+    if (kind === 'entry' && !opened.has(trade)) opened.set(trade, tag)
+  }
+  return (out.trades ?? []).map((trade, place): TradeRow => {
     const open = trade.isOpen === true
     return [
       number(trade.openedAt),
@@ -234,9 +229,7 @@ function tradeRows(out: BacktestOutcome): TradeRow[] {
       open ? null : numberOrNull(trade.exitPrice),
       numberOrNull(trade.grossProfit),
       number(trade.charges),
-      numberOrNull(trade.netProfit),
-      opened.get(index) ?? '',
-      open ? null : (closed.get(index) ?? ''),
+      opened.get(place) ?? '',
     ]
   })
 }
@@ -246,7 +239,6 @@ function equityRows(out: BacktestOutcome): EquityRow[] {
     number(point.time),
     number(point.equity),
     number(point.exposure),
-    number(point.drawdownPercent),
   ])
 }
 
@@ -320,16 +312,6 @@ export async function runJob(
   ]
   if (wrong.length > 0) return { outcome: 'code', problems: wrong }
 
-  const ownCharges = declaredNumber(program, 'commission', inputs) !== 0
-  const costs =
-    job.charges === null || ownCharges
-      ? undefined
-      : scheduleFor(
-          job.charges,
-          declared?.product ?? '',
-          declaredNumber(program, 'slippage', inputs)
-        )
-
   const missing = new Set<string>()
   let noBars: string | null = null
   let asked = 0
@@ -344,7 +326,6 @@ export async function runJob(
       startDate: '',
       endDate: '',
       ...(warm ? { range: { from: job.from, to: job.to } } : {}),
-      ...(costs === undefined ? {} : { costs }),
       print: true,
     },
     {
@@ -388,6 +369,7 @@ export async function runJob(
       ],
     }
   }
+  const fills = fillRows(out)
   return {
     outcome: 'done',
     title: String((program as { meta?: { title?: unknown } }).meta?.title ?? ''),
@@ -396,12 +378,13 @@ export async function runJob(
       name: one.label,
       value: inputs[one.key] ?? defaultValueOf(one),
     })),
-    charges: ownCharges ? 'declared' : costs === undefined ? 'none' : 'rate_card',
+    ownCharges: number(declaredOption(program, 'commission', inputs)) !== 0,
     warm,
     assumed: out.contract?.usedFallback === true,
     lot: out.contract?.lotSize ?? 1,
     summary: out.summary ?? {},
-    trades: tradeRows(out),
+    trades: tradeRows(out, fills),
+    fills,
     equity: equityRows(out),
     printed: [...(out.printed ?? [])],
   }

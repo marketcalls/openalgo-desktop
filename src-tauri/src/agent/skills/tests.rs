@@ -44,6 +44,7 @@ const DEMO: SkillSpec = SkillSpec {
     agent_notes: "Save it with save_demo instead of running validate.py.",
     reference_dirs: DEFAULT_REFERENCE_DIRS,
     reference_suffixes: DEFAULT_REFERENCE_SUFFIXES,
+    toolkits: &[],
 };
 
 const CHAT_ONLY: SkillSpec = SkillSpec {
@@ -54,6 +55,7 @@ const CHAT_ONLY: SkillSpec = SkillSpec {
     agent_notes: "Chat notes.",
     reference_dirs: DEFAULT_REFERENCE_DIRS,
     reference_suffixes: DEFAULT_REFERENCE_SUFFIXES,
+    toolkits: &[],
 };
 
 /// The web's `root` fixture: two skills, with files that must never be
@@ -915,7 +917,7 @@ fn the_flow_builder_entry_is_the_webs() {
     assert_eq!(spec.reference_suffixes, [".md", ".txt", ".json"]);
     assert_eq!(
         registry::SKILLS.iter().map(|s| s.name).collect::<Vec<_>>(),
-        ["openscript", "flow-builder"]
+        ["openscript", "flow-builder", "backtesting"]
     );
     let chat = section(shipped(), Surface::Chat).unwrap().render();
     assert!(

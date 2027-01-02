@@ -70,6 +70,7 @@ const BROKER_READS: &[&str] = &[
     "scan_symbols",
     "compute_indicator",
     "compute_indicators_batch",
+    "run_backtest",
 ];
 
 /// What a column holds.

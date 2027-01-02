@@ -257,10 +257,11 @@ mod tests {
     use crate::agent::mcp::testing as mcp;
     use crate::agent::skills::{run::RunSkills, shipped};
     use crate::agent::switches::Switch;
-    use crate::agent::tools::{bot_setup, build_tools, testing};
+    use crate::agent::tools::{backtest, bot_setup, build_tools, testing};
 
-    /// The toolkits the web does not have.
-    const OURS: &[&str] = &[bot_setup::GROUP.key];
+    /// The toolkits the web does not have, and the one whose strategy is
+    /// OpenScript here and Python there.
+    const OURS: &[&str] = &[bot_setup::GROUP.key, backtest::GROUP.key];
 
     #[test]
     fn the_fixture_holds_every_web_tool() {

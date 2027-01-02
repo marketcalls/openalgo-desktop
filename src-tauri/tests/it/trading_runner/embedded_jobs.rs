@@ -45,7 +45,7 @@ fn backtest(script: &str, time: Duration) -> Arc<Probe> {
     probe.job = json!({
         "script": script, "symbol": "SBIN", "exchange": "NSE", "interval": "D",
         "from": 0, "to": 4_102_444_800_000_i64, "capital": 100_000, "size": null,
-        "facts": null, "charges": null,
+        "facts": null,
     });
     Arc::new(probe)
 }
@@ -166,7 +166,7 @@ mod measured {
         probe.job = json!({
             "script": EMA, "symbol": "SBIN", "exchange": "NSE", "interval": "1m",
             "from": 0, "to": 4_102_444_800_000_i64, "capital": 1_000_000, "size": null,
-            "facts": null, "charges": null,
+            "facts": null,
         });
         let begun = Instant::now();
         let got = run(&t.h.ctx, Arc::new(probe)).await.unwrap();

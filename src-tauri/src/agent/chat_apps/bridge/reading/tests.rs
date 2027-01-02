@@ -182,3 +182,36 @@ fn what_was_said_before_a_message_from_the_page_goes_first() {
     assert_eq!(said, [Said::Words("NIFTY is up.".into())]);
     assert_eq!(rest.as_deref(), Some("So is BANKNIFTY."));
 }
+
+/// The web's `test_a_chat_app_gets_the_card_as_two_lines_and_the_tearsheet_link`.
+#[test]
+fn a_backtest_is_two_lines_and_where_its_page_is() {
+    let spec = json!({
+        "strategy": "SupertrendLong", "symbol": "SBIN", "exchange": "NSE", "interval": "D",
+        "period": {"start": "2021-01-01", "end": "2025-12-31"}, "capital": 1_000_000,
+        "metrics": {"net_profit": 106069.4, "total_return_pct": 10.61, "trades": 9},
+        "tearsheet_url": "/agent/backtests/20261211-101010-000001-abcdef",
+    });
+    let mut reading = Reading::of_app_at("https://algo.example.in".into());
+    for frame in [
+        token("It made money."),
+        json!({"type": "viz", "kind": "backtest", "spec": spec, "title": "Backtest", "source": ""}),
+        json!({"type": "done", "reason": "stop"}),
+    ] {
+        assert!(reading.take(&chunk(frame)).is_empty());
+    }
+    let rest = reading.rest().unwrap();
+    let (first, second) = rest.split_once("\n\n").unwrap();
+    assert_eq!(first, "It made money.");
+    assert!(second.starts_with(
+        "Backtest of SupertrendLong on NSE:SBIN, D, 2021-01-01 to 2025-12-31, capital Rs 10,00,000."
+    ));
+    assert!(
+        second.contains("Net profit Rs 1,06,069 (10.61%)"),
+        "{}",
+        second
+    );
+    assert!(second.ends_with(
+        "Tearsheet: https://algo.example.in/agent/backtests/20261211-101010-000001-abcdef"
+    ));
+}

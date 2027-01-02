@@ -1,0 +1,37 @@
+version 1
+
+// RSI 14 MEAN REVERSION ABOVE THE 200 DAY AVERAGE: buy a close with RSI below 30
+// in a long uptrend, out when RSI is above 55, 6 percent below the price paid, or
+// after 15 bars.
+//
+// HOW LONG IT WAS HELD IS COUNTED HERE: a strategy has no name for it. `var`
+// keeps the count from bar to bar.
+
+tradeFrom = input(0, "Trade from")
+money = input(1000000, "Capital", min = 1)
+share = input(95, "Percent of capital in a trade", min = 1, max = 100)
+oversold = input(30, "Buy below", min = 1, max = 99)
+recovered = input(55, "Sell above", min = 1, max = 99)
+stopPct = input(6.0, "Stop, percent", min = 0.1, max = 50)
+longest = input(15, "Most bars held", min = 1, max = 1000)
+
+strategy("RSI mean reversion", capital = money, qtyType = "units", product = "overnight")
+
+strength = rsi(close, 14)
+trend = sma(close, 200)
+plot(strength, "RSI", aqua, width = 2)
+
+var held = 0
+if pos.isLong
+    held = held + 1
+else
+    held = 0
+
+units = floor(money * share / 100 / close)
+stopped = close <= pos.avgPrice * (1 - stopPct / 100)
+
+if pos.isLong and (strength > recovered or stopped or held >= longest)
+    close(tag = "Dip")
+
+if time >= tradeFrom and pos.isFlat and strength < oversold and close > trend and units > 0
+    buy(qty = units, tag = "Dip")

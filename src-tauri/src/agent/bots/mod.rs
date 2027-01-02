@@ -61,8 +61,9 @@ pub const BUILTIN_STAYS: &str = "The built-in bot answers every chat without a b
 /// `show_data` draws only what the answer's own reads returned, `sdk_guide`
 /// reads a guide of OpenAlgo's own that every bot's prompt names (a prompt
 /// without the tool holds the whole guide), `usage` reads only the usage
-/// ledger's totals, `settings_card` names a switch that is off, and `bot_setup`
-/// is there only in the chat a new bot sets itself up in.
+/// ledger's totals, `settings_card` names a switch that is off, `bot_setup` is
+/// there only in the chat a new bot sets itself up in, and `backtest` comes with
+/// its skill.
 const NOT_CHOSEN: &[&str] = &[
     "orders",
     "skills",
@@ -72,6 +73,7 @@ const NOT_CHOSEN: &[&str] = &[
     "usage",
     "settings_card",
     "bot_setup",
+    "backtest",
 ];
 
 /// One bot, whole.

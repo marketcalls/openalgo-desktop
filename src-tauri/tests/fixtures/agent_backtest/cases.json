@@ -1,5 +1,5 @@
 {
-  "about": "Backtests worked out by hand, held against the chart's Backtest panel and the Agent's own job (src/runner/backtestCases.test.ts) and against the server build's engine (src-tauri/tests/it/agent_backtest.rs). Bars are [open, high, low, close]; a market order fills at the next bar's open, a resting one at its own price. Trades are [side, units, entry price, exit price, profit before charges, charges, tag it closed under]; an open trade has null for its exit and no profit yet: the net profit counts closed trades, and the account at the end (end) holds the open one at the last close.",
+  "about": "Backtests worked out by hand, held against the chart's Backtest panel and the Agent's own job (src/runner/backtestCases.test.ts) and against the server build's engine (src-tauri/tests/it/agent_backtest.rs). Bars are [open, high, low, close]; a market order fills at the next bar's open, a resting one at its own price. Trades are [side, units, entry price, exit price, profit before charges, the commission the script declares, tag of the order that closed it]; an open trade has null for its exit and no profit yet: the net profit counts closed trades, and the account at the end (end) holds the open one at the last close.",
   "bars": {
     "daily": {
       "interval": "D",
@@ -94,18 +94,6 @@
       "script": "version 1\nstrategy(\"Resting\", capital = 100000, qty = 10, qtyType = \"units\", product = \"overnight\")\nif bar.index == 0\n    buy(limit = 100.5, tag = \"Dip\")\nif bar.index == 2\n    sell(stop = 104.5, tag = \"Stop\")\n",
       "trades": [["long", 10, 100.5, 104.5, 40, 0, "Stop"]],
       "net": 40
-    },
-    {
-      "name": "the rate card's charges on the first case's trades",
-      "bars": "daily",
-      "lot": 1,
-      "capital": 100000,
-      "charges": [
-        { "name": "stt", "base": "turnover", "side": "both", "rate": 0.001, "min": null, "max": null, "of": [] }
-      ],
-      "script": "version 1\nstrategy(\"Breakout\", capital = 100000, qty = 10, qtyType = \"units\", product = \"overnight\")\nif close > high[1] and pos.isFlat and bar.index < 5\n    buy(tag = \"Up\")\nif pos.isLong and close < pos.avgPrice * 0.98\n    close(tag = \"Up\")\n",
-      "trades": [["long", 10, 106, 103, -30, 2.09, "Up"]],
-      "net": -32.09
     }
   ]
 }

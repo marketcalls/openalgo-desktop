@@ -1,0 +1,46 @@
+version 1
+
+// OPENING RANGE BREAKOUT, INTRADAY, ON 5 MINUTE BARS: the range is 09:15 to
+// 09:30. Buy the first close above its high, out at its low, at the day's end, or
+// not at all. One trade a day.
+//
+// THE DAY'S END IS A RULE OF THE SCRIPT. An order decided at the close of one bar
+// fills at the open of the next, so the last bar is too late: the order would fill
+// tomorrow. The first bar outside "0915-1505" opens at 15:05 and its order fills
+// at 15:10. `closeOnSessionEnd` does nothing in this version and OpenAlgo refuses
+// to run it. On MCX or CDS change the three windows to that market's hours.
+
+tradeFrom = input(0, "Trade from")
+money = input(1000000, "Capital", min = 1)
+share = input(95, "Percent of capital in a trade", min = 1, max = 100)
+opening = input("0915-0930", "Range")
+entering = input("0930-1430", "Entries")
+holding = input("0915-1505", "Hold only inside")
+
+strategy("Opening range breakout", overlay = true, capital = money, qtyType = "units", product = "intraday")
+
+var rangeHigh = 0.0
+var rangeLow = 0.0
+var traded = false
+
+inRange = session.isIn(opening)
+if inRange and not inRange[1]
+    rangeHigh = high
+    rangeLow = low
+    traded = false
+else if inRange
+    rangeHigh = max(rangeHigh, high)
+    rangeLow = min(rangeLow, low)
+
+units = floor(money * share / 100 / close)
+
+// The way out first, and the square off tests nothing else.
+if not session.isIn(holding)
+    close()
+if pos.isLong and close < rangeLow
+    close(tag = "Break")
+
+canEnter = time >= tradeFrom and session.isIn(entering) and not traded
+if canEnter and pos.isFlat and rangeHigh > 0 and close > rangeHigh and units > 0
+    traded = true
+    buy(qty = units, tag = "Break")

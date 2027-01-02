@@ -13,7 +13,8 @@
 //! file ([`transfer`]), and two desktop additions: the audit trail's read route
 //! ([`audit`], D-006) and what a paused smart order will send ([`orders`],
 //! for the approval card), and the reads a card in an answer makes
-//! ([`views`]). A connector's own page in the chat is in [`apps`].
+//! ([`views`]). A connector's own page in the chat is in [`apps`], and the kept
+//! backtests in [`backtests`].
 //! Every route needs the signed-in user and carries the session's CSRF token
 //! on writes, like every page route. Two are public and have a credential of
 //! their own: where the browser comes back to from a connector's sign-in
@@ -27,6 +28,7 @@
 
 pub mod apps;
 pub mod audit;
+pub mod backtests;
 pub mod bot_journal;
 pub mod bot_memory;
 pub mod bot_skills;
@@ -105,6 +107,7 @@ pub fn table() -> Vec<RouteSpec> {
     routes.extend(webhook::table());
     routes.extend(long_chats::table());
     routes.extend(apps::table());
+    routes.extend(backtests::table());
     routes
 }
 
@@ -211,6 +214,8 @@ pub const MEDIA: u8 = 6;
 pub const PAGES: u8 = 7;
 /// What those pages ask of their connector.
 pub const PAGE_ASKS: u8 = 8;
+/// The kept backtests.
+pub const BACKTESTS: u8 = 9;
 
 /// The signed-in caller of a route, counted against one of the Agent's
 /// rate limits first (`LIMIT`: one of those above). Match it as
@@ -235,6 +240,8 @@ pub type MediaCaller = Caller<MEDIA>;
 pub type PageCaller = Caller<PAGES>;
 /// The caller a connector's page asks through (120 a minute).
 pub type PageAskCaller = Caller<PAGE_ASKS>;
+/// The caller that reads a kept backtest (120 a minute).
+pub type BacktestCaller = Caller<BACKTESTS>;
 
 impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
     type Rejection = Response;
@@ -255,6 +262,7 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
             MEDIA => Bucket::AgentMedia,
             PAGES => Bucket::AgentPages,
             PAGE_ASKS => Bucket::AgentPageAsks,
+            BACKTESTS => Bucket::AgentBacktests,
             _ => Bucket::AgentApi,
         };
         let ip = source_of(&parts.extensions).ip();

@@ -172,6 +172,8 @@ mod quick_store;
 mod sandbox_support;
 mod webui_support;
 
+#[cfg(feature = "embedded-runner")]
+mod agent_backtest;
 mod agent_orders;
 mod agent_sandbox_bot;
 mod agent_view_bounds;

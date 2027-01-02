@@ -343,6 +343,14 @@ pub(super) struct Turn {
     session: String,
 }
 
+/// Where the trader opens the app: from outside where it has an address there,
+/// else on this computer.
+fn app_address(app: &AppState) -> String {
+    let mut config = app.server_config();
+    config.http_port = app.listening_port();
+    config.public_base_url()
+}
+
 impl Turn {
     fn caller(&self) -> Caller {
         Caller {
@@ -360,7 +368,7 @@ impl Turn {
     }
 
     async fn hand_on(&self, app: &Arc<AppState>, mut frames: Follower) {
-        let mut reading = Reading::default();
+        let mut reading = Reading::of_app_at(app_address(app));
         let mut work = tokio::time::interval(WORKING_EVERY);
         work.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {

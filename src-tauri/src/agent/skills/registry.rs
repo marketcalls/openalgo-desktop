@@ -52,6 +52,9 @@ pub struct SkillSpec {
     pub reference_dirs: &'static [&'static str],
     /// File types those folders may serve.
     pub reference_suffixes: &'static [&'static str],
+    /// The toolkits a bot is offered only with the skill on, whatever its own
+    /// tools are (the web's `SkillSpec.toolkits`); never the order tools.
+    pub toolkits: &'static [&'static str],
 }
 
 impl SkillSpec {
@@ -80,6 +83,7 @@ saving it there stores the compiled program a strategy needs to run.",
     // its reader to study them, so they are served as text.
     reference_dirs: &["reference", "examples"],
     reference_suffixes: &[".md", ".txt", ".json", ".oscript"],
+    toolkits: &[],
 };
 
 /// The Flow skill: the web's `flow-builder`, handing off to the Flow
@@ -101,10 +105,34 @@ validate_flow does not flag a data key nothing reads, so copy every key from \
 reference/nodes.md exactly.",
     reference_dirs: DEFAULT_REFERENCE_DIRS,
     reference_suffixes: DEFAULT_REFERENCE_SUFFIXES,
+    toolkits: &[],
+};
+
+/// The Backtesting skill (openalgo#2755): the web's writes the strategy in
+/// Python, this one in OpenScript (maintainer, 2 January 2027). It brings the
+/// toolkit that runs it (`agent::tools::backtest`).
+pub const BACKTESTING: SkillSpec = SkillSpec {
+    name: "backtesting",
+    title: "Backtesting",
+    folder: ".claude/skills/backtesting",
+    // The chart panel too: a backtest of the chart's own symbol marks its
+    // trades on that chart.
+    surfaces: Surfaces::CHAT_AND_CHART,
+    agent_notes: "You run nothing yourself. Step 1 is yours: the settings from the trader's \
+words, with defaults you name. Step 2 is indicator_help for any indicator you \
+are not sure of. Step 3 is run_backtest with the whole strategy, the \
+instrument, the dates and the capital: it compiles the code, reads the bars \
+from Historify or the broker, runs it, keeps the run and shows the result card \
+with the code. Step 4: on a refused or error result, fix the code and call \
+run_backtest again, at most 3 times. Step 5 is the summary its result's report \
+field describes, from its numbers only.",
+    reference_dirs: &["reference", "examples"],
+    reference_suffixes: &[".md", ".oscript"],
+    toolkits: &["backtest"],
 };
 
 /// Every skill the Agent may read, in the order the prompt lists them.
-pub const SKILLS: &[SkillSpec] = &[OPENSCRIPT, FLOW_BUILDER];
+pub const SKILLS: &[SkillSpec] = &[OPENSCRIPT, FLOW_BUILDER, BACKTESTING];
 
 /// Whether a skill of this name ships with OpenAlgo. No uploaded skill shares
 /// a name with one that does.

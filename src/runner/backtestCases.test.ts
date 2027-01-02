@@ -11,7 +11,6 @@
 
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { ChargeLine } from 'openalgo-script'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const post = vi.fn()
@@ -35,7 +34,6 @@ interface Case {
   size?: number
   /** The bar the days asked for begin with; the ones before it only warm up. */
   from?: number
-  charges?: ChargeLine[]
   script: string
   trades: Trade[]
   net: number
@@ -119,9 +117,6 @@ async function byTheAgent(one: Case) {
       capital: one.capital,
       size: one.size ?? null,
       facts: factsOf(one),
-      charges: one.charges
-        ? { currency: 'INR', digits: 2, intraday: [], delivery: one.charges }
-        : null,
     },
     { bars },
     foldBacktest
@@ -145,7 +140,6 @@ describe.each(cases)('$name', (one) => {
     )
     const out = await byThePanel(one)
     expect(out.problem).toBeUndefined()
-    const supplied = one.charges !== undefined
     expect(
       out.trades?.map((t) => [
         t.side,
@@ -155,25 +149,23 @@ describe.each(cases)('$name', (one) => {
         money(t.grossProfit),
       ])
     ).toEqual(one.trades.map((t) => t.slice(0, 5)))
-    // The panel knows no rate card: its profit is the card's before charges.
-    const charges = supplied ? one.trades.reduce((sum, t) => sum + t[5], 0) : 0
-    expect(money(out.summary?.netProfit)).toBe(money(one.net + charges))
-    expect(money(out.equity?.at(-1)?.equity)).toBe(
-      money((one.end ?? one.capital + one.net) + charges)
-    )
+    expect(money(out.summary?.netProfit)).toBe(one.net)
+    expect(money(out.equity?.at(-1)?.equity)).toBe(one.end ?? one.capital + one.net)
   })
 
   it('gives the same trades to the Agent', async () => {
     const out = await byTheAgent(one)
+    const closedBy = (trade: number) =>
+      out.fills.filter(([index, , kind]) => index === trade && kind === 'exit').at(-1)?.[6] ?? null
     expect(
-      out.trades.map(([, , side, units, entry, exit, gross, charges, , , tag]) => [
+      out.trades.map(([, , side, units, entry, exit, gross, charges], i) => [
         side,
         units,
         money(entry),
         exit === null ? null : money(exit),
         money(gross),
         money(charges),
-        tag,
+        closedBy(i),
       ])
     ).toEqual(one.trades)
     expect(money(out.summary.netProfit)).toBe(one.net)

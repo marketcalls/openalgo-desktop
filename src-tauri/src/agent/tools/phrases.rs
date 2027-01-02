@@ -129,6 +129,20 @@ const PHRASES: &[(&str, Step, Say)] = &[
     ("validate_flow", Step::Building, Plain("Checking a flow")),
     ("save_flow", Step::Building, Plain("Saving a flow")),
     (
+        "run_backtest",
+        Step::Analysis,
+        about(
+            "symbol",
+            "Backtesting a strategy on {}",
+            "Backtesting a strategy",
+        ),
+    ),
+    (
+        "indicator_help",
+        Step::Reading,
+        Plain("Reading about indicators"),
+    ),
+    (
         "list_openscripts",
         Step::Building,
         Plain("Looking through your OpenScripts"),

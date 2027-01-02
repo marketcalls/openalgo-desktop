@@ -1,7 +1,6 @@
 /**
  * What the Agent's backtest job adds to the chart's own run: what it sends back
- * instead of running, the inputs it fills, whose charges are paid, and the three
- * questions it may ask the app. That its trades are the panel's is held by
+ * instead of running, the inputs it fills, and the bars it asks for. That its trades are the panel's is held by
  * `backtestCases.test.ts`.
  */
 
@@ -42,7 +41,6 @@ function aJob(script: string, overrides: Partial<BacktestJob> = {}): BacktestJob
     capital: 100_000,
     size: null,
     facts: facts(),
-    charges: null,
     ...overrides,
   }
 }
@@ -171,33 +169,20 @@ describe('a strategy that runs', () => {
     expect(bars).toHaveBeenCalledWith(expect.anything(), true, false)
   })
 
-  const line = (rate: number) => ({
-    name: 'stt',
-    base: 'turnover' as const,
-    side: 'both' as const,
-    rate,
-    min: null,
-    max: null,
-    of: [],
-  })
-  const charges = { currency: 'INR', digits: 2, intraday: [line(0.001)], delivery: [line(0.01)] }
-
-  it('pays the charges of how it holds its position, and keeps its own slippage', async () => {
-    const overnight = done(await run(aJob(BUY_AND_HOLD, { charges })))
-    // 10 units at the second bar's open, 101: 1010 at one percent.
-    expect(overnight.charges).toBe('rate_card')
-    expect(overnight.trades[0][7]).toBeCloseTo(10.1)
-    const intraday = BUY_AND_HOLD.replace('"overnight"', '"intraday", slippage = 2')
-    const day = done(await run(aJob(intraday, { charges })))
-    expect(day.trades[0][4]).toBeCloseTo(101.1)
-    expect(day.trades[0][7]).toBeCloseTo(1.01)
+  it('answers every fill, with its tag, for what the app charges on it', async () => {
+    const out = done(await run(aJob(`${BUY_AND_HOLD}if bar.index == 4\n    close(tag = "Up")\n`)))
+    expect(out.ownCharges).toBe(false)
+    expect(out.fills).toEqual([
+      [0, (FIRST + DAY) * 1000, 'entry', 'buy', 10, 101, 'Up'],
+      [0, (FIRST + 5 * DAY) * 1000, 'exit', 'sell', 10, 108, 'Up'],
+    ])
   })
 
-  it('keeps the commission it declares, also through an input', async () => {
+  it('keeps the commission it declares, also through an input, and says so', async () => {
     for (const commission of ['3', 'input(3, "Commission")']) {
       const own = BUY_AND_HOLD.replace('qty = 10', `qty = 10, commission = ${commission}`)
-      const out = done(await run(aJob(own, { charges })))
-      expect(out.charges).toBe('declared')
+      const out = done(await run(aJob(own)))
+      expect(out.ownCharges).toBe(true)
       expect(out.trades[0][7]).toBe(3)
     }
   })

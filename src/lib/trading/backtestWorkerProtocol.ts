@@ -12,7 +12,7 @@
  * below is the first kind, so nothing is lost in the crossing.
  */
 
-import type { ChargeSchedule, InstrumentFacts } from 'openalgo-script'
+import type { InstrumentFacts } from 'openalgo-script'
 
 /**
  * What the engine is told about the instrument beside the contract.
@@ -90,11 +90,6 @@ export interface BacktestMessage {
    * panel.
    */
   range?: { from: number; to: number }
-  /**
-   * Desktop: the charges every fill pays, from the app's rate card (the Agent's
-   * `run_backtest`). Absent, a fill pays what the script declares.
-   */
-  costs?: ChargeSchedule
   /** Desktop: whether to answer what the script printed (the Agent's runs). */
   print?: boolean
 }

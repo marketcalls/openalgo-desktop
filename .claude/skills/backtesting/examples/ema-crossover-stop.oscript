@@ -1,0 +1,34 @@
+version 1
+
+// EMA 20 AND 50 CROSSOVER WITH A 3 PERCENT STOP: in when the fast average
+// crosses above the slow one, out when it crosses back or the close is 3 percent
+// below what was paid.
+//
+// The stop is a rule checked at each close, and the order fills at the next
+// open, so a fast market is sold below it. `exit` and `order.bracket` are not
+// used: the backtest engine keeps what they ask for and never fills it, and
+// OpenAlgo refuses to run them.
+
+tradeFrom = input(0, "Trade from")
+money = input(1000000, "Capital", min = 1)
+share = input(95, "Percent of capital in a trade", min = 1, max = 100)
+fastLen = input(20, "Fast length", min = 1, max = 500)
+slowLen = input(50, "Slow length", min = 2, max = 1000)
+stopPct = input(3.0, "Stop, percent", min = 0.1, max = 50)
+
+strategy("EMA crossover with a stop", overlay = true, capital = money, qtyType = "units", product = "overnight")
+
+fast = ema(close, fastLen)
+slow = ema(close, slowLen)
+plot(fast, "Fast", aqua, width = 2)
+plot(slow, "Slow", orange, width = 2)
+
+units = floor(money * share / 100 / close)
+crossedBack = crossDown(fast, slow)
+stopped = close <= pos.avgPrice * (1 - stopPct / 100)
+
+if pos.isLong and (crossedBack or stopped)
+    close(tag = "Cross")
+
+if time >= tradeFrom and pos.isFlat and crossUp(fast, slow) and units > 0
+    buy(qty = units, tag = "Cross")

@@ -167,6 +167,7 @@ async fn the_page_shows_every_skill_what_it_costs_and_which_are_on() {
         )
     );
     assert!(flow.get("sha256").is_none());
+    assert_eq!(row(&all, "backtesting")["toolkits"], json!(["backtest"]));
     let mine = row(&all, "trade-plan");
     assert_eq!(
         (&mine["title"], &mine["source"], &mine["surfaces"]),
@@ -265,7 +266,7 @@ async fn an_answer_reads_only_the_skills_its_bot_has_on() {
     say(&h, None, "hi", json!([])).await;
     let (prompt, tools) = told(&h, 0);
     assert!(prompt.contains(
-        "SKILLS OFF\nOff for you: openscript, flow-builder. Asked for one, call show_skill_setting with its name. Only the trader turns skills on."
+        "SKILLS OFF\nOff for you: openscript, flow-builder, backtesting. Asked for one, call show_skill_setting with its name. Only the trader turns skills on."
     ));
     assert!(!prompt.contains("\nSKILLS\n") && !prompt.contains("Here: You cannot run"));
     assert!(tools.contains(&"show_skill_setting".into()));
@@ -275,7 +276,7 @@ async fn an_answer_reads_only_the_skills_its_bot_has_on() {
     say(&h, None, "write a study", json!([])).await;
     let (prompt, tools) = told(&h, 1);
     assert!(prompt.contains("\nSKILLS\n") && prompt.contains("- openscript: "));
-    assert!(prompt.contains("Off for you: flow-builder."));
+    assert!(prompt.contains("Off for you: flow-builder, backtesting."));
     assert!(tools.contains(&"get_skill_instructions".into()));
     let page = answered(&h, 2);
     assert!(page.contains("\"ok\":true") && !page.contains("trust="));
@@ -349,7 +350,9 @@ async fn a_skill_that_is_off_has_a_button_to_where_it_is_turned_on() {
     let frames = say(&h, None, "and this one", json!([])).await;
     assert!(!frames.iter().any(|f| f["type"] == "viz"));
     let said = answered(&h, 3);
-    assert!(said.contains("No card shown. The skills off here are: flow-builder, openscript."));
+    assert!(said.contains(
+        "No card shown. The skills off here are: backtesting, flow-builder, openscript."
+    ));
 }
 
 // ------------------------------------------------------------ the uploads

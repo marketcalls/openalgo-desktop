@@ -126,9 +126,8 @@ export async function foldBacktest(message: BacktestMessage): Promise<BacktestRe
       {
         ...settings,
         inputs,
-        // Desktop: only the Agent's runs state these; the panel's never do.
+        // Desktop: only the Agent's runs state this; the panel's never do.
         ...(message.range === undefined ? {} : { range: message.range }),
-        ...(message.costs === undefined ? {} : { costs: message.costs }),
       },
       {
         ...(print ? { log: true } : {}),

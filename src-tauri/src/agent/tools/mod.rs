@@ -18,6 +18,7 @@
 pub mod account;
 pub mod answer;
 pub mod ask;
+pub mod backtest;
 pub mod bot_setup;
 pub mod candles_card;
 pub mod chart;
@@ -92,6 +93,8 @@ pub const TOOLKITS: &[ToolGroup] = &[
     skills::GROUP,
     // Order 59, chat and chart, with one that is off.
     skill_card::GROUP,
+    // Order 62, chat and chart, with the Backtesting skill on for the bot.
+    backtest::GROUP,
     // Order 65, chat and chart.
     openscript_gen::GROUP,
     // Order 70, chat and chart.

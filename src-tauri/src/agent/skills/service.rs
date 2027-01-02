@@ -68,7 +68,7 @@ fn row(
     bot: &Bot,
     (name, title): (&str, &str),
     skill: Option<&LoadedSkill>,
-    (source, surfaces): (&str, Surfaces),
+    (source, surfaces, toolkits): (&str, Surfaces, &[&str]),
 ) -> Map<String, Value> {
     let on = bot.skills.iter().flatten().any(|n| n == name);
     let row = json!({
@@ -80,7 +80,7 @@ fn row(
         "readable": skill.is_some(),
         "source": source,
         "surfaces": names_of(surfaces),
-        "toolkits": [],
+        "toolkits": toolkits,
     });
     row.as_object().cloned().unwrap_or_default()
 }
@@ -95,7 +95,7 @@ fn listing(conn: &Connection, bot: &Bot) -> Result<Value> {
                 bot,
                 (spec.name, spec.title),
                 skill,
-                ("builtin", spec.surfaces),
+                ("builtin", spec.surfaces, spec.toolkits),
             )
         })
         .collect();
@@ -103,7 +103,12 @@ fn listing(conn: &Connection, bot: &Bot) -> Result<Value> {
         let kept = stored.to_json();
         let name = stored.name.as_str();
         let skill = uploaded_skill(name, &stored.description, stored.files).ok();
-        let mut row = row(bot, (name, name), skill.as_ref(), ("uploaded", UPLOADED_ON));
+        let mut row = row(
+            bot,
+            (name, name),
+            skill.as_ref(),
+            ("uploaded", UPLOADED_ON, &[]),
+        );
         for field in ["revision", "uploaded_at", "size", "sha256", "paths"] {
             row.insert(field.into(), kept[field].clone());
         }

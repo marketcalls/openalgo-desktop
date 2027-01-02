@@ -1,6 +1,7 @@
 //! The skill folders the app ships, compiled into the binary (maintainer,
 //! 2026-10-27: the desktop serves its own `.claude/skills/openscript`,
-//! read-only; 1.0.5 adds `.claude/skills/flow-builder`).
+//! read-only; 1.0.5 adds `.claude/skills/flow-builder`, 2.0.0
+//! `.claude/skills/backtesting`).
 //!
 //! The web reads its skill folders live from the repository on every call.
 //! The desktop has no repository at run time, so the pages a skill may serve
@@ -98,5 +99,52 @@ const FLOW_BUILDER: EmbeddedFolder = EmbeddedFolder {
     )],
 };
 
+/// One file of the Backtesting skill, as it is in the repository.
+macro_rules! backtesting {
+    ($path:literal) => {
+        (
+            $path,
+            include_str!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../.claude/skills/backtesting/",
+                $path
+            )),
+        )
+    };
+}
+
+/// The Backtesting skill (openalgo#2755, its strategies in OpenScript): its
+/// instructions, its worked strategies, what a result assumes, and the OpenScript
+/// skill's own pages on the language, borrowed from there.
+const BACKTESTING: EmbeddedFolder = EmbeddedFolder {
+    folder: ".claude/skills/backtesting",
+    files: &[
+        backtesting!("SKILL.md"),
+        backtesting!("examples/donchian-futures.oscript"),
+        backtesting!("examples/ema-crossover-stop.oscript"),
+        backtesting!("examples/opening-range-breakout.oscript"),
+        backtesting!("examples/rsi-mean-reversion.oscript"),
+        backtesting!("examples/supertrend-long.oscript"),
+        openscript!("reference/library.md"),
+        openscript!("reference/pitfalls.md"),
+        backtesting!("reference/results.md"),
+        openscript!("reference/strategies.md"),
+    ],
+    borrowed: &[
+        (
+            "reference/library.md",
+            ".claude/skills/openscript/reference/library.md",
+        ),
+        (
+            "reference/pitfalls.md",
+            ".claude/skills/openscript/reference/pitfalls.md",
+        ),
+        (
+            "reference/strategies.md",
+            ".claude/skills/openscript/reference/strategies.md",
+        ),
+    ],
+};
+
 /// Every shipped skill folder.
-pub const SHIPPED: &[EmbeddedFolder] = &[OPENSCRIPT, FLOW_BUILDER];
+pub const SHIPPED: &[EmbeddedFolder] = &[OPENSCRIPT, FLOW_BUILDER, BACKTESTING];

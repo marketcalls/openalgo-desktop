@@ -2,6 +2,7 @@
 //! `chat_bridge.Reading`).
 
 use super::files::Files;
+use crate::agent::backtest::card;
 use crate::agent::contract::frames::{CardQuestion, DoneReason, Frame};
 use crate::agent::contract::viz::DATA_VIEW_KIND;
 use crate::agent::data::text::of_view;
@@ -32,8 +33,10 @@ pub(super) struct Reading {
     step_since_text: bool,
     questions: Vec<String>,
     settings: Vec<String>,
-    /// The views of what it read, as text.
+    /// The views of what it read and the backtests it ran, as text.
     views: Vec<String>,
+    /// Where the trader opens the app, for a backtest's own page.
+    address: String,
     /// What a connector made for it, which goes as files.
     files: Files,
     drawn: bool,
@@ -65,6 +68,14 @@ fn question_lines(questions: &[CardQuestion]) -> String {
 }
 
 impl Reading {
+    /// An answer nothing is known of yet, in the app at `address`.
+    pub(super) fn of_app_at(address: String) -> Self {
+        Self {
+            address,
+            ..Self::default()
+        }
+    }
+
     /// Read on; what goes to the app now.
     pub(super) fn take(&mut self, chunk: &Bytes) -> Vec<Said> {
         frames_in(chunk)
@@ -93,6 +104,9 @@ impl Reading {
             Frame::Viz {
                 kind, spec, title, ..
             } if kind == DATA_VIEW_KIND => self.views.push(of_view(&spec, &title)),
+            Frame::Viz { kind, spec, .. } if kind == card::KIND => {
+                self.views.push(card::chat_line(&spec, &self.address));
+            }
             Frame::Viz { kind, .. } => self.drawn |= kind != SIGN_IN_CARD,
             Frame::Ui { .. } => self.drawn = true,
             Frame::Media { items, .. } => self.files.add(&items),

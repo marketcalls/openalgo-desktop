@@ -24,7 +24,6 @@ const JOB: BacktestJob = {
   capital: 100_000,
   size: null,
   facts: null,
-  charges: null,
 }
 
 /** The app's four routes, and what was asked of them. */

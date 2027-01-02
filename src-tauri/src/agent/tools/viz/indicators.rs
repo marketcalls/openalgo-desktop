@@ -255,7 +255,7 @@ fn close_indicator_ids(identifier: &str, known: &BTreeSet<String>) -> Vec<String
 /// Python's `difflib.get_close_matches`: the `n` candidates whose
 /// `SequenceMatcher` ratio against `word` is at least `cutoff`, best first,
 /// ties by the candidate in reverse order (`heapq.nlargest` on tuples).
-fn get_close_matches<'a>(
+pub(crate) fn get_close_matches<'a>(
     word: &str,
     candidates: &[&'a str],
     n: usize,

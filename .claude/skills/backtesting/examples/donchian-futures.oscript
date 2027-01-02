@@ -1,0 +1,38 @@
+version 1
+
+// DONCHIAN BREAKOUT, LONG AND SHORT, IN A FIXED NUMBER OF UNITS: a close above the
+// 20 day high buys, one below the 20 day low sells short, and the opposite side of
+// the 10 day channel takes it out. For a future, which can be held short overnight.
+//
+// "Size" is filled from the size asked for. It counts UNITS: one lot of 65 is 65.
+// A strategy counted in lots (qtyType = "lots") is refused when it closes, because
+// the engine closes the lots a second time over.
+
+tradeFrom = input(0, "Trade from")
+money = input(1000000, "Capital", min = 1)
+units = input(65, "Size", min = 1)
+entryLen = input(20, "Entry channel", min = 2, max = 500)
+exitLen = input(10, "Exit channel", min = 2, max = 500)
+
+strategy("Donchian breakout", overlay = true, capital = money, qtyType = "units", product = "overnight")
+
+// A channel answers three values: its high, its middle and its low.
+channel = donchian(entryLen)
+upper = channel[0]
+lower = channel[2]
+exits = donchian(exitLen)
+exitUpper = exits[0]
+exitLower = exits[2]
+plot(upper, "Upper", aqua)
+plot(lower, "Lower", orange)
+
+// `[1]` is the channel BEFORE this bar: today's high is already in today's.
+if pos.isLong and close < exitLower[1]
+    close(tag = "Up")
+if pos.isShort and close > exitUpper[1]
+    close(tag = "Down")
+
+if time >= tradeFrom and pos.isFlat and close > upper[1]
+    buy(qty = units, tag = "Up")
+if time >= tradeFrom and pos.isFlat and close < lower[1]
+    sell(qty = units, tag = "Down")

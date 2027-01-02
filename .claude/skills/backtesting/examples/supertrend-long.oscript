@@ -1,0 +1,35 @@
+version 1
+
+// SUPERTREND, LONG ONLY: in while Supertrend (10, 3) says uptrend, out when it
+// turns. 95 percent of the starting capital in each trade.
+//
+// "Trade from" and "Capital" are filled by OpenAlgo when it runs the backtest:
+// the first day asked for, and the capital asked for. The bars before that day
+// only ready the indicator, so no order may be sent on them.
+
+tradeFrom = input(0, "Trade from")
+money = input(1000000, "Capital", min = 1)
+share = input(95, "Percent of capital in a trade", min = 1, max = 100)
+factor = input(3.0, "Factor", min = 0.1, max = 20)
+atrLen = input(10, "ATR length", min = 1, max = 200)
+
+strategy("Supertrend long", overlay = true, capital = money, qtyType = "units", product = "overnight")
+
+// It answers two values, the line and the direction, read by their place.
+trend = supertrend(factor, atrLen)
+line = trend[0]
+direction = trend[1]
+plot(line, "Supertrend", aqua, width = 2)
+
+// A direction of -1 is an uptrend and 1 a downtrend.
+uptrend = direction < 0
+
+// Whole shares for a share of the STARTING capital. A strategy cannot read what
+// it has earned so far, so the amount does not grow with the profit.
+units = floor(money * share / 100 / close)
+
+if pos.isLong and not uptrend
+    close(tag = "Trend")
+
+if time >= tradeFrom and pos.isFlat and uptrend and units > 0
+    buy(qty = units, tag = "Trend")

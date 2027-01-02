@@ -582,7 +582,7 @@ impl AuthService {
                 crate::agent::apps::store::forget_all(conn)?;
                 Ok(())
             })?;
-        state.agent.apps().forget_all(state);
+        state.agent.forget_pages_and_backtests(state);
         // No copy of the old keys and what they protected may outlive them
         // in the data folder's update backups (REL-02 security review).
         crate::db::upgrade::purge_backups(&state.data_dir, "Fresh start");
@@ -799,7 +799,7 @@ impl AuthService {
         // update backups (REL-02 security review).
         crate::db::upgrade::purge_backups(&state.data_dir, "Account reset");
         state.agent.media().forget_all(state);
-        state.agent.apps().forget_all(state);
+        state.agent.forget_pages_and_backtests(state);
         // The stored broker sessions are gone, so nothing is left to revoke.
         crate::services::broker_auth_service::BrokerAuthService::clear_pending_revoke(state);
         // The account and its keys are gone: the keys are locked, every

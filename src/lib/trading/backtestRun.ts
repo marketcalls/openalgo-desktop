@@ -148,7 +148,7 @@ export interface ProgramRequest
       BacktestRequest,
       'inputs' | 'symbol' | 'exchange' | 'interval' | 'startDate' | 'endDate'
     >,
-    Pick<BacktestMessage, 'range' | 'costs' | 'print'> {}
+    Pick<BacktestMessage, 'range' | 'print'> {}
 
 /** Desktop: the bars of one series, as a run asks for them. */
 export interface HistoryQuery {
@@ -516,7 +516,6 @@ export async function runProgram(
     instrument,
     ...(served.length > 0 ? { served } : {}),
     ...(request.range === undefined ? {} : { range: request.range }),
-    ...(request.costs === undefined ? {} : { costs: request.costs }),
     ...(request.print === undefined ? {} : { print: request.print }),
   })
   if (folded === null) return refused('This run was stopped.')

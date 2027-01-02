@@ -22,6 +22,8 @@
 //!   wrappers.
 //! - `conversations/`: conversations, messages, the runs' own history and
 //!   paused runs (migration `097_agent_core`).
+//! - `backtest/`: a strategy the model wrote in OpenScript, run on the chart's
+//!   own engine: its charges, figures and card, and the runs that are kept.
 //! - `bots/`: the trader's bots and the built-in one: what each answers with
 //!   and may use, and its history (migration `127_agent_bots`); what it
 //!   keeps of the chats: memory, learned skills, noticing and its journal.
@@ -89,6 +91,7 @@
 pub mod also_send;
 pub mod apps;
 pub mod attachments;
+pub mod backtest;
 pub mod bots;
 pub mod catalog;
 pub mod chart_catalogue;
@@ -186,6 +189,8 @@ pub struct AgentModule {
     media: media::Media,
     /// The pages of connectors in the chats.
     apps: apps::Apps,
+    /// The backtests that are kept.
+    backtests: backtest::store::Runs,
     /// The month the spend limit's warning was last given in.
     spend_warned: usage::spend_cap::Warned,
     /// The previous closes the charts are coloured against.
@@ -230,6 +235,7 @@ impl AgentModule {
             transfers: transfer::service::Turns::default(),
             media: media::Media::default(),
             apps: apps::Apps::default(),
+            backtests: Default::default(),
             spend_warned: usage::spend_cap::Warned::default(),
             previous_closes: Default::default(),
             told_of_bots: Default::default(),
@@ -438,6 +444,18 @@ impl AgentModule {
     /// The pages of connectors in the chats.
     pub fn apps(&self) -> &apps::Apps {
         &self.apps
+    }
+
+    /// The backtests that are kept.
+    pub fn backtests(&self) -> &backtest::store::Runs {
+        &self.backtests
+    }
+
+    /// The files of connectors' pages and of backtests: what an account reset and
+    /// a fresh start both remove.
+    pub fn forget_pages_and_backtests(&self, app: &AppState) {
+        self.apps.forget_all(app);
+        self.backtests.forget_all(&app.data_dir);
     }
 
     /// The ChatGPT plan's sign-in (none until the ChatGPT part installs it).
