@@ -6,7 +6,7 @@
 //! set / not set, and there is nothing from the environment except the one
 //! development-port switch.
 
-use crate::agent::unattended::line::MAX_AI_TURNS;
+use crate::agent::unattended::line::{Lane, MAX_AI_TURNS, MAX_SCRIPTS};
 use crate::db::sqlite::monitor::{self as store, ErrorEntry};
 use crate::error::Result;
 use crate::services::error_log::fingerprint;
@@ -267,13 +267,14 @@ fn listeners(ctx: &AppState) -> Vec<Value> {
 }
 
 /// The runs the Agent starts itself, working and waiting, in the web's shape
-/// (`run_queue.status`); there are no engines and no code runs to count here.
+/// (`run_queue.status`); there are no engines to count here.
 fn agent_background_runs(ctx: &AppState) -> Value {
-    let counts = ctx.agent.unattended().line().counts();
+    let line = ctx.agent.unattended().line();
+    let (ai, code) = (line.counts(Lane::Ai), line.counts(Lane::Script));
     json!({
-        "running": {"ai": counts.working},
-        "queued": {"ai": counts.waiting},
-        "caps": {"ai": MAX_AI_TURNS},
+        "running": {"ai": ai.working, "code": code.working},
+        "queued": {"ai": ai.waiting, "code": code.waiting},
+        "caps": {"ai": MAX_AI_TURNS, "code": MAX_SCRIPTS},
     })
 }
 
@@ -613,10 +614,11 @@ fn section_lines(l: &mut Vec<String>, payload: &Value, md: bool) {
         }
         if *key == "runtime" {
             let runs = &payload["runtime"]["agent_background_runs"];
-            let counted = format!(
-                "{} working, {} waiting",
-                runs["running"]["ai"], runs["queued"]["ai"]
-            );
+            let all = |what: &str| {
+                let of = |kind: &str| runs[what][kind].as_u64().unwrap_or_default();
+                of("ai") + of("code")
+            };
+            let counted = format!("{} working, {} waiting", all("running"), all("queued"));
             l.push(kv(md, "Agent background runs", &json!(counted)));
             if let Some(ls) = payload["runtime"]["listeners"].as_array() {
                 for x in ls {

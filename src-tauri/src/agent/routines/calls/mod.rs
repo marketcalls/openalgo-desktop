@@ -17,11 +17,11 @@
 #[cfg(test)]
 mod tests;
 
-use super::running::{self, Begun, Claimed};
+use super::running::{self, Begun, Claim, Claimed, Taken};
 use super::store::calls::{self as rows, NewCall, WaitingRun};
 use super::store::runs::{self, NewRun, Source as By, Status};
 use super::store::{self, chats, Routine};
-use super::{limits, openings, switches};
+use super::{limits, openings, switches, told};
 use crate::agent::events;
 use crate::agent::inbox::{self, After};
 use crate::agent::tools::account::bot_reads_account;
@@ -104,10 +104,14 @@ pub fn admit(
     Ok((Admitted::Skipped { why, limited }, told))
 }
 
-/// The trader is told of the daily limit once a day, and of nothing else.
+/// The trader is told of the daily limit once a day, of code they have not
+/// approved until it runs, and of nothing else.
 fn told_of(tx: &Connection, routine: &Routine, why: &str, now: DateTime<Utc>) -> Result<After> {
     if why == limits::reason(routine.fields.ai_runs_per_day) {
         return limits::tell_once(tx, routine, now);
+    }
+    if why == running::UNREAD {
+        return told::code_is_unread(tx, routine, now);
     }
     Ok(After::default())
 }
@@ -154,6 +158,8 @@ fn over(
             Some(SWITCHED_OFF.into())
         } else if now - run.at > longest {
             Some(TOO_LATE.into())
+        } else if !routine.script_is_approved() {
+            Some(running::UNREAD.into())
         } else if limits::used_today(conn, routine.id, now)? >= limit {
             Some(limits::reason(limit))
         } else {
@@ -181,6 +187,7 @@ fn find(conn: &Connection, user: &str, now: DateTime<Utc>) -> Result<(Vec<Work>,
         }
         work.push(Work {
             key: key(run.id),
+            lane: routine.fields.kind().lane(),
             due: run.at,
             held: runs::is_running_beside(&tx, run.routine, run.id)?,
             newer_due_replaces: false,
@@ -200,8 +207,9 @@ pub(super) fn pass_by(tx: &Connection, run: i64, why: &str, now: DateTime<Utc>) 
     Ok(passed)
 }
 
-/// Give a waiting run its turn, in the caller's transaction, with a chat of
-/// its own; none when it is not to start, or not yet.
+/// Give a waiting run its turn, in the caller's transaction, one that asks the
+/// bot with a chat of its own; none when it is not to start, or not yet. A
+/// script is told nothing of what came: it reads bars alone.
 ///
 /// SECURITY: an event tells of an order or a position, which is the account's
 /// to tell, so a bot whose account tools are off hears only that it happened.
@@ -211,7 +219,7 @@ fn take(
     user: &str,
     run: i64,
     now: DateTime<Utc>,
-) -> Result<Option<Claimed>> {
+) -> Result<Option<Claim>> {
     let Some(run) = rows::waiting(tx, user, run)?.pop() else {
         return Ok(None);
     };
@@ -223,10 +231,20 @@ fn take(
     if !may || !rows::take(tx, run.id)? {
         return Ok(None);
     }
+    let taken = Taken {
+        run: run.id,
+        routine: routine.id,
+        user: user.to_string(),
+        source: run.source,
+        at: run.at,
+    };
+    if let Some(look) = Claim::of_a_look(tx, &routine, taken)? {
+        return Ok(Some(look));
+    }
     let chat = chats::open_for_run(tx, &routine, run.at, now)?;
     runs::answers_in(tx, run.id, chat)?;
     let tells = run.source != By::Event || bot_reads_account(app, tx, routine.owner.bot, user);
-    Ok(Some(Claimed {
+    Ok(Some(Claim::Asks(Box::new(Claimed {
         run: run.id,
         chat,
         source: run.source,
@@ -239,7 +257,7 @@ fn take(
         carries_outside: tells,
         keeps: None,
         routine,
-    }))
+    }))))
 }
 
 /// One run that waits for its turn.
@@ -261,7 +279,7 @@ impl Job for Turn {
         });
         match taken.await {
             Ok(Some(claimed)) => {
-                matches!(running::start(app, claimed, slot).await, Begun::Started(_))
+                matches!(claimed.begin(app, slot).await, Begun::Started(_))
             }
             Ok(None) => false,
             Err(e) => {

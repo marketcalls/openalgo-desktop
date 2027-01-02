@@ -10,7 +10,8 @@
 //!   automation is still as that change left it. Any other change forgets
 //!   it, and it never brings back what the clock has used since. Nor does
 //!   it turn trading on its own back on ([`super::alone`]): that takes its
-//!   switch, and the dialog that says what it does.
+//!   switch, and the dialog that says what it does. A change of a script has
+//!   no undo: what runs is what the trader read last ([`super::script`]).
 
 use super::store::{self, reports, runs, Fields, Routine, Undo};
 use crate::error::Result;
@@ -30,6 +31,7 @@ fn differing(a: &Fields, b: &Fields) -> Vec<String> {
     let differ = [
         ("ai_runs_per_day", a.ai_runs_per_day != b.ai_runs_per_day),
         ("check_spec", a.check != b.check),
+        ("code", a.script != b.script),
         ("enabled", a.enabled != b.enabled),
         ("event", a.event != b.event),
         ("name", a.name != b.name),
@@ -58,6 +60,7 @@ pub fn apply(
     if stored.fields.options.to != fields.options.to {
         reports::sends_elsewhere(tx, stored.id)?;
     }
+    let undoable = undoable && stored.fields.script == fields.script;
     let rescheduled = stored.fields.schedule != fields.schedule;
     let turned_on = fields.enabled && !stored.fields.enabled;
     let runs_left = match stored.runs_left {

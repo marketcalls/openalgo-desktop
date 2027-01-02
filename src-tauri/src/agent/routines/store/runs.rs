@@ -30,7 +30,8 @@ pub enum Status {
     Starting,
     /// It answered, or does.
     Started,
-    /// It read the page it watches, and asked nobody ([`super::pages`]).
+    /// It ran its script, or looked at what it watches, and asked nobody
+    /// ([`super::pages`], [`super::scripts`]).
     Ran,
     /// It could not start.
     Failed,
@@ -124,6 +125,9 @@ pub struct Run {
     pub sent: Option<Value>,
     /// The orders it placed with nobody asked.
     pub orders: Vec<OrderCall>,
+    /// What its script found, and how long it took.
+    pub output: Option<String>,
+    pub duration_ms: Option<i64>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
@@ -135,7 +139,8 @@ impl Run {
         self.status == Status::Waiting.as_str()
     }
 
-    /// The web's `routine_run_to_dict`, without what only its code runs have.
+    /// The web's `routine_run_to_dict`. A script here has no errors beside the
+    /// reason its run failed with, which is the outcome.
     pub fn to_json(&self) -> Value {
         json!({
             "id": self.id,
@@ -150,9 +155,9 @@ impl Run {
             "first_for": shown(self.first_for),
             "started_at": shown(self.started_at),
             "ai": self.ai,
-            "output": null,
+            "output": self.output,
             "errors": null,
-            "duration_ms": null,
+            "duration_ms": self.duration_ms,
             "orders": self.orders.iter().map(OrderCall::to_json).collect::<Vec<_>>(),
             "report": self.report,
             "report_to": self.report_to,
@@ -182,6 +187,8 @@ impl Run {
             sent: read_json(r, 15)?,
             ai: r.get(16)?,
             orders: read_json(r, 17)?.unwrap_or_default(),
+            output: r.get(18)?,
+            duration_ms: r.get(19)?,
         })
     }
 }
@@ -192,7 +199,7 @@ macro_rules! runs {
         concat!(
             "SELECT id, routine_id, scheduled_for, source, status, outcome, times, first_for, \
              conversation_id, run_id, report, report_to, started_at, finished_at, created_at, \
-             sent, ai, orders FROM ag_routine_run WHERE ",
+             sent, ai, orders, output, duration_ms FROM ag_routine_run WHERE ",
             $which
         )
     };

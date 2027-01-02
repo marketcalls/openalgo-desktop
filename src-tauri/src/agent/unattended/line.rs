@@ -1,11 +1,11 @@
-//! Where the answers OpenAlgo starts itself wait for each other (the web's
-//! `services/agent/run_queue.py`, its lane for answers; the desktop has no
-//! code runs and no engines).
+//! Where what OpenAlgo starts itself waits for each other (the web's
+//! `services/agent/run_queue.py`, without its lane for engines).
 //!
 //! At most [`MAX_AI_TURNS`] answer at once and two starts are
 //! [`START_SPACING`] apart, so twenty times at 9:20 neither stop the
 //! trader's own chats nor ask a provider twenty questions in one second. The
-//! earliest due goes first. What has waited [`MAX_WAIT`] is skipped and says
+//! scripts of automations have places of their own ([`Lane`]): none waits
+//! behind an answer, and no answer behind one. The earliest due goes first. What has waited [`MAX_WAIT`] is skipped and says
 //! so: an answer about 9:20 that comes at 9:45 misleads.
 //!
 //! The line keeps no work of its own. Every look of the clock offers it all
@@ -28,7 +28,10 @@ use tokio::sync::Notify;
 /// Answers OpenAlgo started that may run at once.
 pub const MAX_AI_TURNS: usize = 2;
 
-/// Between two starts.
+/// Scripts of automations that may run at once.
+pub const MAX_SCRIPTS: usize = 2;
+
+/// Between the starts of two answers. A script asks no model.
 pub const START_SPACING: Duration = Duration::from_secs(3);
 
 /// The longest a piece of work waits for its turn.
@@ -51,6 +54,39 @@ pub const CHAT_NOT_FREE: &str =
 /// Why an earlier time did not start once the next one of the same work had
 /// come.
 pub const PASSED_BY: &str = "Skipped: its next time came while it waited behind other runs.";
+
+/// Whose places a piece of work takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    /// An answer of a bot.
+    Ai,
+    /// The script of an automation, which asks no bot.
+    Script,
+}
+
+impl Lane {
+    fn places(self) -> usize {
+        match self {
+            Lane::Ai => MAX_AI_TURNS,
+            Lane::Script => MAX_SCRIPTS,
+        }
+    }
+
+    fn spacing(self) -> Duration {
+        match self {
+            Lane::Ai => START_SPACING,
+            Lane::Script => Duration::ZERO,
+        }
+    }
+
+    /// What is under way in it, for a sentence.
+    fn busy(self) -> &'static str {
+        match self {
+            Lane::Ai => "background runs are already answering",
+            Lane::Script => "automations are already running their code",
+        }
+    }
+}
 
 /// Names one piece of work: its source, and the row there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -77,6 +113,7 @@ pub trait Job: Send + Sync {
 #[derive(Clone)]
 pub struct Work {
     pub key: Key,
+    pub lane: Lane,
     pub due: DateTime<Utc>,
     /// Its turn is kept, and the next in line may go ahead of it: its own
     /// chat answers, say. Its wait counts on.
@@ -92,6 +129,7 @@ pub struct Work {
 #[derive(Debug, Clone, Copy)]
 struct Waiting {
     key: Key,
+    lane: Lane,
     due: DateTime<Utc>,
     since: DateTime<Utc>,
     /// Its last start came to nothing: not before then.
@@ -106,6 +144,7 @@ impl Waiting {
     fn new(work: &Work, now: DateTime<Utc>) -> Self {
         Self {
             key: work.key,
+            lane: work.lane,
             due: work.due,
             since: now,
             again: None,
@@ -124,33 +163,52 @@ impl Waiting {
     }
 }
 
+/// What is under way in one lane.
 #[derive(Debug, Default)]
-struct Inner {
+struct Places {
     /// Slots in use.
     open: usize,
     last_start: Option<DateTime<Utc>>,
-    /// As it was last offered: in the order it starts.
-    waiting: Vec<Waiting>,
-    /// The log has been told that the line is at its limit.
+    /// The log has been told that the lane is at its limit.
     told_full: bool,
 }
 
+#[derive(Debug, Default)]
+struct Inner {
+    answers: Places,
+    scripts: Places,
+    /// As it was last offered: in the order it starts.
+    waiting: Vec<Waiting>,
+}
+
 impl Inner {
-    /// How long until the next start may come. A clock that was set back
-    /// lets it come at once.
-    fn spacing(&self, now: DateTime<Utc>) -> Duration {
-        let since = self.last_start.map(|last| (now - last).to_std());
+    fn of(&mut self, lane: Lane) -> &mut Places {
+        match lane {
+            Lane::Ai => &mut self.answers,
+            Lane::Script => &mut self.scripts,
+        }
+    }
+
+    fn is_full(&mut self, lane: Lane) -> bool {
+        self.of(lane).open >= lane.places()
+    }
+
+    /// How long until the next start in a lane may come. A clock that was set
+    /// back lets it come at once.
+    fn spacing(&mut self, lane: Lane, now: DateTime<Utc>) -> Duration {
+        let since = self.of(lane).last_start.map(|last| (now - last).to_std());
         match since {
-            Some(Ok(passed)) => START_SPACING.saturating_sub(passed),
+            Some(Ok(passed)) => lane.spacing().saturating_sub(passed),
             _ => Duration::ZERO,
         }
     }
 }
 
-/// One of the places for answers OpenAlgo starts. Given back when it is
-/// dropped, which wakes the clock if something waits.
+/// One of the places for what OpenAlgo starts. Given back when it is dropped,
+/// which wakes the clock if something waits.
 #[derive(Debug)]
 pub struct Slot {
+    lane: Lane,
     inner: Arc<Mutex<Inner>>,
     bell: Arc<Notify>,
 }
@@ -159,7 +217,8 @@ impl Drop for Slot {
     fn drop(&mut self) {
         let waits = {
             let mut inner = self.inner.lock();
-            inner.open = inner.open.saturating_sub(1);
+            let places = inner.of(self.lane);
+            places.open = places.open.saturating_sub(1);
             // What is tried again later has no use for the place: a start
             // that came to nothing wakes the clock for nobody but the others.
             inner.waiting.iter().any(|w| w.again.is_none())
@@ -170,8 +229,7 @@ impl Drop for Slot {
     }
 }
 
-/// The runs OpenAlgo starts itself, for the system page (the web's
-/// `run_queue.status`).
+/// The runs of one lane, for the system page (the web's `run_queue.status`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Counts {
     pub working: usize,
@@ -222,7 +280,7 @@ impl Line {
                 Step::Skip(why) => work.job.skip(app, work.due, why).await,
                 Step::Start(slot) => {
                     if work.job.start(app, slot).await {
-                        self.started(work.key, now);
+                        self.started(&work, now);
                     }
                 }
             }
@@ -279,34 +337,33 @@ impl Line {
         if work.held || !waits.may_start(now) {
             return Step::Wait;
         }
-        if inner.open >= MAX_AI_TURNS {
-            if !std::mem::replace(&mut inner.told_full, true) {
-                tracing::info!(
-                    "{} answers OpenAlgo started are being written: the next ones wait",
-                    MAX_AI_TURNS
-                );
+        let lane = work.lane;
+        if inner.is_full(lane) {
+            if !std::mem::replace(&mut inner.of(lane).told_full, true) {
+                tracing::info!("{} {}: the next ones wait", lane.places(), lane.busy());
             }
             return Step::Wait;
         }
-        inner.told_full = false;
-        if !inner.spacing(now).is_zero() {
+        inner.of(lane).told_full = false;
+        if !inner.spacing(lane, now).is_zero() {
             return Step::Wait;
         }
         inner.waiting[at].again = Some(now + TRY_AGAIN);
         inner.waiting[at].tried = true;
-        inner.open += 1;
-        Step::Start(self.slot())
+        inner.of(lane).open += 1;
+        Step::Start(self.slot(lane))
     }
 
-    /// It answers, and waits no more.
-    fn started(&self, key: Key, now: DateTime<Utc>) {
+    /// It runs, and waits no more.
+    fn started(&self, work: &Work, now: DateTime<Utc>) {
         let mut inner = self.inner.lock();
-        inner.waiting.retain(|w| w.key != key);
-        inner.last_start = Some(now);
+        inner.waiting.retain(|w| w.key != work.key);
+        inner.of(work.lane).last_start = Some(now);
     }
 
-    fn slot(&self) -> Slot {
+    fn slot(&self, lane: Lane) -> Slot {
         Slot {
+            lane,
             inner: self.inner.clone(),
             bell: self.bell.clone(),
         }
@@ -314,40 +371,49 @@ impl Line {
 
     /// A slot for a run the trader asks for now: ahead of the line, and not
     /// past the limit; the sentence says so then.
-    pub fn claim(&self, now: DateTime<Utc>) -> Result<Slot, String> {
+    pub fn claim(&self, lane: Lane, now: DateTime<Utc>) -> Result<Slot, String> {
         let mut inner = self.inner.lock();
-        if inner.open >= MAX_AI_TURNS {
+        if inner.is_full(lane) {
             return Err(format!(
-                "{} background runs are already answering. Run it again when one finishes.",
-                MAX_AI_TURNS
+                "{} {}. Run it again when one finishes.",
+                lane.places(),
+                lane.busy()
             ));
         }
-        inner.open += 1;
-        inner.last_start = Some(now);
-        Ok(self.slot())
+        let places = inner.of(lane);
+        places.open += 1;
+        places.last_start = Some(now);
+        Ok(self.slot(lane))
     }
 
-    /// How many answer now, and how many wait for their turn. Work whose own
+    /// How many run now, and how many wait for their turn. Work whose own
     /// chat has no room for it waits for that, not for its turn.
-    pub fn counts(&self) -> Counts {
-        let inner = self.inner.lock();
+    pub fn counts(&self, lane: Lane) -> Counts {
+        let mut inner = self.inner.lock();
+        let waiting = inner.waiting.iter().filter(|w| w.lane == lane && !w.held);
         Counts {
-            working: inner.open,
-            waiting: inner.waiting.iter().filter(|w| !w.held).count(),
+            waiting: waiting.count(),
+            working: inner.of(lane).open,
         }
     }
 
-    /// How many wait ahead of a piece of work; none when it does not wait.
+    /// How many wait ahead of a piece of work for the same places; none when
+    /// it does not wait.
     pub fn ahead_of(&self, key: Key) -> Option<usize> {
-        self.inner.lock().waiting.iter().position(|w| w.key == key)
+        let inner = self.inner.lock();
+        let at = inner.waiting.iter().position(|w| w.key == key)?;
+        let lane = inner.waiting[at].lane;
+        let ahead = inner.waiting[..at].iter().filter(|w| w.lane == lane);
+        Some(ahead.count())
     }
 
     /// How long the clock may sleep: `longest`, or less when what waits
     /// waits only for the spacing. A slot that is given back wakes it.
     pub fn next_look(&self, now: DateTime<Utc>, longest: Duration) -> Duration {
-        let inner = self.inner.lock();
-        let spaced = !inner.waiting.is_empty() && inner.open < MAX_AI_TURNS;
-        match inner.spacing(now) {
+        let mut inner = self.inner.lock();
+        let waits = inner.waiting.iter().any(|w| w.lane == Lane::Ai);
+        let spaced = waits && !inner.is_full(Lane::Ai);
+        match inner.spacing(Lane::Ai, now) {
             left if spaced && !left.is_zero() => left.min(longest),
             _ => longest,
         }

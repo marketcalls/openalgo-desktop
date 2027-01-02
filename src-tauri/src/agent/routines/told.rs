@@ -56,6 +56,16 @@ pub fn at_its_limit(tx: &Connection, routine: &Routine, now: DateTime<Utc>) -> R
     open_once(tx, &item(routine, "limit", &text), now)
 }
 
+/// A time of it went by because the trader has not approved its code: one item
+/// until it runs again.
+pub fn code_is_unread(tx: &Connection, routine: &Routine, now: DateTime<Utc>) -> Result<After> {
+    open_once(
+        tx,
+        &item(routine, "code", super::checks::READ_ITS_CODE),
+        now,
+    )
+}
+
 /// A run of it started: what could not run before is settled.
 pub fn runs_again(tx: &Connection, routine: i64, now: DateTime<Utc>) -> Result<After> {
     let failures = Which::of_routine(routine, Some(Kind::Failed));

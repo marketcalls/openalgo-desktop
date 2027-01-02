@@ -89,7 +89,11 @@ impl Bench {
     }
 
     fn takes(&self, run: i64, now: DateTime<Utc>) -> Option<Claimed> {
-        take(&self.t.ctx, &self.conn(), USER, run, now).unwrap()
+        let taken = take(&self.t.ctx, &self.conn(), USER, run, now).unwrap();
+        taken.map(|claim| match claim {
+            Claim::Asks(run) => *run,
+            _ => panic!("it asks the bot at once"),
+        })
     }
 
     /// Its turn comes and its answer ends at once.
@@ -342,4 +346,28 @@ async fn another_traders_runs_are_not_found() {
     assert!(find(&conn, "another", at(10, 1)).unwrap().0.is_empty());
     let taken = take(&b.t.ctx, &conn, "another", run, at(10, 1));
     assert!(taken.unwrap().is_none());
+}
+
+/// An event starts code as it starts a bot, in the places of code, and the
+/// code is told nothing of the order.
+#[tokio::test]
+async fn an_event_starts_code() {
+    let b = bench(json!({
+        "kind": "code", "code": "plot(close)", "enabled": false,
+        "chart": {"symbol": "NIFTY", "exchange": "NSE_INDEX", "interval": "5m"},
+    }));
+    let sql = "UPDATE ag_routine SET enabled = 1 WHERE id = ?1";
+    b.conn().execute(sql, [b.routine]).unwrap();
+    let unread = b.accepted("a", at(10, 0));
+    assert!(b.finds(at(10, 0)).is_empty());
+    assert_eq!(b.row(unread).outcome.as_deref(), Some(running::UNREAD));
+    let script = b.routine().fields.script.unwrap();
+    store::scripts::approve(&b.conn(), b.routine, &script).unwrap();
+    let run = b.accepted("b", at(10, 1));
+    let (work, _) = find(&b.conn(), USER, at(10, 1)).unwrap();
+    assert_eq!(work.len(), 1);
+    assert_eq!(work[0].lane, crate::agent::unattended::line::Lane::Script);
+    let taken = take(&b.t.ctx, &b.conn(), USER, run, at(10, 1)).unwrap();
+    assert!(matches!(taken, Some(Claim::Runs(_))));
+    assert!(b.row(run).chat.is_none(), "nobody is asked");
 }

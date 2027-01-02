@@ -2,6 +2,7 @@
 //! the web's exporter gives it, so a file reads the same whichever OpenAlgo
 //! made it.
 
+use crate::agent::routines::script::Chart;
 use crate::agent::routines::triggers::WaitsFor;
 use crate::error::Result;
 use serde::Serialize;
@@ -81,7 +82,8 @@ pub struct SkillChange {
 }
 
 /// An automation. `may_trade` is the switch of one that places orders by
-/// itself, which never goes into a file; no code runs here.
+/// itself, which never goes into a file. `chart` is the desktop's: what its
+/// `code`, in OpenScript, runs on.
 #[derive(Serialize)]
 pub struct Automation {
     pub name: String,
@@ -91,7 +93,9 @@ pub struct Automation {
     pub event: Option<WaitsFor>,
     pub kind: &'static str,
     pub code: Option<String>,
-    pub check: Option<Page>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chart: Option<Chart>,
+    pub check: Option<Looks>,
     pub address_hidden: bool,
     pub time_limit: Option<i64>,
     pub ai_runs_per_day: i64,
@@ -100,12 +104,13 @@ pub struct Automation {
     pub may_trade: bool,
 }
 
-/// The page an automation watches.
+/// What an automation looks at first: a page, or what its code says.
 #[derive(Serialize)]
-pub struct Page {
+pub struct Looks {
     #[serde(rename = "type")]
     pub kind: &'static str,
-    pub url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 #[derive(Serialize)]

@@ -117,6 +117,38 @@ fn due(routine: &Routine, at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     )
 }
 
+/// What a run of an automation made of code says at the top of its chat, where
+/// no bot was asked (the web's words): `found` as text from outside.
+pub fn of_a_script(routine: &Routine, at: DateTime<Utc>, found: &str) -> Result<String> {
+    let name = &routine.fields.name;
+    let block = wrap_outside_event("code", found, &[("routine", Some(name))]);
+    let block = block.map_err(|e| AppError::Internal(format!("an opening names {:?}", e.0)))?;
+    Ok(format!(
+        "[Routine] {}, the run for {}. Its code ran.\n\n{}",
+        name,
+        ist_label(at),
+        block
+    ))
+}
+
+/// The opening of a run, due `at` and started `now`, whose script found
+/// something its bot is to look at.
+pub fn of_an_alert(
+    routine: &Routine,
+    (at, now): (DateTime<Utc>, DateTime<Utc>),
+    found: &str,
+) -> Result<String> {
+    let labels = [("routine", Some(routine.fields.name.as_str()))];
+    let block = wrap_outside_event("check", found, &labels);
+    let block = block.map_err(|e| AppError::Internal(format!("an opening names {:?}", e.0)))?;
+    Ok(format!(
+        "{}\n\n{}\n\n{}",
+        due(routine, at, now),
+        block,
+        RULES
+    ))
+}
+
 /// The opening of a run, due `at` and started `now`, whose page changed:
 /// `lines` of it since it was `read`, as text from outside.
 pub fn of_a_change(

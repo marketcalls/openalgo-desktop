@@ -12,7 +12,7 @@ use crate::agent::events;
 use crate::agent::inbox::store::{self as items, Kind, NewItem, SettledBy, Which};
 use crate::agent::inbox::words::{one_line, PREVIEW_CHARS};
 use crate::agent::inbox::{self, After};
-use crate::agent::unattended::line::{Job, Key, Slot, Work, DUE_AT_ONCE};
+use crate::agent::unattended::line::{Job, Key, Lane, Slot, Work, DUE_AT_ONCE};
 use crate::agent::unattended::{
     self, standing, Ended, Opening, Source, Standing, StartedFor, TurnEnd, TurnOrigin, TurnStart,
 };
@@ -126,6 +126,7 @@ impl Source for CheckBacks {
                 source: NAME,
                 row: row.id,
             },
+            lane: Lane::Ai,
             due: row.due_at,
             held: false,
             newer_due_replaces: false,

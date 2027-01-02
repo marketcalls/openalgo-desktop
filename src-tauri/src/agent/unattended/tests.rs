@@ -4,8 +4,8 @@
 
 use super::clock::{look, LOOK_EVERY};
 use super::line::{
-    Job, Key, Line, Slot, Work, CHAT_NOT_FREE, DUE_AT_ONCE, MAX_AI_TURNS, MAX_WAIT, PASSED_BY,
-    START_SPACING, TRY_AGAIN, WAITED_TOO_LONG,
+    Job, Key, Lane, Line, Slot, Work, CHAT_NOT_FREE, DUE_AT_ONCE, MAX_AI_TURNS, MAX_WAIT,
+    PASSED_BY, START_SPACING, TRY_AGAIN, WAITED_TOO_LONG,
 };
 use super::Source;
 use crate::agent::tools::testkit::friday_morning;
@@ -83,6 +83,7 @@ impl Bench {
     fn work(&self, row: i64, due: DateTime<Utc>) -> Work {
         Work {
             key: key(row),
+            lane: Lane::Ai,
             due,
             held: false,
             newer_due_replaces: false,
@@ -209,7 +210,10 @@ async fn what_waited_ten_minutes_is_skipped_and_says_so_once() {
 async fn a_newer_time_takes_the_place_of_the_one_that_waits() {
     for replaces in [true, false] {
         let b = bench();
-        let _held = [b.line.claim(ten()).unwrap(), b.line.claim(ten()).unwrap()];
+        let _held = [
+            b.line.claim(Lane::Ai, ten()).unwrap(),
+            b.line.claim(Lane::Ai, ten()).unwrap(),
+        ];
         let work = |due| Work {
             newer_due_replaces: replaces,
             ..b.work(1, due)
@@ -275,7 +279,11 @@ async fn the_system_page_counts_the_runs_that_work_and_wait() {
     let (runs, report) = shown();
     assert_eq!(
         runs,
-        serde_json::json!({"running": {"ai": 1}, "queued": {"ai": 2}, "caps": {"ai": 2}})
+        serde_json::json!({
+            "running": {"ai": 1, "code": 0},
+            "queued": {"ai": 2, "code": 0},
+            "caps": {"ai": 2, "code": 2}
+        })
     );
     assert!(report.contains("Agent background runs: 1 working, 2 waiting"));
     b.book.slots.lock().clear();
@@ -285,19 +293,67 @@ async fn the_system_page_counts_the_runs_that_work_and_wait() {
         .contains("Agent background runs: 0 working, 0 waiting"));
 }
 
+/// A script waits behind no answer, no answer behind a script, and two of
+/// them start in one second.
+#[tokio::test]
+async fn a_script_has_places_of_its_own() {
+    let b = bench();
+    let script = |row, due| Work {
+        lane: Lane::Script,
+        ..b.work(row, due)
+    };
+    let offer = |due, now| b.line.offer(&b.t.ctx, due, &[], now);
+    let answers = [
+        b.line.claim(Lane::Ai, ten()).unwrap(),
+        b.line.claim(Lane::Ai, ten()).unwrap(),
+    ];
+    let due = || {
+        vec![
+            b.work(1, ten()),
+            script(2, ten()),
+            script(3, ten()),
+            script(4, after(1)),
+        ]
+    };
+    offer(due(), after(1)).await;
+    assert_eq!(b.started(), [2, 3]);
+    assert_eq!(
+        (b.line.ahead_of(key(1)), b.line.ahead_of(key(4))),
+        (Some(0), Some(0))
+    );
+    let counts = |lane| {
+        let counts = b.line.counts(lane);
+        (counts.working, counts.waiting)
+    };
+    assert_eq!((counts(Lane::Ai), counts(Lane::Script)), ((2, 1), (2, 1)));
+    assert_eq!(
+        b.line.claim(Lane::Script, after(1)).unwrap_err(),
+        "2 automations are already running their code. Run it again when one finishes."
+    );
+    drop(answers);
+    let left = || vec![b.work(1, ten()), script(4, after(1))];
+    offer(left(), after(2)).await;
+    assert!(b.started() == [2, 3], "an answer two seconds after another");
+    offer(left(), after(4)).await;
+    assert_eq!(b.started(), [2, 3, 1]);
+    b.book.slots.lock().remove(0);
+    offer(vec![script(4, after(1))], after(5)).await;
+    assert_eq!(b.started(), [2, 3, 1, 4]);
+}
+
 /// "Run now" is the trader's: ahead of the line, and not past the limit.
 #[tokio::test]
 async fn a_run_the_trader_asks_for_goes_ahead_and_never_past_the_limit() {
     let b = bench();
-    let first = b.line.claim(ten()).unwrap();
+    let first = b.line.claim(Lane::Ai, ten()).unwrap();
     b.offer([1], after(1)).await;
     assert!(
         b.started().is_empty(),
         "a start the trader asked for counts"
     );
-    let second = b.line.claim(after(1)).unwrap();
+    let second = b.line.claim(Lane::Ai, after(1)).unwrap();
     assert_eq!(
-        b.line.claim(after(9)).unwrap_err(),
+        b.line.claim(Lane::Ai, after(9)).unwrap_err(),
         "2 background runs are already answering. Run it again when one finishes."
     );
     b.offer([1], after(9)).await;
@@ -316,7 +372,10 @@ async fn a_run_the_trader_asks_for_goes_ahead_and_never_past_the_limit() {
 #[tokio::test]
 async fn a_source_that_cannot_be_read_keeps_its_place_and_its_wait() {
     let b = bench();
-    let held = [b.line.claim(ten()).unwrap(), b.line.claim(ten()).unwrap()];
+    let held = [
+        b.line.claim(Lane::Ai, ten()).unwrap(),
+        b.line.claim(Lane::Ai, ten()).unwrap(),
+    ];
     b.offer([1, 2], ten()).await;
     assert_eq!(b.line.ahead_of(key(2)), Some(1));
     b.line.offer(&b.t.ctx, vec![], &[WORK], after(300)).await;

@@ -101,6 +101,22 @@ pub fn of_broken(
     held(tx, run, (Reading::Empty, drawn), now)
 }
 
+/// How a run of a script reports what it found, whole: no line of it asks the
+/// trader anything or keeps it quiet.
+pub fn of_a_script(
+    tx: &Connection,
+    run: (i64, &str),
+    found: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<Outgoing>> {
+    let reading = Reading::Report {
+        text: found.to_string(),
+        question: None,
+    };
+    let drawn: &[String] = &[];
+    held(tx, run, (reading, drawn), now)
+}
+
 /// Hold what a run of `user`'s reports until its chat is free.
 fn held(
     tx: &Connection,

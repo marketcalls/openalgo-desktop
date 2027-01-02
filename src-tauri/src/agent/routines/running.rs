@@ -23,10 +23,11 @@
 
 use super::alone::Alone;
 use super::pages::reading::Kept;
-use super::pages::Look;
+use super::pages::{self as watched, Check};
 use super::schedule::TradingDay;
+use super::script::run as scripts;
 use super::store::runs::{self, NewRun, OpenRun, Source as By, Status};
-use super::store::{self, calls, chats, orders, pages, Routine, Trigger};
+use super::store::{self, calls, chats, orders, pages, Fields, Routine, Trigger};
 use super::{limits, openings, reports, switches, told};
 use crate::agent::also_send::deliver::{deliver, Outgoing};
 use crate::agent::conversations::store::delete_in;
@@ -39,6 +40,7 @@ use crate::agent::unattended::{
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
 use crate::services::market_calendar_service::read_session_window;
+use crate::session::of_the_app;
 use crate::state::AppState;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
@@ -51,9 +53,9 @@ pub const LATE_LIMIT: Duration = Duration::hours(12);
 const FAILURES_BEFORE_SPACING: i64 = 3;
 const FIRST_SPACING: Duration = Duration::hours(1);
 const LATER_SPACING: Duration = Duration::hours(4);
-/// The longest an answer takes to begin; a run that has not by then never
-/// will.
-const BEGINS_WITHIN: Duration = Duration::minutes(5);
+/// The longest an answer takes to begin, after the longest a script may run
+/// ([`super::script`]); a run that has not by then never will.
+const BEGINS_WITHIN: Duration = Duration::minutes(7);
 
 pub const BUSY: &str = "Skipped: the run before it was still answering.";
 const INTERRUPTED: &str = "OpenAlgo stopped while starting this run.";
@@ -61,6 +63,8 @@ const BROKE_OFF: &str = "It broke off: OpenAlgo was closed while it answered.";
 const UNANSWERED: &str = "It waited for your approval, which was not given, so nothing was done.";
 const UNANSWERED_AFTER: &str =
     "It waited for your approval, which was not given, so nothing more was done after the orders it placed on its own.";
+pub(super) const UNREAD: &str =
+    "Skipped: you have not approved its code. Open it on the Automations page, read the code and approve it.";
 const CHAT_DELETED: &str = "Its chat was deleted before it ended.";
 const STOPPED: &str = "It was stopped.";
 
@@ -193,6 +197,8 @@ enum Why {
     Running,
     /// The daily limit is reached.
     Limit(i64),
+    /// The trader has not approved its script as it is now.
+    Unread,
     /// It waited too long on the line.
     Line(String),
 }
@@ -214,6 +220,7 @@ impl Why {
             ),
             Why::Running => BUSY.into(),
             Why::Limit(runs) => limits::reason(*runs),
+            Why::Unread => UNREAD.into(),
             Why::Line(why) => why.clone(),
         }
     }
@@ -246,6 +253,8 @@ fn fate(of: &Looked, now: DateTime<Utc>, trading_day: TradingDay<'_>) -> Fate {
         Fate::PassedBy(due, Why::Missed)
     } else if of.running {
         Fate::PassedBy(due, Why::Running)
+    } else if !routine.script_is_approved() {
+        Fate::PassedBy(due, Why::Unread)
     } else if of.used >= limit {
         Fate::PassedBy(due, Why::Limit(limit))
     } else {
@@ -265,6 +274,7 @@ fn find_due(ctx: &AppState, user: &str, now: DateTime<Utc>) -> Result<Found> {
             Fate::Nothing => {}
             Fate::Starts(due) => found.work.push(Work {
                 key: key(of.routine.id),
+                lane: of.routine.fields.kind().lane(),
                 due,
                 held: false,
                 newer_due_replaces: true,
@@ -304,6 +314,7 @@ fn still_passes(
     Ok(match why {
         Why::Missed | Why::Line(_) => true,
         Why::Running => runs::is_running(tx, routine.id)?,
+        Why::Unread => !routine.script_is_approved(),
         Why::Limit(limit) => {
             *limit == routine.fields.ai_runs_per_day
                 && limits::used_today(tx, routine.id, now)? >= *limit
@@ -347,6 +358,7 @@ fn pass_by(
     finish(&tx, &routine)?;
     let told = match why {
         Why::Limit(_) => limits::tell_once(&tx, &routine, now)?,
+        Why::Unread => told::code_is_unread(&tx, &routine, now)?,
         _ => After::default(),
     };
     tx.commit()?;
@@ -409,9 +421,76 @@ pub struct Claimed {
     pub(super) alone: Option<Alone>,
     /// Its message quotes somebody outside OpenAlgo.
     pub(super) carries_outside: bool,
-    /// What the page with this address says, where the message tells what
-    /// changed on it: kept once the answer has begun.
-    pub(super) keeps: Option<(String, Kept)>,
+    /// What its message tells of: kept once the answer has begun, so that
+    /// what could not start is found again.
+    pub(super) keeps: Option<Keeps>,
+}
+
+/// What the run after this one compares with.
+#[derive(Debug, Clone)]
+pub(super) enum Keeps {
+    /// What the page with this address says now.
+    Page(String, Kept),
+    /// The newest bar its script has looked at.
+    Bar(i64),
+}
+
+impl Keeps {
+    fn keep(&self, tx: &Connection, routine: i64) -> Result<()> {
+        match self {
+            Keeps::Page(url, page) => pages::keep(tx, routine, url, page),
+            Keeps::Bar(bar) => store::scripts::saw(tx, routine, *bar),
+        }
+    }
+}
+
+/// A run that looks at something first, and asks its bot after that or asks
+/// nobody. It has its row, and no chat yet.
+#[derive(Debug, Clone)]
+pub(super) struct Taken {
+    pub(super) run: i64,
+    pub(super) routine: i64,
+    pub(super) user: String,
+    pub(super) source: By,
+    /// The time it is for.
+    pub(super) at: DateTime<Utc>,
+}
+
+impl Taken {
+    /// The automation of this run as it is in this transaction, while the run
+    /// still goes on: it is to run, and looks at the `same` as before. Any
+    /// other run is given back.
+    pub(super) fn still(
+        &self,
+        app: &AppState,
+        tx: &Connection,
+        same: impl FnOnce(&Fields) -> bool,
+        now: DateTime<Utc>,
+    ) -> Result<Option<Routine>> {
+        let open = runs::get(tx, self.run)?;
+        if open.is_none_or(|run| run.status != Status::Starting.as_str()) {
+            return Ok(None);
+        }
+        let Some(routine) = store::get(tx, self.routine, &self.user)? else {
+            return Ok(None);
+        };
+        let here = of_the_app(app).is_some_and(|(_, user)| user == self.user);
+        let goes_on =
+            here && same(&routine.fields) && may_start(tx, &routine, self.source, self.at, now)?;
+        if !goes_on {
+            give_back(tx, self.run, self.source)?;
+        }
+        Ok(goes_on.then_some(routine))
+    }
+}
+
+/// Give back a run that could not start yet: its time is due again, and one
+/// that was called waits again.
+pub(super) fn give_back(tx: &Connection, run: i64, source: By) -> Result<()> {
+    match source {
+        By::Schedule | By::Manual => runs::give_back(tx, run),
+        By::Event | By::Webhook => calls::wait_again(tx, run),
+    }
 }
 
 /// What a run that has its row does first.
@@ -419,26 +498,61 @@ pub enum Claim {
     /// It asks the bot.
     Asks(Box<Claimed>),
     /// It reads the page it watches.
-    Reads(Look),
+    Reads(watched::Look),
+    /// It runs its script.
+    Runs(scripts::Look),
 }
 
 impl Claim {
-    /// Begin it in `slot`. A page is read beside the clock, which waits for
-    /// no provider; its run has begun then, and ends by itself.
-    pub async fn begin(self, app: &Arc<AppState>, slot: Slot) -> Begun {
-        let look = match self {
-            Claim::Asks(run) => return start(app, *run, slot).await,
-            Claim::Reads(look) => look,
+    /// What a run that looks at something first begins with, in the
+    /// transaction that wrote its row; none for one that asks its bot at once.
+    pub(super) fn of_a_look(
+        tx: &Connection,
+        routine: &Routine,
+        of: Taken,
+    ) -> Result<Option<Claim>> {
+        let run = of.run;
+        let claim = match (&routine.fields.check, &routine.fields.script) {
+            (Some(Check::Url { url }), _) => Claim::Reads(watched::Look {
+                url: url.clone(),
+                of,
+            }),
+            (_, Some(script)) => Claim::Runs(scripts::Look {
+                script: script.clone(),
+                of,
+            }),
+            _ => return Ok(None),
         };
-        let (row, ctx) = (look.run, app.clone());
-        app.spawn(async move { look.take(&ctx, slot).await });
+        pages::reads_first(tx, run)?;
+        Ok(Some(claim))
+    }
+
+    /// Begin it in `slot`. A page is read, and a script runs, beside the
+    /// clock, which waits for neither; its run has begun then, and ends by
+    /// itself.
+    pub async fn begin(self, app: &Arc<AppState>, slot: Slot) -> Begun {
+        let ctx = app.clone();
+        let row = match self {
+            Claim::Asks(run) => return start(app, *run, slot).await,
+            Claim::Reads(look) => {
+                let row = look.of.run;
+                app.spawn(async move { look.take(&ctx, slot).await });
+                row
+            }
+            Claim::Runs(look) => {
+                let row = look.of.run;
+                app.spawn(async move { look.take(&ctx, slot).await });
+                row
+            }
+        };
         events::routines_changed(app);
         Begun::Started(row)
     }
 }
 
 /// Whether a run for `at` may start, by the automation as it is in this
-/// transaction. What the trader starts is held back by their switches alone.
+/// transaction. What the trader starts is held back by their switches alone,
+/// and by a script they have not approved.
 pub(super) fn may_start(
     tx: &Connection,
     routine: &Routine,
@@ -450,7 +564,7 @@ pub(super) fn may_start(
         || (routine.fields.enabled
             && still_due(routine, at)
             && limits::used_today(tx, routine.id, now)? < routine.fields.ai_runs_per_day);
-    Ok(wanted && switches::may_run(tx, routine.owner.bot)?)
+    Ok(wanted && routine.script_is_approved() && switches::may_run(tx, routine.owner.bot)?)
 }
 
 /// Claim a run of an automation in the caller's transaction, one that asks
@@ -482,16 +596,15 @@ pub fn claim(
     let Some(run) = runs::claim(tx, &row, now)? else {
         return Ok(None);
     };
-    if let Some(check) = routine.fields.check.clone() {
-        pages::reads_first(tx, run)?;
-        return Ok(Some(Claim::Reads(Look {
-            run,
-            routine: id,
-            user: user.to_string(),
-            source,
-            at,
-            check,
-        })));
+    let taken = Taken {
+        run,
+        routine: id,
+        user: user.to_string(),
+        source,
+        at,
+    };
+    if let Some(look) = Claim::of_a_look(tx, &routine, taken)? {
+        return Ok(Some(look));
     }
     let chat = chats::open_for_run(tx, &routine, at, now)?;
     runs::answers_in(tx, run, chat)?;
@@ -576,16 +689,13 @@ pub(super) fn settle(
         TurnStart::Started { run_id } => {
             runs::started(&tx, run.run, run_id, now)?;
             calls::forget_said(&tx, run.run)?;
-            if let Some((url, page)) = &run.keeps {
-                pages::keep(&tx, id, url, page)?;
+            if let Some(keeps) = &run.keeps {
+                keeps.keep(&tx, id)?;
             }
             recovered(&tx, &run.routine, run.source, now)?
         }
         TurnStart::Busy => {
-            match run.source {
-                By::Schedule | By::Manual => runs::give_back(&tx, run.run)?,
-                By::Event | By::Webhook => calls::wait_again(&tx, run.run)?,
-            }
+            give_back(&tx, run.run, run.source)?;
             delete_in(&tx, run.chat)?;
             After::default()
         }
@@ -639,6 +749,10 @@ pub(super) fn fail(
         finish(tx, routine)?;
     }
     let failures = store::failed(tx, routine.id, now)?;
+    // A script that fails once often finds its bars the next time.
+    if routine.fields.script.is_some() && failures < FAILURES_BEFORE_SPACING {
+        return Ok(After::default());
+    }
     told::could_not_run(tx, routine, why, failures, now)
 }
 

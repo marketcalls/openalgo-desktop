@@ -128,16 +128,20 @@ pub fn watches<'p>(
 /// An automation as the review names it.
 pub fn automation_json(automation: &Automation) -> Value {
     let fields = &automation.fields;
-    let page = fields.check.as_ref().map(|check| {
-        let Check::Url { url } = check;
-        url
-    });
+    let page = match &fields.check {
+        Some(Check::Url { url }) => Some(url),
+        _ => None,
+    };
+    let script = fields.script.as_ref();
     json!({
         "name": fields.name,
         "task": fields.task,
         "trigger": automation.trigger.as_str(),
         "when": when(automation.trigger, fields),
         "page": page,
+        "kind": fields.kind().as_str(),
+        "code": script.map(|script| &script.code),
+        "chart": script.map(|script| &script.chart),
         "ai_runs_per_day": fields.ai_runs_per_day,
         "web_search": fields.options.web_search,
         "notes": automation.said,

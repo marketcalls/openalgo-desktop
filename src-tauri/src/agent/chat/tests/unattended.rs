@@ -12,7 +12,7 @@ use crate::agent::chat::{approval, build};
 use crate::agent::contract::policy::{RunPolicy, RunSettings};
 use crate::agent::contract::tool::{Capability, Surface};
 use crate::agent::conversations::store;
-use crate::agent::unattended::line::Work;
+use crate::agent::unattended::line::{Lane, Work};
 use crate::agent::unattended::ties::{settle, Broken};
 use crate::agent::unattended::TurnOrigin;
 use crate::agent::unattended::{
@@ -142,7 +142,7 @@ pub(super) fn opening(conversation: i64) -> Opening {
 
 async fn start(h: &Harness, opening: &Opening) -> TurnStart {
     let line = h.ctx().agent.unattended().line();
-    let slot = line.claim(h.ctx().now()).expect("a free place");
+    let slot = line.claim(Lane::Ai, h.ctx().now()).expect("a free place");
     unattended::start(h.ctx(), opening, slot).await
 }
 
@@ -160,7 +160,8 @@ pub(super) async fn run(h: &Harness, opening: &Opening) -> String {
 fn places_are_free(h: &Harness) -> bool {
     let line = h.ctx().agent.unattended().line();
     let now = h.ctx().now();
-    line.claim(now).is_ok_and(|_first| line.claim(now).is_ok())
+    line.claim(Lane::Ai, now)
+        .is_ok_and(|_first| line.claim(Lane::Ai, now).is_ok())
 }
 
 /// What [`Seen`] answered in the model's request `n`.
@@ -658,7 +659,10 @@ async fn the_traders_chats_and_openalgos_answers_take_no_place_of_each_other() {
     let (h, conv) = a_chat(vec![Reply::Text(vec!["Ok."])]).await;
     let app = h.ctx();
     let line = app.agent.unattended().line();
-    let both = [line.claim(app.now()), line.claim(app.now())];
+    let both = [
+        line.claim(Lane::Ai, app.now()),
+        line.claim(Lane::Ai, app.now()),
+    ];
     let all: Vec<_> = std::iter::from_fn(|| app.agent.slots().admit()).collect();
     assert_eq!(all.len(), crate::agent::stream::MAX_CONCURRENT_STREAMS);
     drop(both);

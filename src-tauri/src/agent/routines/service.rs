@@ -17,6 +17,7 @@ use crate::agent::conversations::store::get_conversation;
 use crate::agent::events;
 use crate::agent::reply::Refusal;
 use crate::agent::transfer::store::is_from_file;
+use crate::agent::unattended::line::Lane;
 use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -197,7 +198,24 @@ pub fn make(
             store::PER_BOT
         )));
     }
-    store::insert(tx, owner, trigger, fields, now).map(Ok)
+    if fields.enabled || asked.page.is_some() {
+        if let Err(why) = checks::has_read(&fields, None, asked) {
+            return Ok(Err(why));
+        }
+    }
+    let made = store::insert(tx, owner, trigger, fields, now)?;
+    approved(tx, made, asked).map(Ok)
+}
+
+/// Keep that the trader has read the script of an automation that was just
+/// written, where the request says so of this very script.
+fn approved(tx: &Connection, mut routine: Routine, asked: &Asked) -> Result<Routine> {
+    let script = routine.fields.script.as_ref();
+    if let Some(script) = script.filter(|script| asked.approves(script)) {
+        store::scripts::approve(tx, routine.id, script)?;
+        routine.approved_code = Some(script.hash());
+    }
+    Ok(routine)
 }
 
 /// `POST /agent/api/bots/{ref}/routines` (201).
@@ -310,7 +328,8 @@ pub fn change(
     if let Err(why) = holds_a_files(tx, &stored.owner, &fields, was_on)? {
         return Ok(Err(why));
     }
-    changes::apply(tx, stored, fields, undoable, now).map(Ok)
+    let written = changes::apply(tx, stored, fields, undoable, now)?;
+    approved(tx, written, asked).map(Ok)
 }
 
 /// `PATCH /agent/api/routines/{id}`: change the fields the body names.
@@ -424,6 +443,7 @@ pub async fn read_texts(app: &Arc<AppState>, user: &str, values: Map<String, Val
             values,
             words: None,
             to: None,
+            read: None,
             page: None,
         };
         Ok(checks::reading(stored.as_ref(), &asked).map_err(Refusal::bad_request))
@@ -551,11 +571,22 @@ fn claim_now(
     if !switches::may_run(&tx, routine.owner.bot)? {
         return Ok(Err(conflict(PAUSED)));
     }
+    if !routine.script_is_approved() {
+        return Ok(Err(conflict(checks::READ_ITS_CODE)));
+    }
     let Some(claimed) = running::claim(&tx, user, id, Source::Manual, now, now)? else {
         return Ok(Err(conflict(STILL_RUNNING)));
     };
     tx.commit()?;
     Ok(Ok(claimed))
+}
+
+/// Whose places a run of an automation takes.
+async fn lane_of(app: &Arc<AppState>, user: &str, id: i64) -> std::result::Result<Lane, Refusal> {
+    let user = user.to_string();
+    let read = app.blocking(move |ctx| store::get(&*ctx.sqlite.conn()?, id, &user));
+    let routine = read.await.map_err(failed(NOT_STARTED))?;
+    Ok(routine.ok_or_else(not_found)?.fields.kind().lane())
 }
 
 /// `POST /agent/api/routines/{id}/run`: a run now, outside its schedule. It
@@ -566,11 +597,12 @@ pub async fn run_now(app: &Arc<AppState>, user: &str, id: i64) -> Answer {
     running::close_broken(app, user, now)
         .await
         .map_err(failed(NOT_STARTED))?;
+    let lane = lane_of(app, user, id).await?;
     let slot = app
         .agent
         .unattended()
         .line()
-        .claim(now)
+        .claim(lane, now)
         .map_err(|why| Refusal::new(429, why, Some(json!({"kind": "busy"}))))?;
     let owner = user.to_string();
     let claimed = app

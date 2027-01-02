@@ -12,6 +12,7 @@ use crate::agent::routines::openings::ist_label;
 use crate::agent::routines::pages::{address, Check};
 use crate::agent::routines::reports::places;
 use crate::agent::routines::running::trading_day;
+use crate::agent::routines::script::Kind;
 use crate::agent::routines::store::{self, ReportPlace, ReportTo, Routine, Trigger};
 use crate::agent::routines::triggers::described as when;
 use crate::agent::transfer::store::is_from_file;
@@ -42,8 +43,10 @@ pub(super) fn busiest_day(routine: &Routine) -> usize {
 
 /// The address of the page it watches, whole.
 fn page(routine: &Routine) -> Option<&str> {
-    let Check::Url { url } = routine.fields.check.as_ref()?;
-    Some(url)
+    match routine.fields.check.as_ref()? {
+        Check::Url { url } => Some(url),
+        Check::Code => None,
+    }
 }
 
 /// The chat an automation reports into, where that is not its bot's own.
@@ -189,8 +192,8 @@ pub(super) fn told(
 /// How often it runs the AI, where its schedule asks for more than its limit.
 fn often(routine: &Routine) -> String {
     let (times, limit) = (busiest_day(routine), routine.fields.ai_runs_per_day);
-    // One that watches a page asks the bot only when it changed.
-    if routine.fields.check.is_some() || i64::try_from(times).unwrap_or(i64::MAX) <= limit {
+    // One that looks first asks the bot only for what is new, or never.
+    if routine.fields.kind() != Kind::Ai || i64::try_from(times).unwrap_or(i64::MAX) <= limit {
         return String::new();
     }
     format!(
@@ -217,20 +220,28 @@ fn line(routine: &Routine) -> String {
         (_, true) => ", may offer orders",
         _ => "",
     };
-    let watches = page(routine).map_or(String::new(), |page| {
-        format!(
+    let watches = match (page(routine), routine.fields.kind()) {
+        (Some(page), _) => format!(
             ", asks you only when {} changed",
             address::told(page).address
-        )
-    });
+        ),
+        (None, Kind::Check) => ", asks you only when its code raises an alert".into(),
+        (None, Kind::Code) => ", runs code and asks you nothing".into(),
+        (None, Kind::Ai) => String::new(),
+    };
+    let unread = match routine.script_is_approved() {
+        true => "",
+        false => ", does not run until the trader has read its code on the Automations page",
+    };
     format!(
-        "#{} {} ({}{}): {}{}",
+        "#{} {} ({}{}): {}{}{}",
         routine.id,
         visible(&routine.fields.name),
         state,
         offers,
         when(routine),
-        watches
+        watches,
+        unread
     )
 }
 

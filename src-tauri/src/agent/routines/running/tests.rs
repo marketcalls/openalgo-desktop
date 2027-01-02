@@ -10,6 +10,7 @@ use crate::agent::routines::checks::asked;
 use crate::agent::routines::schedule::from_ist;
 use crate::agent::routines::store::runs::Run;
 use crate::agent::routines::{bot_deleted, service};
+use crate::agent::unattended::line::Lane;
 use crate::brokers::BrokerRegistry;
 use crate::state::testing::{build, TestCtx};
 use serde_json::{json, Value};
@@ -31,6 +32,7 @@ fn asks(claim: Claim) -> Claimed {
     match claim {
         Claim::Asks(run) => *run,
         Claim::Reads(look) => panic!("{:?} reads a page first", look),
+        Claim::Runs(look) => panic!("{:?} runs code first", look),
     }
 }
 
@@ -715,4 +717,34 @@ async fn old_runs_go_with_their_chats_but_not_one_the_trader_wrote_in() {
         .map(|chat| there(*chat).unwrap())
         .collect();
     assert_eq!(there, [false, true, false]);
+}
+
+/// SECURITY: an automation made of code that the trader has not approved has
+/// no run. Its times go by in one row, and the trader is told once.
+#[tokio::test]
+async fn code_nobody_read_goes_by_and_is_told_once() {
+    let b = bench();
+    let code = json!({
+        "kind": "code", "code": "plot(close)", "enabled": false,
+        "chart": {"symbol": "NIFTY", "exchange": "NSE_INDEX", "interval": "5m"},
+    });
+    let id = b.made(every_minute(), code, at(9, 9, 0));
+    let sql = "UPDATE ag_routine SET enabled = 1 WHERE id = ?1";
+    b.conn().execute(sql, [id]).unwrap();
+    for minute in [15, 16, 17] {
+        assert!(b.due(at(9, 9, minute)).is_empty());
+    }
+    let all = b.history(id);
+    assert_eq!((all.len(), all[0].times), (1, 3));
+    assert_eq!(
+        (all[0].status.as_str(), all[0].outcome.as_deref()),
+        ("skipped", Some(UNREAD))
+    );
+    assert_eq!(b.inbox(), [crate::agent::routines::checks::READ_ITS_CODE]);
+    // Once it was read, it takes a place of its own.
+    let script = b.routine(id).fields.script.unwrap();
+    store::scripts::approve(&b.conn(), id, &script).unwrap();
+    let found = find_due(&b.t.ctx, USER, at(9, 9, 18)).unwrap();
+    let lanes: Vec<Lane> = found.work.iter().map(|work| work.lane).collect();
+    assert_eq!(lanes, [Lane::Script]);
 }

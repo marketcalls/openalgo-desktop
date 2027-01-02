@@ -17,6 +17,7 @@ use crate::agent::routines::reports::reading::RULES;
 use crate::agent::routines::told;
 use crate::agent::tools::openui;
 use crate::agent::unattended::clock::look;
+use crate::agent::unattended::line::Lane;
 use crate::agent::unattended::ties::Broken;
 use crate::agent::unattended::{StartedFor, TurnOrigin};
 use crate::messaging::channels::settings::save_webhook;
@@ -334,7 +335,10 @@ async fn run_now_waits_for_the_run_before_and_for_a_free_place() {
     idle(&h).await;
     let line = h.ctx().agent.unattended().line();
     let now = h.ctx().now();
-    let both = (line.claim(now).unwrap(), line.claim(now).unwrap());
+    let both = (
+        line.claim(Lane::Ai, now).unwrap(),
+        line.claim(Lane::Ai, now).unwrap(),
+    );
     let (s, v) = h.json("POST", &path, Some(json!({}))).await;
     assert_eq!(
         (s, &v["kind"]),

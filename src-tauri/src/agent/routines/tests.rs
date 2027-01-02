@@ -177,9 +177,9 @@ async fn what_it_cannot_be_is_refused_and_says_why() {
             "The daily limit is 1 to 1440 AI runs.",
         ),
         ("trigger", json!("tides"), "trigger"),
-        // Nothing of these is in the desktop.
-        ("kind", json!("code"), "it cannot run code"),
-        ("code", json!("print(1)"), "it cannot run code"),
+        ("kind", json!("code"), "made of code needs its code"),
+        ("kind", json!("python"), "kind is ai, code or check."),
+        ("code", json!("plot(close)"), "so it has no code"),
         (
             "options",
             json!({"trading_enabled": true, "may_trade": true}),
@@ -203,6 +203,36 @@ async fn what_it_cannot_be_is_refused_and_says_why() {
     let (s, v) = post(&h, "/bots/builtin/routines", whole).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
     assert_eq!(v["message"], "A bot has at most 20 automations.");
+}
+
+/// What the page's dialog had is the trader's yes to this code, and Run now
+/// needs it as the clock does.
+#[tokio::test]
+async fn code_is_saved_with_the_dialogs_yes_and_runs_only_with_it() {
+    let h = monday().await;
+    let chart = json!({"symbol": "NIFTY", "exchange": "NSE_INDEX", "interval": "5m"});
+    let mut body = json!({
+        "name": "Close", "kind": "code", "code": "plot(close)", "chart": chart,
+        "schedule": weekdays(),
+    });
+    let (s, v) = post(&h, "/bots/builtin/routines", body.clone()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(v["message"], super::checks::READ_ITS_CODE);
+    let mut shown = chart.clone();
+    shown["code"] = json!("plot(close)");
+    body["confirm_script"] = shown;
+    let (s, v) = post(&h, "/bots/builtin/routines", body).await;
+    assert_eq!(s, StatusCode::CREATED, "{}", v);
+    assert_eq!(
+        (&v["data"]["code_approved"], &v["data"]["kind"]),
+        (&json!(true), &json!("code"))
+    );
+    let id = v["data"]["id"].as_i64().unwrap();
+    let sql = "UPDATE ag_routine SET approved_code = NULL WHERE id = ?1";
+    h.ctx().sqlite.conn().unwrap().execute(sql, [id]).unwrap();
+    let (s, v) = post(&h, &format!("/routines/{}/run", id), json!({})).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(v["message"], super::checks::READ_ITS_CODE);
 }
 
 /// The cases of the web's `TestChecks`.

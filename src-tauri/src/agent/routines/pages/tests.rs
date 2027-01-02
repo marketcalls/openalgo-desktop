@@ -8,8 +8,8 @@ use crate::agent::bots::store::Owner;
 use crate::agent::routines::checks::{asked, Asked};
 use crate::agent::routines::limits;
 use crate::agent::routines::schedule::from_ist;
-use crate::agent::routines::store::runs::Run;
-use crate::agent::routines::{changes, service, switches};
+use crate::agent::routines::store::runs::{Run, Source, Status};
+use crate::agent::routines::{changes, service, store, switches};
 use crate::agent::unattended::TurnStart;
 use crate::agent::websearch::providers::Failure;
 use crate::agent::websearch::settings;
@@ -128,8 +128,10 @@ fn refused(url: &str, typed: Option<&str>) -> String {
 }
 
 fn address(url: &str, typed: Option<&str>) -> String {
-    let Check::Url { url } = Check::checked(&json!({"type": "url", "url": url}), typed).unwrap();
-    url
+    match Check::checked(&json!({"type": "url", "url": url}), typed).unwrap() {
+        Check::Url { url } => url,
+        Check::Code => panic!("a page became code"),
+    }
 }
 
 #[test]
@@ -302,6 +304,7 @@ impl Bench {
         claimed.map(|claim| match claim {
             running::Claim::Reads(look) => look,
             running::Claim::Asks(_) => panic!("it asked the bot before it read the page"),
+            running::Claim::Runs(_) => panic!("it runs code"),
         })
     }
 
@@ -324,7 +327,7 @@ impl Bench {
     ) -> Option<Claimed> {
         match look.settle(&self.t.ctx, page, now).unwrap() {
             Next::Asks(claimed) => Some(*claimed),
-            Next::Over(_) => None,
+            Next::Over(_) | Next::Told { .. } => None,
         }
     }
 
@@ -558,7 +561,7 @@ async fn what_was_turned_off_while_the_page_was_read_asks_nobody() {
 async fn a_run_that_was_closed_meanwhile_stays_closed() {
     let b = bench(json!({}));
     let look = b.claims(Source::Schedule, at(9, 15)).unwrap();
-    let closed = runs::failed(&b.conn(), look.run, "It was closed.", at(9, 21));
+    let closed = runs::failed(&b.conn(), look.of.run, "It was closed.", at(9, 21));
     assert!(closed.unwrap());
     assert!(b.comes_to(&look, Ok(read("A")), at(9, 22)).is_none());
     assert_eq!(b.history()[0].status, "failed");
@@ -615,7 +618,7 @@ async fn it_offers_orders_only_where_the_trader_said_so() {
 // ------------------------------------------------------------- what is asked
 
 #[tokio::test]
-async fn a_page_is_watched_on_a_schedule_and_by_nothing_that_runs_code() {
+async fn a_page_is_watched_on_a_schedule_and_has_no_code() {
     let b = bench(json!({}));
     let made = |values: Value| service::make(&b.conn(), &owner(), &asked(values), at(9, 0));
     let refused = |values: Value| made(values).unwrap().unwrap_err();
@@ -623,11 +626,12 @@ async fn a_page_is_watched_on_a_schedule_and_by_nothing_that_runs_code() {
                           "event": {"on": "order_filled"},
                           "check": {"type": "url", "url": PAGE}});
     assert!(refused(on_event).contains("on a schedule"));
-    assert!(refused(watch(json!({"check": {"type": "code"}}))).contains("cannot run code"));
-    assert!(refused(watch(json!({"kind": "code"}))).contains("cannot run code"));
-    assert!(refused(watch(json!({"code": "print(1)"}))).contains("cannot run code"));
+    assert!(refused(watch(json!({"check": {"type": "code"}}))).contains("needs its code"));
+    let only = "Only an automation that checks first";
+    assert!(refused(watch(json!({"kind": "code"}))).contains(only));
+    assert!(refused(watch(json!({"code": "plot(close)"}))).contains("watches a page"));
     assert_eq!(refused(watch(json!({"check": null}))), NO_ADDRESS);
-    assert!(refused(watch(json!({"kind": "ai"}))).contains("Only an automation that watches"));
+    assert!(refused(watch(json!({"kind": "ai"}))).contains(only));
     // What it is stays as it was made.
     let conn = b.conn();
     let stored = || store::get(&conn, b.id, USER).unwrap().unwrap();
@@ -638,6 +642,11 @@ async fn a_page_is_watched_on_a_schedule_and_by_nothing_that_runs_code() {
     assert!(change(json!({"kind": "ai"}))
         .unwrap_err()
         .contains("when it is made"));
+    assert!(
+        change(json!({"check": {"type": "code"}, "code": "plot(close)"}))
+            .unwrap_err()
+            .contains("when it is made")
+    );
     assert!(change(json!({"kind": "check", "name": "Same"})).is_ok());
 }
 

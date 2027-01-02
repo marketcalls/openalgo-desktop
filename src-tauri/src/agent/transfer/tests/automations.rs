@@ -250,7 +250,7 @@ async fn what_does_not_fit_is_left_out_and_the_rest_comes() {
             one(json!({"name": "Past", "schedule": once})),
             one(json!({"name": "Runs code", "kind": "code", "code": "print(1)"})),
             one(json!({"name": "Checks by code", "kind": "check",
-                       "check": {"type": "code", "code": "print(1)"}})),
+                       "check": {"type": "code"}, "code": "print(1)"})),
             one(json!({"name": "Reads this computer", "kind": "check",
                        "check": {"type": "url", "url": "http://127.0.0.1/"}})),
             one(json!({"name": "At full moon", "trigger": "moon"})),
@@ -268,8 +268,8 @@ async fn what_does_not_fit_is_left_out_and_the_rest_comes() {
         .collect();
     for (name, why) in [
         ("Past", "That time has passed"),
-        ("Runs code", "cannot run code"),
-        ("Checks by code", "cannot run code"),
+        ("Runs code", "its code is Python"),
+        ("Checks by code", "its code is Python"),
         ("Reads this computer", "That page cannot be watched"),
         ("At full moon", "trigger is schedule, event or webhook"),
         ("Never", "The daily limit is 1 to 1440"),

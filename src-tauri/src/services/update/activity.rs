@@ -40,8 +40,9 @@ pub struct Activity {
     pub sandbox_open_orders: u32,
     /// Flow workflow runs in progress in analyzer mode.
     pub sandbox_flow_runs: u32,
-    /// Runs of the Agent's automations under way. None places an order the
-    /// trader has not approved, so none is Live trading by itself.
+    /// Runs of the Agent's automations under way. Only one the trader lets
+    /// trade on its own places an order nobody was asked about; what it has
+    /// placed is among the open orders, and a restart ends it like the others.
     pub automations_running: u32,
     /// Automations with a run due within minutes.
     pub automations_due: u32,

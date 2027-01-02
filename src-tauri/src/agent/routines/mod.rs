@@ -11,6 +11,7 @@
 //!   happens to the trader's orders, and whose an order is. [`webhooks`]:
 //!   the addresses a service calls. [`calls`]: the runs such a thing starts.
 //!   [`pages`]: a page that is read first, the bot asked only when it changed.
+//!   [`script`]: one made of code, which asks no bot, or only when it says so.
 //! - [`checks`], [`changes`], [`service`]: making and changing one.
 //!   [`ahead`], [`seen`]: what the page shows.
 //! - [`store`]: the tables. [`told`]: the lines in the Inbox.
@@ -37,6 +38,7 @@ pub mod pages;
 pub mod reports;
 pub mod running;
 pub mod schedule;
+pub mod script;
 pub mod seen;
 pub mod service;
 pub mod store;

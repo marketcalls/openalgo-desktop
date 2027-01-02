@@ -18,9 +18,11 @@ pub mod orders;
 pub mod pages;
 pub mod reports;
 pub mod runs;
+pub mod scripts;
 
 use super::pages::Check;
 use super::schedule::Schedule;
+use super::script::{Chart, Kind, Script};
 use super::triggers::WaitsFor;
 use crate::agent::also_send::SendTo;
 use crate::agent::bots::store::Owner;
@@ -201,12 +203,24 @@ pub struct Fields {
     /// What one waits for that an event starts.
     pub event: Option<WaitsFor>,
     /// What each run looks at before it asks the bot; none for one that asks
-    /// it every time.
+    /// it every time, and for one that never does.
     pub check: Option<Check>,
+    /// What one made of code runs, and a check that is one.
+    pub script: Option<Script>,
     pub enabled: bool,
     pub options: Options,
     /// The most runs its trigger may start in a day.
     pub ai_runs_per_day: i64,
+}
+
+impl Fields {
+    pub fn kind(&self) -> Kind {
+        match (&self.check, &self.script) {
+            (Some(_), _) => Kind::Check,
+            (None, Some(_)) => Kind::Code,
+            (None, None) => Kind::Ai,
+        }
+    }
 }
 
 /// What the page's last change replaced, to put back.
@@ -228,6 +242,9 @@ pub struct Routine {
     pub owner: Owner,
     pub trigger: Trigger,
     pub fields: Fields,
+    /// The script the trader has approved, as its [`Script::hash`]. Not one of
+    /// [`Fields`], so nothing that changes those, and no undo, brings one back.
+    pub approved_code: Option<String>,
     /// It has an address to be called at. The address itself is not kept.
     pub has_address: bool,
     /// The runs left of a schedule that stops after so many; none for no end.
@@ -248,8 +265,17 @@ pub struct Routine {
 }
 
 impl Routine {
-    /// The web's `routine_to_dict`. What only an automation of the web's has,
-    /// code of its own, is null.
+    /// Whether the trader has approved its script as it is stored now. One that
+    /// has none needs no approval.
+    pub fn script_is_approved(&self) -> bool {
+        match (&self.fields.script, &self.fields.check) {
+            (Some(script), _) => self.approved_code.as_deref() == Some(script.hash().as_str()),
+            // A check by code whose code is gone is none that may run.
+            (None, check) => *check != Some(Check::Code),
+        }
+    }
+
+    /// The web's `routine_to_dict`, with the chart its script runs on.
     pub fn to_json(&self) -> Value {
         let fields = &self.fields;
         json!({
@@ -263,11 +289,12 @@ impl Routine {
             "has_address": self.has_address,
             "enabled": fields.enabled,
             "options": fields.options,
-            "kind": if fields.check.is_some() { "check" } else { "ai" },
-            "code": null,
+            "kind": fields.kind().as_str(),
+            "code": fields.script.as_ref().map(|script| &script.code),
+            "chart": fields.script.as_ref().map(|script| &script.chart),
             "check": fields.check,
-            "time_limit": null,
-            "code_approved": false,
+            "time_limit": fields.script.as_ref().and_then(|script| script.time_limit),
+            "code_approved": fields.script.is_some() && self.script_is_approved(),
             "ai_runs_per_day": fields.ai_runs_per_day,
             "runs_left": self.runs_left,
             "failures": self.failures,
@@ -302,6 +329,7 @@ impl Routine {
                 schedule: read_json(r, 7)?,
                 event: read_json(r, 20)?,
                 check: read_json(r, 22)?,
+                script: script_of(r)?,
                 enabled: r.get(8)?,
                 options: read_json(r, 9)?.ok_or(rusqlite::Error::InvalidQuery)?,
                 ai_runs_per_day: r.get(10)?,
@@ -316,8 +344,24 @@ impl Routine {
             delivery_error: r.get(18)?,
             delivery_failed_at: maybe_moment(r, 19)?,
             has_address: r.get(21)?,
+            approved_code: r.get(26)?,
         })
     }
+}
+
+/// The script of an automation. One whose chart cannot be read keeps its code
+/// with no chart, which nobody has approved: it must not turn into a task for
+/// the bot.
+fn script_of(r: &Row<'_>) -> rusqlite::Result<Option<Script>> {
+    let Some(code) = r.get::<_, Option<String>>(23)? else {
+        return Ok(None);
+    };
+    let chart: Option<Chart> = read_json(r, 24).unwrap_or_default();
+    Ok(Some(Script {
+        code,
+        chart: chart.unwrap_or_default(),
+        time_limit: r.get(25)?,
+    }))
 }
 
 /// The one reading of automations.
@@ -327,7 +371,7 @@ macro_rules! routines {
             "SELECT id, user_id, bot_id, trigger, name, task, search_words, schedule, enabled, \
              options, ai_runs_per_day, runs_left, failures, failed_at, due_from, undo, \
              created_at, updated_at, delivery_error, delivery_failed_at, event, \
-             webhook_hash IS NOT NULL, check_spec \
+             webhook_hash IS NOT NULL, check_spec, code, chart, time_limit, approved_code \
              FROM ag_routine WHERE ",
             $which
         )
@@ -438,8 +482,9 @@ pub fn insert(
     tx.execute(
         "INSERT INTO ag_routine (user_id, bot_id, trigger, name, task, search_words, schedule,
              enabled, options, ai_runs_per_day, runs_left, created_at, updated_at, event,
-             check_spec)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14)",
+             check_spec, code, chart, time_limit)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12, ?13, ?14, ?15, ?16,
+                 ?17)",
         params![
             owner.user,
             owner.bot,
@@ -455,6 +500,9 @@ pub fn insert(
             stamp(now),
             fields.event.as_ref().map(as_json),
             fields.check.as_ref().map(as_json),
+            fields.script.as_ref().map(|script| &script.code),
+            fields.script.as_ref().map(|script| as_json(&script.chart)),
+            fields.script.as_ref().and_then(|script| script.time_limit),
         ],
     )?;
     Ok(Routine {
@@ -462,6 +510,7 @@ pub fn insert(
         owner: owner.clone(),
         trigger,
         fields,
+        approved_code: None,
         has_address: false,
         runs_left,
         failures: 0,
@@ -482,7 +531,8 @@ pub fn repeats(fields: &Fields) -> Option<i64> {
 }
 
 /// Write an automation as it is now, in the transaction that read it. What
-/// its page said is forgotten with the page's address.
+/// its page said is forgotten with the page's address, and the bars its script
+/// has looked at with the script. Which script is approved stays as it was.
 pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
     let fields = &routine.fields;
     tx.execute(
@@ -490,7 +540,9 @@ pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
              enabled = ?6, options = ?7, ai_runs_per_day = ?8, runs_left = ?9, failures = ?10,
              failed_at = ?11, due_from = ?12, undo = ?13, updated_at = ?14, event = ?15,
              check_spec = ?16,
-             check_state = CASE WHEN check_spec IS ?16 THEN check_state END
+             check_state = CASE WHEN check_spec IS ?16 THEN check_state END,
+             code = ?17, chart = ?18, time_limit = ?19,
+             seen_bar = CASE WHEN code IS ?17 AND chart IS ?18 THEN seen_bar END
          WHERE id = ?1",
         params![
             routine.id,
@@ -509,6 +561,9 @@ pub fn save(tx: &Connection, routine: &Routine) -> Result<()> {
             stamp(routine.updated_at),
             fields.event.as_ref().map(as_json),
             fields.check.as_ref().map(as_json),
+            fields.script.as_ref().map(|script| &script.code),
+            fields.script.as_ref().map(|script| as_json(&script.chart)),
+            fields.script.as_ref().and_then(|script| script.time_limit),
         ],
     )?;
     Ok(())

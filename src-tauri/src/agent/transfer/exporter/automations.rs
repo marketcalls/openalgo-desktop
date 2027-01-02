@@ -8,7 +8,7 @@
 //! ([`portable`]).
 
 use super::bot::Learned;
-use super::documents::{Automation, Page, PriceWatch};
+use super::documents::{Automation, Looks, PriceWatch};
 use crate::agent::bots::memory::notes::Forgotten;
 use crate::agent::bots::memory::store as memory;
 use crate::agent::bots::store::Owner;
@@ -18,6 +18,7 @@ use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::routines::checks::{NAME_CHARS, TASK_CHARS};
 use crate::agent::routines::pages::Check;
 use crate::agent::routines::schedule::Schedule;
+use crate::agent::routines::script::CODE_CHARS;
 use crate::agent::routines::store::{self as routines, Routine};
 use crate::agent::transfer::address::portable;
 use crate::agent::transfer::package::MAX_WATCHES;
@@ -32,7 +33,11 @@ pub fn naming_forgotten(conn: &Connection, owner: &Owner) -> Result<usize> {
     let all = routines::of_bot(conn, owner)?;
     let named = all.iter().filter(|routine| {
         let fields = &routine.fields;
-        forgotten.named_in(&fields.name) || forgotten.named_in(&fields.task)
+        let code = fields.script.as_ref().map(|script| script.code.as_str());
+        [Some(fields.name.as_str()), Some(&fields.task), code]
+            .into_iter()
+            .flatten()
+            .any(|text| forgotten.named_in(text))
     });
     Ok(named.count())
 }
@@ -45,24 +50,29 @@ impl Learned<'_> {
 
     fn automation(&self, routine: &Routine) -> Automation {
         let fields = &routine.fields;
-        let page = fields.check.as_ref().map(|check| {
-            let Check::Url { url } = check;
-            portable(url, self.masker)
-        });
+        let page = match &fields.check {
+            Some(Check::Url { url }) => Some(portable(url, self.masker)),
+            _ => None,
+        };
+        let hidden = page.as_ref().is_some_and(|page| page.hidden);
+        let by_code = fields.check == Some(Check::Code);
+        let looks = Looks {
+            kind: if by_code { "code" } else { "url" },
+            url: page.map(|page| page.url),
+        };
+        let script = fields.script.as_ref();
         Automation {
             name: self.cut(&fields.name, NAME_CHARS),
             task: self.cut(&fields.task, TASK_CHARS),
             trigger: routine.trigger.as_str(),
             schedule: fields.schedule.as_ref().map(Schedule::to_json),
             event: fields.event.clone(),
-            kind: if page.is_some() { "check" } else { "ai" },
-            code: None,
-            address_hidden: page.as_ref().is_some_and(|page| page.hidden),
-            check: page.map(|page| Page {
-                kind: "url",
-                url: page.url,
-            }),
-            time_limit: None,
+            kind: fields.kind().as_str(),
+            code: script.map(|script| self.cut(&script.code, CODE_CHARS)),
+            chart: script.map(|script| script.chart.clone()),
+            address_hidden: hidden,
+            check: fields.check.is_some().then_some(looks),
+            time_limit: script.and_then(|script| script.time_limit),
             ai_runs_per_day: fields.ai_runs_per_day,
             enabled: fields.enabled,
             web_search: fields.options.web_search,

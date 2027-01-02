@@ -414,6 +414,7 @@ impl By {
             values,
             words: Some(self.typed.clone()),
             to: None,
+            read: None,
             page: None,
         }
     }

@@ -3,8 +3,9 @@
 //! `transfer/assistant.py`).
 //!
 //! An automation is checked by the rules one made here keeps
-//! ([`checks::made`]). One that no longer fits (its time passed, it runs
-//! code) is left out with a sentence, and the rest of the file comes in.
+//! ([`checks::made`]). One that no longer fits (its time passed, its code is
+//! the web's Python) is left out with a sentence, and the rest of the file
+//! comes in.
 //!
 //! SECURITY: **whatever the file says, one comes in switched off**
 //! ([`switched_off`]). It is offered no orders, has no address it can be
@@ -12,7 +13,9 @@
 //! more AI runs a day than a bot may set, and searches the web with none of
 //! its words: the trader typed none of them. A watch comes in paused, with
 //! no order tools and no channel. The address of a page is text until the
-//! trader, who reads it in the review, turns the automation on.
+//! trader, who reads it in the review, turns the automation on. **Its code
+//! comes without an approval**, whatever the file says: it runs once the trader
+//! has read it on the Automations page ([`crate::agent::routines::script`]).
 
 use super::address::portable;
 use super::fields::{items, Fields};
@@ -39,6 +42,11 @@ const EXCHANGE_CHARS: usize = 20;
 
 const NEEDS_ITS_PAGE: &str =
     "The address of the page it watches came without what follows its host: give it the whole one before you turn it on.";
+/// The web's code is Python; a script of the desktop's has its chart with it.
+const IS_PYTHON: &str =
+    "its code is Python, which OpenAlgo Desktop cannot run. Make a new one with code in OpenScript.";
+const READ_IT: &str =
+    "It runs code. Read the code on the Automations page and approve it there: until then it does not run.";
 const PLACES_ALONE: &str =
     "In the file it may place orders by itself. That never comes with a file, and this one offers you none: only you turn either on, on the Automations page.";
 /// What a watch tells its bot where the file does not say.
@@ -60,6 +68,7 @@ pub fn switched_off(values: Map<String, Value>, now: DateTime<Utc>) -> Said<Auto
         values,
         words: None,
         to: None,
+        read: None,
         page: None,
     };
     let (trigger, fields) = checks::made(&asked, now)?;
@@ -70,6 +79,9 @@ pub fn switched_off(values: Map<String, Value>, now: DateTime<Utc>) -> Said<Auto
             fields.ai_runs_per_day,
             limits::USUAL
         ));
+    }
+    if fields.script.is_some() {
+        said.push(READ_IT.into());
     }
     Ok(Automation {
         trigger,
@@ -120,9 +132,20 @@ fn automation(
     let task = fields.text("task", "task", TASK_CHARS)?;
     values.insert("task".into(), task.into());
     if let Some(code) = fields.optional("code", "code", CODE_CHARS)? {
+        if fields.get("chart").is_none() {
+            return Ok(Err(IS_PYTHON.into()));
+        }
         values.insert("code".into(), code.into());
     }
-    for field in ["trigger", "kind", "ai_runs_per_day", "schedule", "event"] {
+    for field in [
+        "trigger",
+        "kind",
+        "ai_runs_per_day",
+        "schedule",
+        "event",
+        "chart",
+        "time_limit",
+    ] {
         // An empty set of fields is how the web says there is none.
         let set = fields.get(field);
         let set = set.filter(|value| value.as_object().is_none_or(|set| !set.is_empty()));
@@ -153,6 +176,9 @@ fn automation(
 /// key here. What is no page is refused with the automation.
 fn page(check: &Value, at: &str, masker: &Masker) -> Checked<(Value, bool)> {
     let fields = Fields::of(check, format!("{} check", at), masker)?;
+    if check["type"] == "code" {
+        return Ok((json!({"type": "code"}), false));
+    }
     let Some(address) = fields.raw_text("url", "address", ADDRESS_CHARS)? else {
         return Ok((masker.json(check), false));
     };

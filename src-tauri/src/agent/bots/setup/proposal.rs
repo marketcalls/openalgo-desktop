@@ -193,6 +193,7 @@ fn asked_for(name: &str, task: &str, schedule: Value, chat: Chat) -> Asked {
         values,
         words: Some(chat.typed),
         to: None,
+        read: None,
         page: None,
     }
 }
