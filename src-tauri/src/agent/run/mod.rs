@@ -168,6 +168,11 @@ impl PausedState {
         }
     }
 
+    /// Whether one of the calls that wait is an order.
+    pub fn asks_for_an_order(&self) -> bool {
+        self.calls.iter().any(PendingCall::is_order)
+    }
+
     /// Whether an order of it goes to the sandbox. The mode it was asked in
     /// is the mode it is placed in, or the approval has ended.
     pub fn goes_to_the_sandbox(&self) -> bool {

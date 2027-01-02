@@ -9,21 +9,22 @@ use super::unattended::{approve, sign_in_again};
 use super::*;
 use crate::agent::bots::levels::{store as level_store, Level};
 use crate::agent::bots::store::Owner;
+use crate::agent::chat::paused_state;
 use crate::agent::contract::policy::{RunPolicy, RunSettings};
 use crate::agent::contract::tool::{Capability, Surface};
 use crate::agent::conversations::store;
 use crate::agent::inbox;
 use crate::agent::routines::reports::reading::RULES;
-use crate::agent::routines::told;
+use crate::agent::routines::{self, store as automations, switches, Withheld};
 use crate::agent::tools::openui;
 use crate::agent::unattended::clock::look;
-use crate::agent::unattended::ties::Broken;
 use crate::agent::unattended::{StartedFor, TurnOrigin};
 use crate::messaging::channels::settings::save_webhook;
 use crate::messaging::channels::testkit::{url, with_provider, Provider, SLACK_URL};
 use crate::messaging::channels::webhook::WebhookKind;
 use crate::services::auth_service::AuthService;
 use chrono::Duration;
+use rusqlite::Connection;
 
 /// The order tools need the trader's switch for orders.
 const TOOLS: &[ToolGroup] = &[ToolGroup {
@@ -211,7 +212,7 @@ async fn an_order_of_a_deleted_automation_is_approved_nowhere() {
         }
         let (s, v) = approve(&h, run.as_str().unwrap(), chat).await;
         assert_eq!(s, StatusCode::CONFLICT, "{}", v);
-        assert_eq!(v["message"], Broken::Automation.words());
+        assert_eq!(v["message"], Withheld::Deleted.words());
         assert!(!sent(&run));
     }
 }
@@ -234,10 +235,227 @@ async fn an_order_asked_for_after_the_deletion_is_no_card() {
         conn.query_row(kept, [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
     };
-    assert_eq!(outcome, told::DELETED);
+    assert_eq!(outcome, Withheld::Deleted.words());
     let (s, v) = approve(&h, &run, chat).await;
     assert_eq!(s, StatusCode::CONFLICT, "{}", v);
     assert!(!sent(&json!(run)));
+}
+
+/// The order a run of the automation waits with: its run, and its chat.
+async fn waiting_order(h: &Harness, id: i64) -> (String, i64) {
+    let chat = runs(h, id).await[0]["conversation_id"].as_i64().unwrap();
+    let run = chat_of(h, chat).await["open_requests"][0]["run_id"].clone();
+    (run.as_str().unwrap().to_string(), chat)
+}
+
+async fn in_the_inbox(h: &Harness) -> Value {
+    let (_, inbox) = h.json("GET", "/agent/api/inbox", None).await;
+    inbox["data"]["count"].clone()
+}
+
+/// A switch on the Automations page: how it is sent, where, off and on again.
+type Switch = (&'static str, String, Value, Value, Withheld);
+
+/// Every switch of the page that holds back the orders of an automation.
+fn switches_over(id: i64) -> [Switch; 4] {
+    let one = format!("/agent/api/routines/{}", id);
+    let orders = |on: bool| json!({"options": {"trading_enabled": on}});
+    [
+        (
+            "PATCH",
+            one.clone(),
+            json!({"enabled": false}),
+            json!({"enabled": true}),
+            Withheld::Paused,
+        ),
+        (
+            "PATCH",
+            "/agent/api/bots/builtin/automations".into(),
+            json!({"on": false}),
+            json!({"on": true}),
+            Withheld::Paused,
+        ),
+        (
+            "PUT",
+            "/agent/api/automations/pause".into(),
+            json!({"paused": true}),
+            json!({"paused": false}),
+            Withheld::Paused,
+        ),
+        (
+            "PATCH",
+            one,
+            orders(false),
+            orders(true),
+            Withheld::NoOrders,
+        ),
+    ]
+}
+
+async fn switch(h: &Harness, (how, path): (&str, &str), to: &Value) {
+    let (s, v) = h.json(how, path, Some(to.clone())).await;
+    assert_eq!(s, StatusCode::OK, "{} {}: {}", path, to, v);
+}
+
+/// SECURITY: an order of a run is approved nowhere once its automation was
+/// paused or may offer no orders, also when it is turned on again at once. On
+/// the web such an order is still placed.
+#[tokio::test]
+async fn an_order_of_an_automation_that_was_held_back_is_approved_nowhere() {
+    for case in 0..4 {
+        let script = vec![order(), Reply::Text(vec!["Placed."])];
+        let (h, id) = with_one(script, json!({"trading_enabled": true})).await;
+        look_after(&h, 5).await;
+        let (run, chat) = waiting_order(&h, id).await;
+        assert_eq!(in_the_inbox(&h).await, 1);
+        let (how, path, off, on, why) = switches_over(id)[case].clone();
+        switch(&h, (how, &path), &off).await;
+        switch(&h, (how, &path), &on).await;
+        assert_eq!(in_the_inbox(&h).await, 0, "{} {}", path, off);
+        let (s, v) = approve(&h, &run, chat).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{} {}: {}", path, off, v);
+        assert_eq!(v["message"], why.words());
+        assert!(!sent(&json!(run)));
+    }
+}
+
+/// SECURITY: the yes itself reads what became of the automation, so nothing
+/// depends on the change having ended the card.
+#[tokio::test]
+async fn a_yes_reads_what_became_of_its_automation() {
+    type Change = fn(&Connection, i64);
+    let cases: [(Change, Option<Withheld>); 6] = [
+        (|_, _| (), None),
+        (
+            |c, id| assert!(automations::delete(c, id, USER).unwrap()),
+            Some(Withheld::Deleted),
+        ),
+        (
+            |c, id| {
+                let off = "UPDATE ag_routine SET enabled = 0 WHERE id = ?1";
+                assert_eq!(c.execute(off, [id]).unwrap(), 1);
+            },
+            Some(Withheld::Paused),
+        ),
+        (
+            |c, _| {
+                let off = "UPDATE ag_builtin_bot SET automations_on = 0";
+                assert_eq!(c.execute(off, []).unwrap(), 1);
+            },
+            Some(Withheld::Paused),
+        ),
+        (
+            |c, _| switches::set_all_paused(c, true, chrono::Utc::now()).unwrap(),
+            Some(Withheld::Paused),
+        ),
+        (
+            |c, id| {
+                let off = "UPDATE ag_routine
+                           SET options = json_set(options, '$.trading_enabled', json('false'))
+                           WHERE id = ?1";
+                assert_eq!(c.execute(off, [id]).unwrap(), 1);
+            },
+            Some(Withheld::NoOrders),
+        ),
+    ];
+    for (change, why) in cases {
+        let script = vec![order(), Reply::Text(vec!["Placed."])];
+        let (h, id) = with_one(script, json!({"trading_enabled": true})).await;
+        look_after(&h, 5).await;
+        let (run, chat) = waiting_order(&h, id).await;
+        change(&h.ctx().sqlite.conn().unwrap(), id);
+        let (s, v) = approve(&h, &run, chat).await;
+        assert_eq!(sent(&json!(run)), why.is_none(), "{:?}: {}", why, v);
+        let told = why.map_or(StatusCode::OK, |_| StatusCode::CONFLICT);
+        assert_eq!(s, told, "{:?}: {}", why, v);
+        if let Some(why) = why {
+            assert_eq!(v["message"], why.words());
+        }
+    }
+}
+
+/// An automation of one time turns itself off as it runs, and one that stops
+/// after so many runs with its last. Nobody paused it: its order still waits
+/// for the trader, and is placed when they approve it.
+#[tokio::test]
+async fn the_order_of_a_last_run_is_still_the_traders_to_approve() {
+    let last = [
+        json!({"kind": "once", "at": "2026-10-09 10:10"}),
+        json!({"kind": "daily", "time": "10:10", "repeat": 1}),
+    ];
+    for schedule in last {
+        let script = vec![order(), Reply::Text(vec!["Placed."])];
+        let (h, id) = with_one(script, json!({"trading_enabled": true})).await;
+        let path = format!("/agent/api/routines/{}", id);
+        switch(&h, ("PATCH", &path), &json!({"schedule": schedule})).await;
+        look_after(&h, 10).await;
+        let (run, chat) = waiting_order(&h, id).await;
+        look_after(&h, 1).await;
+        let routine = {
+            let conn = h.ctx().sqlite.conn().unwrap();
+            automations::get(&conn, id, USER).unwrap().unwrap()
+        };
+        assert!(!routine.fields.enabled, "{} is its last", schedule);
+        assert_eq!(in_the_inbox(&h).await, 1, "{}", schedule);
+        let (s, v) = approve(&h, &run, chat).await;
+        assert_eq!(s, StatusCode::OK, "{}: {}", schedule, v);
+        assert!(sent(&json!(run)));
+    }
+}
+
+/// A run that still answers while its automation is paused, or may offer no
+/// orders any more: what it asks for waits for nobody.
+#[tokio::test]
+async fn an_order_asked_for_after_the_pause_is_no_card() {
+    for case in 0..4 {
+        let (reply, go_on) = held("Up", order());
+        let (h, id) = with_one(vec![reply], json!({"trading_enabled": true})).await;
+        start_now(&h, id).await;
+        h.fake.wait_for_requests(1).await;
+        let (how, path, off, _, why) = switches_over(id)[case].clone();
+        switch(&h, (how, &path), &off).await;
+        go_on.notify_one();
+        idle(&h).await;
+        let (run, chat, outcome): (String, i64, Option<String>) = {
+            let conn = h.ctx().sqlite.conn().unwrap();
+            let kept = "SELECT run_id, conversation_id, outcome FROM ag_inbox
+                        WHERE kind = 'approval'";
+            conn.query_row(kept, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .unwrap()
+        };
+        assert_eq!(outcome.as_deref(), Some(why.words()), "{} {}", path, off);
+        let (s, v) = approve(&h, &run, chat).await;
+        assert_eq!(s, StatusCode::CONFLICT, "{} {}: {}", path, off, v);
+        assert!(!sent(&json!(run)));
+    }
+}
+
+/// "May offer orders" is about orders: another call that waits is still the
+/// trader's to answer, and a pause ends it like an order.
+#[tokio::test]
+async fn a_call_that_is_no_order_ends_with_a_pause_only() {
+    let options = json!({"trading_enabled": true});
+    let (h, id) = with_one(vec![order()], options).await;
+    look_after(&h, 5).await;
+    let conn = h.ctx().sqlite.conn().unwrap();
+    let kept = "SELECT pending FROM ag_paused_run";
+    let kept: String = conn.query_row(kept, [], |r| r.get(0)).unwrap();
+    let an_order = paused_state(&kept).unwrap();
+    let mut another = an_order.clone();
+    another.calls[0].call.fn_name = "save_note".into();
+    another.calls[0].requirement.tool_name = "save_note".into();
+    let now = h.ctx().now();
+    let withheld = |asked| routines::withheld(&conn, asked, now).unwrap();
+    assert_eq!((withheld(&an_order), withheld(&another)), (None, None));
+    let mut routine = automations::get(&conn, id, USER).unwrap().unwrap();
+    routine.fields.options.trading_enabled = false;
+    automations::save(&conn, &routine).unwrap();
+    assert_eq!(withheld(&an_order), Some(Withheld::NoOrders));
+    assert_eq!(withheld(&another), None);
+    routine.fields.enabled = false;
+    automations::save(&conn, &routine).unwrap();
+    assert_eq!(withheld(&an_order), Some(Withheld::Paused));
+    assert_eq!(withheld(&another), Some(Withheld::Paused));
 }
 
 /// What its runs asked goes with an automation, and a later one of them waits

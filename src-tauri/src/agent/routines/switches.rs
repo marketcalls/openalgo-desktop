@@ -29,24 +29,36 @@ pub fn all_paused(conn: &Connection) -> Result<bool> {
     Ok(stored.flatten().as_deref() == Some("true"))
 }
 
-/// Whether the automations of a bot may start runs now.
-pub fn may_run(conn: &Connection, bot: Option<i64>) -> Result<bool> {
+/// Whether the trader paused the automations of a bot: every one of them, or
+/// those of this bot.
+pub fn is_paused(conn: &Connection, bot: Option<i64>) -> Result<bool> {
     if all_paused(conn)? {
-        return Ok(false);
+        return Ok(true);
     }
-    let on = match bot {
+    let on: Option<bool> = match bot {
         None => conn.query_row(
             "SELECT automations_on FROM ag_builtin_bot WHERE id = 1",
             [],
             |r| r.get(0),
         ),
         Some(id) => conn.query_row(
-            "SELECT automations_on AND NOT archived FROM ag_bot WHERE id = ?1",
+            "SELECT automations_on FROM ag_bot WHERE id = ?1",
             [id],
             |r| r.get(0),
         ),
-    };
-    Ok(on.optional()?.unwrap_or(false))
+    }
+    .optional()?;
+    Ok(on != Some(true))
+}
+
+/// Whether the automations of a bot may start runs now.
+pub fn may_run(conn: &Connection, bot: Option<i64>) -> Result<bool> {
+    Ok(!is_paused(conn, bot)? && !is_archived(conn, bot)?)
+}
+
+fn is_archived(conn: &Connection, bot: Option<i64>) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM ag_bot WHERE id = ?1 AND archived)";
+    Ok(conn.query_row(sql, [bot], |r| r.get(0))?)
 }
 
 /// What a bot is called in an address.

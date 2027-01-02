@@ -229,6 +229,14 @@ pub struct Routine {
 }
 
 impl Routine {
+    /// Whether the trader turned it off. One that has had its last run, or its
+    /// one time, turned itself off as that run began.
+    pub fn was_turned_off(&self, now: DateTime<Utc>) -> bool {
+        let fields = &self.fields;
+        let is_over = fields.schedule.as_ref().is_some_and(|s| s.has_passed(now));
+        !fields.enabled && self.runs_left != Some(0) && !is_over
+    }
+
     /// The web's `routine_to_dict`. What only an automation of the web's has,
     /// code of its own, is null.
     pub fn to_json(&self) -> Value {
@@ -321,6 +329,14 @@ pub fn get(conn: &Connection, id: i64, user: &str) -> Result<Option<Routine>> {
 /// gone.
 pub fn offers_orders(conn: &Connection, id: i64, user: &str) -> Result<bool> {
     Ok(get(conn, id, user)?.is_some_and(|routine| routine.fields.options.trading_enabled))
+}
+
+/// The automation of a run; none once it is deleted. The row of a run goes
+/// with its automation, and otherwise only once the run has ended; its id is
+/// never given again.
+pub fn of_run(conn: &Connection, run: i64) -> Result<Option<Routine>> {
+    let sql = routines!("id = (SELECT routine_id FROM ag_routine_run WHERE id = ?1)");
+    Ok(conn.query_row(sql, [run], Routine::from_row).optional()?)
 }
 
 /// A bot's automations, the oldest first.

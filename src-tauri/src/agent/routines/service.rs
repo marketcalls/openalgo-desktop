@@ -16,6 +16,7 @@ use crate::agent::bots::store::Owner;
 use crate::agent::conversations::store::get_conversation;
 use crate::agent::events;
 use crate::agent::reply::Refusal;
+use crate::agent::unattended::ties;
 use crate::db::sqlite::write_transaction;
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -263,8 +264,16 @@ async fn on_one<T: Send + 'static>(
         Ok(done)
     });
     let done = done.await.map_err(failed(what))??;
-    events::routines_changed(app);
+    written(app).await;
     Ok(done)
+}
+
+/// Automations were changed: the pages read them again, and an approval that
+/// one of them waited for, and that holds no longer, ends before it can be
+/// turned on again.
+pub async fn written(app: &Arc<AppState>) {
+    events::routines_changed(app);
+    ties::settle(app).await;
 }
 
 /// Change an automation in the caller's transaction; or why not. `undoable`:
@@ -427,9 +436,9 @@ fn on_or_off(values: &Map<String, Value>, field: &str) -> std::result::Result<bo
 
 /// One of the switches over automations has changed: the pages read them
 /// again, and the prices that are watched are read again too.
-fn switched(app: &AppState) {
+async fn switched(app: &Arc<AppState>) {
     app.agent.watches().changed();
-    events::routines_changed(app);
+    written(app).await;
 }
 
 /// `PATCH /agent/api/bots/{ref}/automations` `{on}`.
@@ -449,7 +458,7 @@ pub async fn switch_bot(
     })
     .await?;
     events::bots_changed(app);
-    switched(app);
+    switched(app).await;
     success(json!({"on": on}))
 }
 
@@ -475,7 +484,7 @@ pub async fn pause_all(app: &Arc<AppState>, values: &Map<String, Value>) -> Answ
     written
         .await
         .map_err(failed("Could not change Pause all. Try again."))?;
-    switched(app);
+    switched(app).await;
     success(json!({"paused": paused}))
 }
 

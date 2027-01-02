@@ -45,6 +45,7 @@ pub mod triggers;
 pub mod webhooks;
 
 use crate::agent::bots::store::Owner;
+use crate::agent::run::PausedState;
 use crate::agent::unattended::{StartedFor, TurnOrigin};
 use crate::error::Result;
 use chrono::{DateTime, Utc};
@@ -59,14 +60,64 @@ pub fn bot_deleted(tx: &Connection, owner: &Owner, now: DateTime<Utc>) -> Result
     Ok(())
 }
 
+/// Why what a run of an automation asked for is given no more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Withheld {
+    Deleted,
+    /// The trader paused it: by its own switch, its bot's, or Pause all.
+    Paused,
+    /// It is on, and may offer no orders now: an order of it is withheld.
+    NoOrders,
+}
+
+impl Withheld {
+    /// What the trader is told.
+    pub fn words(self) -> &'static str {
+        match self {
+            Withheld::Deleted => "The automation that asked this was deleted, so nothing was done.",
+            Withheld::Paused => "The automation that asked this was paused, so nothing was done.",
+            Withheld::NoOrders => {
+                "The automation that asked this may not offer orders any more, so nothing was done."
+            }
+        }
+    }
+}
+
+/// The row of the run an answer was `started_for`; none when no automation
+/// started it.
+fn run_of(started_for: Option<StartedFor>) -> Option<i64> {
+    let run = started_for.filter(|by| by.origin == TurnOrigin::Routine)?;
+    Some(run.row)
+}
+
 /// Whether what an answer was `started_for` is an automation that has been
 /// deleted since: nothing it asks for is given any more.
-///
-/// Its run's row says so. A row goes with its automation, and otherwise only
-/// once its run has ended; its id is never given again.
 pub fn is_deleted(conn: &Connection, started_for: Option<StartedFor>) -> Result<bool> {
-    match started_for {
-        Some(run) if run.origin == TurnOrigin::Routine => Ok(!store::runs::exists(conn, run.row)?),
-        _ => Ok(false),
+    match run_of(started_for) {
+        Some(run) => Ok(store::of_run(conn, run)?.is_none()),
+        None => Ok(false),
     }
+}
+
+/// Why what a run asked for, and waits for, is given no more; none while it
+/// is, and for what no automation started.
+///
+/// The web still places the order of an automation that was paused, or may
+/// offer no orders, since it asked.
+pub fn withheld(
+    conn: &Connection,
+    asked: &PausedState,
+    now: DateTime<Utc>,
+) -> Result<Option<Withheld>> {
+    let Some(run) = run_of(asked.started_for) else {
+        return Ok(None);
+    };
+    let Some(routine) = store::of_run(conn, run)? else {
+        return Ok(Some(Withheld::Deleted));
+    };
+    if routine.was_turned_off(now) || switches::is_paused(conn, routine.owner.bot)? {
+        return Ok(Some(Withheld::Paused));
+    }
+    let may_offer = routine.fields.options.trading_enabled;
+    Ok((!may_offer && asked.asks_for_an_order()).then_some(Withheld::NoOrders))
 }

@@ -5199,6 +5199,37 @@ Feature: The Agent and the chart Assistant
     And approving it in the chat or on the phone places nothing
     And they are told that the automation was deleted
 
+  # Source: src-tauri/src/agent/routines/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "an_order_of_an_automation_that_was_held_back_is_approved_nowhere"
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "a_yes_reads_what_became_of_its_automation"
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "an_order_asked_for_after_the_pause_is_no_card"
+  @FR-AI-401
+  Scenario Outline: An automation is held back while its order waits
+    Given a run of an automation that asked to buy 1 SBIN
+    When the trader <change>
+    Then the order is no longer in the Inbox
+    And approving it in the chat or on the phone places nothing
+    And they are told that the automation <became>
+    And the order does not wait again once that is taken back
+
+    Examples:
+      | change                                            | became                        |
+      | pauses the automation                             | was paused                    |
+      | turns the automations of its bot off              | was paused                    |
+      | presses Pause all                                 | was paused                    |
+      | switches off that the automation may offer orders | may not offer orders any more |
+
+  # Source: src-tauri/src/agent/routines/store/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "the_order_of_a_last_run_is_still_the_traders_to_approve"
+  # Test: src-tauri/src/agent/chat/tests/routines.rs "a_call_that_is_no_order_ends_with_a_pause_only"
+  @FR-AI-401
+  Scenario: The last run of an automation asks for an order
+    Given an automation that runs once, or stops after its last run
+    And its run asked to buy 1 SBIN
+    Then the order waits for the trader, although the automation is off now
+    When they approve it
+    Then it is placed
+
   # Source: src-tauri/src/agent/conversations/store.rs
   # Test: src-tauri/src/agent/routines/reports/tests.rs "a_report_stays_when_a_message_above_it_is_asked_again"
   # Test: src-tauri/src/agent/chat/tests/follow_ups.rs "a_question_above_a_report_is_not_asked_again"

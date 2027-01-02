@@ -15,8 +15,10 @@
 //!   account reset, the daily boundary) and with the process (a restart).
 //!   What the trader asked for themselves keeps its rule: its card stays for
 //!   whoever signs in next, for its ten minutes;
-//! - **the automation**, for the answer of its run: once it is deleted, nothing
-//!   its run asked for is given.
+//! - **the automation**, for the answer of its run: once it is deleted or
+//!   paused, nothing its run asked for is given, and no order of it once it
+//!   may not offer orders any more ([`routines::withheld`]). Turned on again,
+//!   it has to ask again.
 //!
 //! [`end_if_broken`] asks it of an approval that is being given, so nothing
 //! depends on a sweep having run; [`settle`] ends the rest, and those whose
@@ -27,7 +29,7 @@ use crate::agent::chat::paused_state;
 use crate::agent::conversations::store::stamp;
 use crate::agent::inbox::store::SettledBy;
 use crate::agent::inbox::{self, After, WrotePast};
-use crate::agent::routines;
+use crate::agent::routines::{self, Withheld};
 use crate::agent::run::PausedState;
 use crate::db::sqlite::write_transaction;
 use crate::error::Result;
@@ -56,8 +58,8 @@ pub enum Broken {
     Session,
     Mode,
     Account,
-    /// The automation whose run asked was deleted.
-    Automation,
+    /// What became of the automation whose run asked.
+    Automation(Withheld),
 }
 
 impl Broken {
@@ -67,7 +69,7 @@ impl Broken {
             Broken::Session => "You signed out, or OpenAlgo restarted, after this was asked, so nothing was done. Ask the bot again.",
             Broken::Mode => "OpenAlgo was switched between live and analyzer mode after this was asked, so nothing was done. Ask the bot again.",
             Broken::Account => "Another broker account was connected after this was asked, so nothing was done. Ask the bot again.",
-            Broken::Automation => "The automation that asked this was deleted, so nothing was done.",
+            Broken::Automation(withheld) => withheld.words(),
         }
     }
 }
@@ -137,12 +139,17 @@ impl AskedUnder {
 }
 
 /// Why the approval of `paused` holds no longer.
-fn broken(conn: &Connection, paused: &PausedState, now: &Holds) -> Result<Option<Broken>> {
-    if routines::is_deleted(conn, paused.started_for)? {
-        return Ok(Some(Broken::Automation));
+fn broken(
+    conn: &Connection,
+    paused: &PausedState,
+    holds: &Holds,
+    now: DateTime<Utc>,
+) -> Result<Option<Broken>> {
+    if let Some(withheld) = routines::withheld(conn, paused, now)? {
+        return Ok(Some(Broken::Automation(withheld)));
     }
     let asked = paused.asked_under.as_ref();
-    Ok(asked.and_then(|asked| asked.broken(now)))
+    Ok(asked.and_then(|asked| asked.broken(holds)))
 }
 
 /// End the approval this resume has claimed when it holds no longer.
@@ -155,7 +162,7 @@ pub async fn end_if_broken(
     let ended = app
         .blocking(move |ctx| {
             let holds = Holds::now(ctx);
-            let Some(broken) = broken(&*ctx.sqlite.conn()?, &paused, &holds)? else {
+            let Some(broken) = broken(&*ctx.sqlite.conn()?, &paused, &holds, ctx.now())? else {
                 return Ok(None);
             };
             let end = End {
@@ -227,7 +234,7 @@ fn over(
     let Some(paused) = paused_state(&waits.pending) else {
         return Ok(None);
     };
-    let broken = broken(conn, &paused, holds)?;
+    let broken = broken(conn, &paused, holds, now)?;
     Ok(broken.map(|broken| (SettledBy::Withdrawn, broken.words())))
 }
 

@@ -25,7 +25,7 @@ use crate::agent::bots::store::bot_names;
 use crate::agent::contract::frames::WireId;
 use crate::agent::conversations::store as conversations;
 use crate::agent::leaving;
-use crate::agent::routines::{self, told::DELETED};
+use crate::agent::routines::{self, told::DELETED, Withheld};
 use crate::agent::run::{Decisions, PausedState};
 use crate::agent::unattended::StartedFor;
 use crate::error::Result;
@@ -149,21 +149,15 @@ fn origin_of(started_for: Option<StartedFor>) -> &'static str {
     started_for.map_or(CHAT, |s| s.origin.as_str())
 }
 
-/// Open what an answer leaves for the trader. The run of an automation that
-/// was deleted meanwhile leaves nothing that waits: its item is kept as
-/// settled, and nobody is alerted (the web's `_open`).
-fn leave(
-    tx: &Connection,
-    item: &NewItem,
-    started_for: Option<StartedFor>,
-    now: DateTime<Utc>,
-) -> Result<After> {
-    if !routines::is_deleted(tx, started_for)? {
+/// Open what an answer leaves for the trader. What is given no more by now,
+/// and `why`, leaves nothing that waits: its item is kept as settled, and
+/// nobody is alerted (the web's `_open`, of an automation that was deleted).
+fn leave(tx: &Connection, item: &NewItem, why: Option<&str>, now: DateTime<Utc>) -> Result<After> {
+    let Some(why) = why else {
         return open(tx, item, now);
-    }
+    };
     if let Some(id) = store::open(tx, item, now)? {
-        let it = Which::item(id);
-        store::settle(tx, &it, SettledBy::Resolved, DELETED, now)?;
+        store::settle(tx, &Which::item(id), SettledBy::Resolved, why, now)?;
     }
     Ok(After::changed(true))
 }
@@ -190,7 +184,8 @@ pub fn approval_asked(
         question: question_id(&state.user_message_id),
     };
     let item = store::approval(tx, &of, &paused.run_id, state, paused.expires_at.clone())?;
-    leave(tx, &item, state.started_for, now)
+    let withheld = routines::withheld(tx, state, now)?;
+    leave(tx, &item, withheld.map(Withheld::words), now)
 }
 
 /// What an answer that has ended leaves for the trader besides an approval.
@@ -230,6 +225,7 @@ pub fn answer_left(
         origin: origin_of(by.started_for),
         question: question_id(&by.question),
     };
+    let gone = routines::is_deleted(tx, by.started_for)?.then_some(DELETED);
     let mut after = After::default();
     for frame in &left.questions {
         let asked = frame["questions"].as_array().cloned().unwrap_or_default();
@@ -249,12 +245,12 @@ pub fn answer_left(
         });
         let about = frame["id"].as_str().unwrap_or_default();
         let item = store::question(tx, &of, about, &text, card)?;
-        after = after.and(leave(tx, &item, by.started_for, now)?);
+        after = after.and(leave(tx, &item, gone, now)?);
     }
     // The trader who asked reads it in the answer.
     if let Some(link) = left.sign_in.as_deref().filter(|_| of.origin != CHAT) {
         let item = store::sign_in(tx, &of, link)?;
-        after = after.and(leave(tx, &item, by.started_for, now)?);
+        after = after.and(leave(tx, &item, gone, now)?);
     }
     Ok(after)
 }

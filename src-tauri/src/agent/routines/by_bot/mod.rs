@@ -558,7 +558,7 @@ pub async fn carry_out(app: &Arc<AppState>, by: By, request: Request) -> Said<To
         Err(NOT_STORED.into())
     });
     if done.is_ok() && action != Action::List {
-        events::routines_changed(app);
+        service::written(app).await;
         if action == Action::Delete {
             events::inbox_changed(app);
         }

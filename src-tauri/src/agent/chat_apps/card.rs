@@ -16,7 +16,6 @@ use crate::agent::inbox::words::{call_summary, lacks};
 use crate::agent::reordering::can_hide;
 use crate::agent::run::calls::PendingCall;
 use crate::agent::run::PausedState;
-use crate::agent::tools::orders::MUTATING_TOOLS;
 use serde_json::Value;
 
 pub(crate) mod position;
@@ -75,13 +74,6 @@ fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whether a call is an order, by the tool that runs; what is not known for one
-/// is none.
-fn orders(call: &PendingCall) -> bool {
-    MUTATING_TOOLS.contains(&call.call.fn_name.as_str())
-        && call.requirement.tool_name == call.call.fn_name
-}
-
 /// Whether an order names the one contract or the one order it is for.
 fn names_one(call: &PendingCall) -> bool {
     let named = |arg: &str| match call.args.get(arg) {
@@ -89,7 +81,7 @@ fn names_one(call: &PendingCall) -> bool {
         Some(Value::Number(_)) => true,
         _ => false,
     };
-    orders(call) && (named("symbol") || named("order_id"))
+    call.is_order() && (named("symbol") || named("order_id"))
 }
 
 /// Whether `paused` waits for one exact order and nothing else, the only thing
@@ -102,7 +94,7 @@ pub(crate) fn is_one_order(paused: &PausedState) -> bool {
 fn lines(call: &PendingCall) -> String {
     let asked = &call.requirement;
     let mut lines = vec![on_one_line(&call_summary(&asked.tool_name, &asked.args))];
-    if orders(call) {
+    if call.is_order() {
         let args = asked.args.iter();
         lines.extend(args.map(|(name, v)| format!("{}: {}", label(name), value(v))));
     }

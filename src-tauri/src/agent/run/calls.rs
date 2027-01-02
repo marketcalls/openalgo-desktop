@@ -35,6 +35,7 @@ use crate::agent::safety::approval;
 use crate::agent::tool_guard::{self, read_arguments};
 use crate::agent::tools::ask;
 use crate::agent::tools::directory::{Directory, Meant};
+use crate::agent::tools::orders::MUTATING_TOOLS;
 use futures_util::FutureExt;
 use genai::chat::{ToolCall, ToolResponse};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,15 @@ pub struct PendingCall {
     /// What the audit trail keeps of the decision then (`Asked::on_record`).
     #[serde(default)]
     pub on_record: Option<Map<String, Value>>,
+}
+
+impl PendingCall {
+    /// Whether it is an order, by the tool that runs; what is not known for
+    /// one is none.
+    pub fn is_order(&self) -> bool {
+        MUTATING_TOOLS.contains(&self.call.fn_name.as_str())
+            && self.requirement.tool_name == self.call.fn_name
+    }
 }
 
 /// What becomes of a call that has come up.
