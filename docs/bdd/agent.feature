@@ -5312,6 +5312,120 @@ Feature: The Agent and the chart Assistant
     Then the lines are removed and OpenAlgo starts as usual
     And <later>
 
+  # Source: src-tauri/src/agent/routines/script/run.rs
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "what_its_code_found_is_told_and_nobody_was_asked"
+  # Test: src-tauri/src/agent/routines/script/tests.rs "a_script_without_alerts_tells_its_values_for_each_new_bar"
+  # Test: src-tauri/src/agent/routines/script/tests.rs "what_it_does_stays_as_it_was_made_and_code_places_no_orders"
+  @FR-AI-347
+  Scenario: Code reports with no AI
+    Given an automation of the kind Code whose script the trader approved
+    When its time comes and the script found something on a new bar
+    Then what it found is reported in a chat of the run
+    And no model was asked and no order was placed
+
+  # Source: src-tauri/src/agent/routines/script/run.rs
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "an_alert_wakes_the_bot_and_its_orders_wait"
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "a_check_that_can_never_ask_says_so"
+  @FR-AI-347
+  Scenario: A script wakes the bot
+    Given an automation of the kind Check then AI that runs a script
+    When the script raises an alert on a new bar
+    Then the bot is asked with the task and what the script found
+    And every order it offers waits for the trader
+
+  # Source: src-tauri/src/agent/routines/script/mod.rs
+  # Test: src-tauri/src/agent/routines/script/tests.rs "another_code_or_chart_is_another_script"
+  # Test: src-tauri/src/agent/routines/script/tests.rs "a_script_from_anyone_else_does_not_run"
+  # Test: src-tauri/src/agent/routines/script/tests.rs "another_script_waits_to_be_read_again"
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "code_nobody_read_does_not_run"
+  # Test: src-tauri/src/agent/routines/tests.rs "code_is_saved_with_the_dialogs_yes_and_runs_only_with_it"
+  @FR-AI-348
+  Scenario: Code that changed since it was read
+    Given an automation whose script the trader approved
+    When its code or its chart is changed without the dialog
+    Then it does not run
+    And its page says that its code waits to be read
+
+  # Source: src/components/agent/automations/ReadCodeDialog.tsx
+  # Test: src/components/agent/automations/AutomationCode.test.tsx "is saved only once its whole code was read and let run"
+  # Test: src/components/agent/automations/AutomationCode.test.tsx "says why code that does not compile cannot run, and takes no yes to it"
+  # Test: src/components/agent/automations/AutomationCode.test.tsx "another script is read again, and another name is not"
+  # Test: src/components/agent/automations/AutomationCode.test.tsx "one nobody has read says so, and runs once it was read"
+  @FR-AI-349
+  Scenario: The trader writes a script
+    Given the trader wrote a script for a new automation
+    When they add it
+    Then a dialog shows the whole code, its chart, when it runs and its time limit
+    And it is saved only with their yes, which a script that does not compile does not get
+
+  # Source: src/lib/agent/automationRequests.ts
+  # Test: src/components/agent/AutomationCodeRequest.test.tsx "shows all of a new script, line by line, and what runs it"
+  # Test: src/components/agent/AutomationCodeRequest.test.tsx "folds nothing away and says which line is longer than what shows"
+  # Test: src/components/agent/AutomationCodeRequest.test.tsx "a replaced script stands below the new one, with what else changes"
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "the_card_of_code_is_the_one_the_page_draws"
+  @FR-AI-349
+  Scenario: A bot writes a script
+    Given the trader asked a bot for an automation with code
+    When the bot calls for it
+    Then the card shows every line of the code, the chart, the times and that it places no orders
+    And a line that is longer than what shows is named
+
+  # Source: src-tauri/src/agent/routines/script/mod.rs
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "code_that_hides_something_is_shown_to_nobody"
+  # Test: src/components/agent/AutomationCodeRequest.test.tsx "without %s there is no yes"
+  @FR-AI-349
+  Scenario: A script that cannot be read whole
+    Given a script with a character nobody sees, or a card that lacks a part of it
+    When the trader would be asked
+    Then the server refuses the script before a card
+    And a card that lacks a part takes no yes
+
+  # Source: src-tauri/src/agent/routines/by_bot/mod.rs
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "code_is_saved_by_its_card_and_then_it_runs"
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "new_code_changes_the_code_alone"
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "an_approval_is_for_the_code_that_was_shown"
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "no_other_call_saves_or_starts_code"
+  # Test: src-tauri/src/agent/chat/tests/bot_routines.rs "code_is_a_card_the_trader_approves"
+  # Test: src-tauri/src/agent/chat_apps/card/tests.rs "what_is_no_order_is_approved_in_openalgo"
+  @FR-AI-350
+  Scenario: A bot saves code through its card alone
+    Given a chat with full access
+    When the bot saves the code of an automation
+    Then the trader is asked all the same
+    And their yes is for the code on that card
+
+  # Source: src-tauri/src/agent/unattended/line.rs
+  # Test: src-tauri/src/agent/unattended/tests.rs "a_script_has_places_of_its_own"
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "a_run_with_no_place_waits_for_its_turn"
+  @FR-AI-351
+  Scenario: Code waits for no answer
+    Given both places for answers are taken
+    When the time of an automation made of code comes
+    Then its script runs in a place of its own
+
+  # Source: src-tauri/src/agent/routines/script/found.rs
+  # Test: src-tauri/src/agent/routines/script/tests.rs "an_alert_is_told_once_and_by_the_run_after_its_bar"
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "a_run_that_found_nothing_new_is_quiet"
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "a_script_that_fails_is_told_from_the_third_time_in_a_row"
+  # Test: src-tauri/src/agent/routines/script/run/tests.rs "no_line_of_a_script_asks_the_trader_or_keeps_it_quiet"
+  @FR-AI-351
+  Scenario: One bar is told once
+    Given a run told an alert of the newest bar
+    When the next run comes before another bar closed
+    Then it is quiet
+
+  # Source: src/lib/agent/approvalCards.ts
+  # Test: src-tauri/src/agent/tools/spec_contract.rs "every_tool_that_asks_is_on_the_list_of_cards"
+  # Test: src/lib/agent/approvalCards.test.ts "%s has the card made for it: %s"
+  # Test: src/components/agent/AutomationCodeRequest.test.tsx "a call this page has no card for cannot be approved"
+  @FR-AI-352
+  Scenario: A tool the page does not know
+    Given a call of a tool that waits for the trader and that the page has no card for
+    When the trader looks at it
+    Then the page says it cannot tell what it would do
+    And Approve is off
+
+
     Examples:
       | why                                                          | later                                           |
       | the file is larger than 1 GB                                 | a later start looks at its size again           |

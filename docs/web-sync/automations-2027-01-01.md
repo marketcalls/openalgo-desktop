@@ -13,14 +13,14 @@ routine in its tables and its code, and so does the desktop; the trader reads
 | `1260b7f75` (#2748) results report into the bot's chat | yes | `routines/reports/` (migration 161) |
 | `0031d629c` (#2677) reports reach the alert channels | yes, through the sending of check-backs and watches | `routines/reports/places.rs`, `agent/also_send/` |
 | `1cb86752a` (#2681) started by a webhook call or an event | yes | `routines/calls/`, `routines/happenings/`, `routines/webhooks/` (migrations 162 and 163) |
-| `a4a9555fd` (#2736), `0a438f652` (#2740) Code, AI, and Check then AI | the page watch of Check then AI only | `routines/pages/` (migration 164), `agent/tools/websearch/watched.rs` |
+| `a4a9555fd` (#2736), `0a438f652` (#2740) Code, AI, and Check then AI | the page watch of Check then AI here, code in [automations-code-2027-01-02.md](automations-code-2027-01-02.md) | `routines/pages/` (migration 164), `agent/tools/websearch/watched.rs` |
 | `d73365655` (#2756) Pause all and a switch for each bot | the automations' switch | `routines/switches.rs` |
 | `d52991419` (#2749) background runs wait in a bounded queue | its lane for answers was here | `agent/unattended/` |
 | `303d84780` (#2750), `a3dc5eef3` (#2792), `6601794f6` (#2795) the trading panel, findings, one row of icons | what concerns automations | the same places |
 | `0f7e35cc4` (#2692) a scheduled routine trades on its own | later | [automations-trading-2027-01-02.md](automations-trading-2027-01-02.md) |
 
-Left out, with no row in their place: code runs, the code check, and the cards to read such code. The web's column
-names stay free for them.
+Code runs, the code check and the cards to read such code came later, in OpenScript:
+[automations-code-2027-01-02.md](automations-code-2027-01-02.md).
 
 ## An automation approves nothing
 
