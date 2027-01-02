@@ -114,10 +114,10 @@ export function EquityChart({ view, heading }: { view: BacktestView; heading?: H
             vectorEffect="non-scaling-stroke"
           />
         </svg>
-        <span className="pointer-events-none absolute top-0 left-0 text-[10px] tabular-nums text-muted-foreground">
+        <span className="pointer-events-none absolute top-0 left-0 rounded-sm bg-card/80 pr-1 text-[10px] tabular-nums text-muted-foreground">
           {rupees(range.high)}
         </span>
-        <span className="pointer-events-none absolute bottom-0 left-0 text-[10px] tabular-nums text-muted-foreground">
+        <span className="pointer-events-none absolute bottom-0 left-0 rounded-sm bg-card/80 pr-1 text-[10px] tabular-nums text-muted-foreground">
           {rupees(range.low)}
         </span>
       </div>
@@ -165,7 +165,7 @@ export function DrawdownChart({
             />
           )}
         </svg>
-        <span className="pointer-events-none absolute bottom-0 left-0 text-[10px] tabular-nums text-muted-foreground">
+        <span className="pointer-events-none absolute bottom-0 left-0 rounded-sm bg-card/80 pr-1 text-[10px] tabular-nums text-muted-foreground">
           {pct(deepest)}
         </span>
       </div>
