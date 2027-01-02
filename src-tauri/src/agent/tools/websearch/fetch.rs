@@ -61,7 +61,7 @@ pub(super) async fn readers(app: &Arc<AppState>, config: &Config) -> Vec<Reader>
 /// The page as `reader` reads it. This computer keeps no copy of any.
 pub(super) async fn read_by(net: &Net, (name, key): &Reader, url: &str, age: Age) -> Outcome {
     match key {
-        Some(key) => keyed::fetch_with(net, *name, url, key, age).await,
+        Some(key) => keyed::fetch_with(net, name, url, key, age).await,
         None => page_reader::fetch(net, url).await,
     }
 }
