@@ -96,6 +96,9 @@ fn the_traders_words_are_only_those_they_typed() {
         t0(),
     )
     .unwrap();
+    let there = json!([{"type": "run_options"}, among_others()]);
+    let in_a_channel = Some(&there);
+    add_message(&c, conv.id, "user", "said", None, in_a_channel, t0()).unwrap();
     let words = trader_messages(&c, conv.id, 10).unwrap();
     let words: Vec<&str> = words.iter().map(|(text, _)| text.as_str()).collect();
     assert!(words.contains(&"typed"));

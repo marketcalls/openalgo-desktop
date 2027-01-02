@@ -121,7 +121,12 @@ async fn unreadable(ctx: &ToolCtx, reads: &[ConnectorRead]) -> Option<ToolOutcom
         if !ctx.caps.mcp_enabled {
             return correct("connectors are off for this answer", "Leave it out.");
         }
-        let words = Words::Turn(ctx.operator_message.text());
+        // The page's reads take none of these words either.
+        let said = match ctx.among_others {
+            true => String::new(),
+            false => ctx.operator_message.text(),
+        };
+        let words = Words::Turn(said);
         let (app, scope) = (&ctx.app, &ctx.scope);
         let found = allowed(app, ctx.surface, scope, &read.tool, &read.args, words).await;
         if let Err(not) = found {

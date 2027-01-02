@@ -9,11 +9,13 @@ use super::own_bots::{
     DIRECT, PICKED, SERVER, STRANGER, TRADER,
 };
 use crate::agent::bots::lasting;
+use crate::agent::bots::notice::store::NOTICE_EVERY;
 use crate::agent::chat::tests::live::{held, order};
 use crate::agent::chat::tests::session_end::{times_sent, ORDERS};
 use crate::agent::chat::tests::unattended::Trades;
 use crate::agent::chat_apps::codes::WRONG;
 use crate::agent::chat_apps::{discord, messenger};
+use crate::agent::conversations::store::trader_messages;
 use crate::agent::inbox::WROTE_PAST;
 use crate::agent::testing::Reply;
 use crate::messaging::channels::ChannelName;
@@ -411,6 +413,45 @@ async fn outside(b: &OwnBots) -> bool {
     let chat = chats(&b.h).await[0]["id"].as_i64().unwrap();
     let conn = b.h.ctx().sqlite.conn().unwrap();
     lasting::has_read_outside(&conn, chat).unwrap()
+}
+
+/// SECURITY: a view of the chat sends a connector only what the trader wrote
+/// there ([`trader_messages`]), and what was written where others read along
+/// is not that.
+#[tokio::test]
+async fn what_is_said_in_a_server_channel_lets_no_view_send_it_on() {
+    let b = with_a_channel(vec![says("Hello."), says("It is up."), says("Noted.")]).await;
+    b.fake.sends(&typed(TRADER, DIRECT, "How is SBIN?"));
+    told(&b, DIRECT, 2).await;
+    b.settled(DISCORD).await;
+    b.fake.sends(&in_the_server(TRADER, PICKED, "And INFY?"));
+    told(&b, PICKED, 1).await;
+    b.settled(DISCORD).await;
+    b.fake.sends(&typed(TRADER, DIRECT, "Thanks"));
+    told(&b, DIRECT, 3).await;
+    b.settled(DISCORD).await;
+    let chat = chats(&b.h).await[0]["id"].as_i64().unwrap();
+    let said = trader_messages(&b.h.ctx().sqlite.conn().unwrap(), chat, 10).unwrap();
+    let said: Vec<&str> = said.iter().map(|(words, _)| words.as_str()).collect();
+    assert_eq!(said, ["How is SBIN?", "", "Thanks"]);
+}
+
+/// SECURITY: what is said there is no fact about the trader that their bots
+/// keep.
+#[tokio::test]
+async fn nothing_said_in_a_server_channel_is_noticed() {
+    let answers = (0..=NOTICE_EVERY).map(|_| says("Noted.")).collect();
+    let b = with_a_channel(answers).await;
+    let on = json!({"memory_notice": true});
+    let (s, v) = b.h.json("PUT", "/agent/api/settings", Some(on)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    for n in 1..=NOTICE_EVERY {
+        b.fake
+            .sends(&in_the_server(TRADER, PICKED, "I trade weekly options."));
+        told(&b, PICKED, n).await;
+        b.settled(DISCORD).await;
+    }
+    assert_eq!(b.h.fake.sent().len(), NOTICE_EVERY, "no pass asks a model");
 }
 
 /// The web's `test_each_command_answers_the_paired_user`,

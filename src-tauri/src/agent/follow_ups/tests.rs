@@ -442,6 +442,38 @@ fn a_message_handed_to_an_answer_waits_until_it_is_taken_in() {
     assert!(!waiting(&c, id)[0].steering);
 }
 
+/// SECURITY: a message from a place where others read along stays marked when
+/// an answer takes it in, and one whose place cannot be read is marked too.
+#[test]
+fn what_was_written_among_others_stays_marked() {
+    let from = |reply_to: Value| {
+        json!({
+            "kind": "discord", "external_id": "1", "chat_id": "2", "through": "3",
+            "reply_to": reply_to,
+        })
+    };
+    for (app, marked) in [
+        (None, false),
+        (Some(from(Value::Null)), false),
+        (Some(from(json!("4"))), true),
+        (Some(json!("discord")), true),
+    ] {
+        let c = db();
+        let id = chat(&c);
+        let options: Map<String, Value> = app.into_iter().map(|a| ("channel".into(), a)).collect();
+        let m = Sent {
+            options,
+            ..sent("Also INFY")
+        };
+        let waits = queue_it(&c, id, m);
+        assert!(mark_steering(&c, id, &[waits.id]).unwrap());
+        let taken = take_in(&c, id, &[waits.id], "Also INFY", None, t0()).unwrap();
+        assert!(taken.is_some());
+        let words = conversations::trader_messages(&c, id, 10).unwrap();
+        assert_eq!(words[0].0.is_empty(), marked, "{:?}", words);
+    }
+}
+
 /// Some of them gone is none of them handed over, asked or taken in.
 #[test]
 fn messages_sent_together_go_together_or_not_at_all() {

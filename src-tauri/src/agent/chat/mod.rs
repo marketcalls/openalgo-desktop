@@ -49,6 +49,14 @@ pub struct Caller {
     pub app: Option<Account>,
 }
 
+impl Caller {
+    /// Whether they wrote where others read along: what is there is not taken
+    /// for the trader's own word.
+    fn among_others(&self) -> bool {
+        self.app.as_ref().is_some_and(|there| !there.is_private())
+    }
+}
+
 /// An answer the route streams: its frames, and the slot of a page that
 /// follows it again.
 pub struct Streaming {
@@ -220,6 +228,7 @@ async fn ask(
         },
         trading_asked: request::trading_asked(body),
         chat_app: caller.app.is_some(),
+        among_others: caller.among_others(),
         web_search,
         chart_context: request::chart_context_of(body),
         runtime_lines: lines.clone(),
@@ -243,6 +252,7 @@ async fn ask(
         &lines,
         web_search,
         attachments::stored_metadata(&files),
+        caller.among_others(),
     );
     build::keep_first_model(app, conversation.id, model_id, parts.bot_model).await;
     let user_row = match &asks {
@@ -475,6 +485,7 @@ pub async fn resume(
         started_for: None,
         trading_asked: request::trading_asked(&body),
         chat_app: caller.app.is_some(),
+        among_others: caller.among_others(),
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),
         chart_context: request::chart_context_of(&body),

@@ -5,6 +5,7 @@
 use super::Refusal;
 use crate::agent::attachments::{self, Attachment};
 use crate::agent::contract::tool::Surface;
+use crate::agent::conversations::store::among_others;
 use crate::agent::run::Decisions;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
@@ -194,6 +195,7 @@ pub fn run_options_notice(
     runtime_lines: &[String],
     web_search: bool,
     files: Vec<Value>,
+    others_read: bool,
 ) -> Option<Value> {
     let mut entry = Map::new();
     entry.insert("type".into(), json!(RUN_OPTIONS_NOTICE));
@@ -212,6 +214,9 @@ pub fn run_options_notice(
     }
     if !files.is_empty() {
         notices.push(json!({"type": ATTACHMENTS_NOTICE, "items": files}));
+    }
+    if others_read {
+        notices.push(among_others());
     }
     (!notices.is_empty()).then_some(Value::Array(notices))
 }
@@ -365,10 +370,11 @@ mod tests {
     #[test]
     fn run_options_round_trip() {
         let lines = vec!["symbol: INFY".to_string()];
-        let n = run_options_notice(Some("low"), &lines, false, vec![json!({"name": "a"})]).unwrap();
+        let n = run_options_notice(Some("low"), &lines, false, vec![json!({"name": "a"})], true)
+            .unwrap();
         assert_eq!(n[1]["type"], ATTACHMENTS_NOTICE);
         assert_eq!(run_options_of(&n), (Some("low".into()), lines, false));
-        assert_eq!(run_options_notice(None, &[], true, vec![]), None);
+        assert_eq!(run_options_notice(None, &[], true, vec![], false), None);
         assert_eq!(run_options_of(&json!([])), (None, vec![], true));
     }
 

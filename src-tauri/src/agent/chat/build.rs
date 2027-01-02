@@ -248,6 +248,8 @@ pub struct Turnkey {
     pub trading_asked: bool,
     /// A paired chat app asks, and its answer is read there as text.
     pub chat_app: bool,
+    /// It asks where others read along.
+    pub among_others: bool,
     pub web_search: bool,
     pub chart_context: Option<Map<String, Value>>,
     pub runtime_lines: Vec<String>,
@@ -726,6 +728,7 @@ pub async fn run_parts(
         outside: OutsideText::from_the_start(key.files.count > 0),
         unattended: started_for,
         chat_app: key.chat_app,
+        among_others: key.among_others,
         cancel,
     };
     let tools = tools_for(app, &ctx, quick);
