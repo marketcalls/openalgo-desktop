@@ -2357,14 +2357,36 @@ Feature: The Agent and the chart Assistant
     Then the message box holds the file "Message from Excalidraw.txt", and nothing is sent
     And if the trader sends it, the Agent reads it as text from outside, never as what the trader asked for
 
-  # Source: src/lib/agent/mcpApps/network.ts
-  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "opens no link to OpenAlgo or this computer, and does not ask"
+  # Source: src-tauri/src/agent/apps/link.rs, src/lib/agent/mcpApps/network.ts
+  # Test: src-tauri/src/agent/apps/tests/link.rs
+  # Test: src-tauri/src/server/tests/agent_apps.rs "a_link_is_judged_before_the_trader_is_asked"
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "asks OpenAlgo about a link first, and shows and opens the address it answers with"
   # Test: src/lib/agent/mcpApps/network.test.ts
   @FR-AI-305
-  Scenario: A page opens a link
-    Given a connector's page that wants to open a link
-    Then the trader reads the whole address, and it opens in the browser only after "Open link"
-    And a link to OpenAlgo's own address, its sign-out among them, is refused without asking
+  Scenario Outline: A page opens a link
+    Given OpenAlgo open at "http://127.0.0.1:5000", with the public address "https://algo.example.com"
+    And a page of a connector on the internet
+    When the page wants to open "<link>"
+    Then <what happens>
+
+    Examples:
+      | link                                      | what happens                                                                         |
+      | https://draw.example.org/board            | the trader reads the whole address, and it opens in the browser only after "Open link" |
+      | https://algo.example.com/auth/logout      | it is refused without asking, as is any other port and spelling of that name         |
+      | http://127.0.0.1:5000/auth/logout         | it is refused without asking, as is every name and number of this computer           |
+      | http://192.168.1.1/reboot                 | it is refused without asking, for its connector is not on the trader's network       |
+
+  # Source: src/components/agent/mcpApps/useViewQuestions.ts, src/components/agent/mcpApps/McpAppDialogs.tsx
+  # Test: src/components/agent/mcpApps/useViewQuestions.test.tsx
+  # Test: src/components/agent/mcpApps/McpAppCard.test.tsx "asks nothing more after two no's, until the trader opens the view again"
+  @FR-AI-305
+  Scenario: A page asks one thing after another
+    Given the trader has just pressed "Allow once" for a connector's page
+    When the page asks for another call, or a link, in the same moment
+    Then that question comes up as a new one: "Decline" has the focus and its "Allow once" cannot be pressed yet
+    And no other view of the chat can ask meanwhile
+    When the trader says no twice in a row
+    Then the page can ask nothing more, and the card says so with "Open again"
 
   # Source: src-tauri/src/agent/apps/reach.rs
   # Test: src-tauri/src/server/tests/agent_apps.rs "without_a_sign_in_nothing_is_sent_and_nothing_reached"

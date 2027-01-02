@@ -197,11 +197,23 @@ the safe side:
   trader's, with "From <connector>:" before it, so a page can ask for an order in the
   trader's name. Here nothing is sent, and the Agent reads the file as text from outside.
 - **A link never leads to OpenAlgo.** The browser opens a link as it opens an address the
-  trader typed, sign-in and all, so `/auth/logout` would sign the trader out. Any other
-  link opens in the trader's browser after the trader read all of it.
+  trader typed, sign-in and all, so `/auth/logout` would sign the trader out. The page in
+  the browser knows only the address it was loaded from, so the server judges every link
+  first (`POST /agent/api/apps/<chat>/link`, `agent/apps/link.rs`), with what also decides
+  the policy: refused are the public host, the feed's, those a broker sends the trader back
+  to and the one the trader has open, on any port; this computer, unless the connector
+  runs on it and the port is not OpenAlgo's; and the trader's network, unless the connector
+  is on it, because a router acts on a visit too. Any other link opens in the trader's
+  browser after the trader read all of it, in the very spelling that was judged. A name on
+  the internet that leads to a private number is not seen through: the browser looks it up
+  itself, later.
 - **The trader reads all a call sends.** The web shows the first 2,000 characters. "Allow
-  once" and "Open link" cannot be pressed for the first 0.6 seconds, because a page chooses
-  when its question comes up and could have the trader click there at that moment.
+  once" and "Open link" cannot be pressed for the first 0.6 seconds of each question,
+  because a page chooses when its question comes up and could have the trader click there at
+  that moment.
+- **One question at a time, and not for ever.** The web lets each view ask for a call and a
+  link at once, and again after every no. Here one question is on the screen, whichever view
+  asks, and after two no's in a row a view asks nothing more until the trader opens it again.
 - **An approval is for the call, the tool and the connector as they were**, and only for the
   sign-in it was asked in.
 - **A page whose connector moved to another address is not shown**, nor is one whose
