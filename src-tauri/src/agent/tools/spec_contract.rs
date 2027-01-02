@@ -96,22 +96,19 @@ struct LeftOut {
 }
 
 /// `profile_update`: a bot's name and job are the trader's to change, in its
-/// settings (`tools/memory.rs`). `routine_code`: no automation runs code
-/// (`tools/routines.rs`), and the toolkit's line says nothing of it.
-const LEFT_OUT: [LeftOut; 2] = [
-    LeftOut {
-        toolkit: "memory",
-        tools: &["profile_update"],
-        from: "across chats, forget it on request, and change its own name when asked.",
-        to: "across chats, and forget it on request.",
-    },
-    LeftOut {
-        toolkit: "routines",
-        tools: &["routine_code"],
-        from: "on a schedule",
-        to: "on a schedule",
-    },
-];
+/// settings (`tools/memory.rs`).
+const LEFT_OUT: [LeftOut; 1] = [LeftOut {
+    toolkit: "memory",
+    tools: &["profile_update"],
+    from: "across chats, forget it on request, and change its own name when asked.",
+    to: "across chats, and forget it on request.",
+}];
+
+/// The web's tools whose words and arguments are the desktop's own, each with
+/// what it must still be: one that waits for the trader. `routine_code` saves
+/// OpenScript with its chart here, and Python on the web
+/// (`tools/routines/code.rs`).
+const WORDED_HERE: [&str; 1] = ["routine_code"];
 
 /// The web's tool that only a run with a connector that asks first is given.
 /// The recorded toolkit `mcp` (`specs_ahead.json`: `list_mcp_tools`,
@@ -238,7 +235,10 @@ pub fn assert_toolkit(group: &ToolGroup, ctx: &ToolCtx) {
         .collect();
     assert_eq!(names, web_names, "tools of {}", group.key);
     for t in &tools {
-        assert_tool(t.spec());
+        match WORDED_HERE.contains(&t.spec().name) {
+            true => assert!(t.spec().needs_approval, "{} waits", t.spec().name),
+            false => assert_tool(t.spec()),
+        }
     }
 }
 

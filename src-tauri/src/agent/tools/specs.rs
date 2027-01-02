@@ -54,8 +54,8 @@ static CARRIED: LazyLock<Vec<Hunk>> = LazyLock::new(|| {
 /// The web's words that would send the model to something the desktop does
 /// not have, and what it reads instead: the tool, the web's words (in its
 /// description once), ours. The web's watches read a price every 15 seconds,
-/// and the desktop's read each one; its routines may run code and place orders
-/// on their own, and the desktop's do neither.
+/// and the desktop's read each one; the code of its routines is Python, and the
+/// desktop's OpenScript, which places no orders.
 const DESKTOP_WORDS: [(&str, &str, &str); 5] = [
     (
         "call_mcp_tool",
@@ -70,12 +70,12 @@ const DESKTOP_WORDS: [(&str, &str, &str); 5] = [
     (
         "routine_manage",
         "Pick what runs. An AI routine (this tool) is a turn of yours each run: for\njudgement, reading the news, web research. To watch something, a check\nthen AI routine is cheaper: give ``watch_url`` and you wake, with what changed\non the page, only when it changes; a check written as Python goes through\nroutine_code. For deterministic work (a fixed calculation, a report from the\nAPI, an order rule) write a code routine with routine_code instead: it runs\nno model at all.",
-        "Each run is a turn of yours: no routine runs code. To watch a page, a check\nis cheaper: give ``watch_url`` and you wake, with what changed on the page, only\nwhen it changes. Each time it looks is one of the day's web calls.",
+        "Pick what runs. An AI routine (this tool) is a turn of yours each run: for\njudgement, reading the news, web research. To watch a page, a check is cheaper:\ngive ``watch_url`` and you wake, with what changed on the page, only when it\nchanges. Each time it looks is one of the day's web calls. For a rule on price\nbars (an indicator, a crossing, a level) write OpenScript with routine_code\ninstead: it runs no model at all, or wakes you only when its alert fires.",
     ),
     (
         "routine_manage",
         "Resuming a routine that places orders on its own goes through routine_resume,\nwhich the trader approves.",
-        "No routine places an order on its own: in one that may offer orders, the trader\napproves each. Only the trader turns that on, and web search, on the Automations\npage. Resuming one that may offer orders goes through routine_resume, which the\ntrader approves.",
+        "Only the trader lets a routine offer orders, place them on its own or search the\nweb, on the Automations page. In one that may offer orders they approve each,\nunless they let it trade on its own. Resuming one that may offer orders goes\nthrough routine_resume, which the trader approves.",
     ),
     (
         "routine_resume",
@@ -90,7 +90,7 @@ const DESKTOP_ARGUMENTS: [(&str, &str, &str, &str); 1] = [(
     "routine_manage",
     "ai_runs_per_day",
     "Changing it turns\noff trading on its own, as a new task or schedule does.",
-    "More than it has\nnow waits for the trader's approval.",
+    "Changing it turns\noff trading on its own, as a new task or schedule does. More than it has\nnow waits for the trader's approval.",
 )];
 
 /// The web's description of tool `name` in the desktop's words.
@@ -343,7 +343,7 @@ mod tests {
         }
         for (name, entry) in SPECS["tools"].as_object().into_iter().flatten() {
             let text = entry.to_string();
-            for theirs in ["routine_code", "on its own goes"] {
+            for theirs in ["check written as Python", "on its own goes"] {
                 assert!(!text.contains(theirs), "{name}: {theirs}");
             }
         }

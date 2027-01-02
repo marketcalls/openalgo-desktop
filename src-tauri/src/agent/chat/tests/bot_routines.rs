@@ -125,6 +125,75 @@ async fn a_delete_is_a_card_the_trader_approves() {
     }
 }
 
+const CODE: &str = "study(\"Cross\")\nalert(close > open, \"Up\")\n";
+
+fn save_code(more: Value) -> Reply {
+    let mut args = json!({
+        "code": CODE, "name": "Cross", "symbol": "NIFTY", "exchange": "NSE_INDEX",
+        "interval": "15m", "when": "every 15m",
+    });
+    for (field, value) in more.as_object().unwrap() {
+        args[field] = value.clone();
+    }
+    calls("routine_code", args)
+}
+
+/// Code is saved by the card that shows it whole, at every level a chat can
+/// have, and the approved code runs.
+#[tokio::test]
+async fn code_is_a_card_the_trader_approves() {
+    for level in [Level::Ask, Level::Full] {
+        let (h, conv, _) = asked(vec![says("What for?")]).await;
+        {
+            let conn = h.ctx().sqlite.conn().unwrap();
+            let owner = Owner {
+                user: USER.into(),
+                bot: None,
+            };
+            level_store::set_bot(&conn, &owner, level).unwrap();
+        }
+        // Half a chart is answered at once, and nobody is asked.
+        h.fake.push(save_code(json!({"interval": ""})));
+        h.fake.push(save_code(json!({"time_limit": 30})));
+        h.fake.push(says("Saved."));
+        ask(&h, json!({"message": "write it", "conversation_id": conv})).await;
+        let sent = h.fake.sent()[2].to_string();
+        assert!(
+            sent.contains("Not saved. The code runs on one chart"),
+            "{}",
+            sent
+        );
+        let card = chat_of(&h, conv).await["open_requests"][0].clone();
+        let shown = &card["requirements"][0];
+        assert_eq!(shown["tool_name"], "routine_code", "{}", card);
+        assert_eq!(shown["args"]["code"], CODE);
+        assert_eq!(shown["args"]["time_limit"], 30);
+        assert!(listed(&h).await.is_empty(), "nobody has approved it");
+        let (s, v) = approve(&h, card["run_id"].as_str().unwrap(), conv).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        let made = listed(&h).await.remove(0);
+        assert_eq!(
+            (&made["kind"], &made["code_approved"], &made["enabled"]),
+            (&json!("code"), &json!(true), &json!(true))
+        );
+        let sql = "SELECT args FROM ag_audit WHERE phase = 'decision'";
+        let trail: String = {
+            let conn = h.ctx().logs.conn().unwrap();
+            conn.query_row(sql, [], |r| r.get(0)).unwrap()
+        };
+        assert!(
+            trail.contains("sha256 ") && trail.contains("NIFTY"),
+            "{}",
+            trail
+        );
+        assert!(
+            !trail.contains("alert(") && !trail.contains("Cross"),
+            "{}",
+            trail
+        );
+    }
+}
+
 /// A run asks for more of itself: it has no tool for that, and nothing is
 /// made or deleted.
 #[tokio::test]

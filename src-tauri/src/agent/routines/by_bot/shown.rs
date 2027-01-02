@@ -25,6 +25,8 @@ use std::collections::BTreeMap;
 
 /// How many next runs the bot is told.
 const NEXT_TOLD: usize = 3;
+/// What of a card with code the audit trail keeps ([`on_record`]).
+const ON_RECORD: [&str; 5] = ["action", "routine", "kind", "chart", "time_limit"];
 const OTHERS_NOTE: &str =
     "Another bot's routine can be paused, resumed or deleted from here, never changed.";
 
@@ -110,6 +112,15 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
     if !channels.is_empty() {
         args.insert("also_sends_to".into(), json!(channels));
     }
+    if fields.kind() != Kind::Ai {
+        args.insert("kind".into(), json!(fields.kind().as_str()));
+    }
+    if let (Action::Code, Some(script)) = (request.action, &fields.script) {
+        args.insert("code".into(), json!(script.code));
+        args.insert("chart".into(), json!(script.chart));
+        args.insert("time_limit".into(), json!(script.seconds()));
+        args.insert("paused".into(), json!(!fields.enabled));
+    }
     if let (Action::Change, Some(before)) = (request.action, &done.before) {
         args.insert("before".into(), Value::Object(changeable(tx, before)?));
     }
@@ -117,6 +128,20 @@ pub(super) fn card(tx: &Connection, by: &By, request: &Request, done: &Done) -> 
         args,
         unshown: Vec::new(),
     })
+}
+
+/// What the audit trail keeps of the trader's answer to a card with code: what
+/// runs, on which chart, and the code as its hash. Not its name or its task,
+/// which go with the automation.
+pub(super) fn on_record(request: &Request, done: &Done, card: &Card) -> Option<Map<String, Value>> {
+    let script = done.about()?.fields.script.as_ref()?;
+    if request.action != Action::Code {
+        return None;
+    }
+    let mut kept = card.args.clone();
+    kept.retain(|field, _| ON_RECORD.contains(&field.as_str()));
+    kept.insert("code".into(), json!(format!("sha256 {}", script.hash())));
+    Some(kept)
 }
 
 /// The card of a call about an automation that is not there, or not theirs.
@@ -167,6 +192,17 @@ pub(super) fn told(
                 line, ahead, often
             ),
             "Made",
+        ),
+        Action::Code if done.before.is_none() => (
+            format!("Made {}.{} Its code places no orders.", line, ahead),
+            "Made",
+        ),
+        Action::Code => (
+            format!(
+                "Saved the code of {}.{} Its name, its task and when it runs stay as they were.",
+                line, ahead
+            ),
+            "Saved the code of",
         ),
         Action::Pause => (format!("Now {}.", line), "Paused"),
         Action::Resume => (format!("Now {}.{}{}", line, ahead, often), "Resumed"),

@@ -142,8 +142,19 @@ impl Script {
         })
     }
 
-    /// Whether `shown`, what the page's dialog had before the trader said yes,
-    /// is this script.
+    /// The script as the trader is shown it before they say yes to it.
+    pub fn shown(&self) -> Value {
+        let chart = &self.chart;
+        json!({
+            "code": self.code,
+            "symbol": chart.symbol,
+            "exchange": chart.exchange,
+            "interval": chart.interval,
+        })
+    }
+
+    /// Whether `shown`, what the trader had before them when they said yes, is
+    /// this script.
     pub fn is_what_was_shown(&self, shown: &Value) -> bool {
         let same = |field: &str, text: &str| shown[field].as_str() == Some(text);
         same("code", &self.code)

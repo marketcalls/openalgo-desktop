@@ -24,6 +24,12 @@
 //!
 //! What came in with a file is turned on by the trader alone, whichever bot's
 //! chat asks, and a chat that was told its name has read a file's words.
+//!
+//! SECURITY: **code is saved by a card alone** ([`Action::Code`]), which shows
+//! the whole script, its chart, when it runs and for how long. The yes to that
+//! card is the trader's yes to that script ([`checks::Asked::read`]): without
+//! it nothing of the call stays. Code a bot could change any other way would
+//! be code nobody read.
 
 mod shown;
 
@@ -33,7 +39,9 @@ mod tests;
 pub use shown::unread;
 
 use super::checks::{self, Asked};
+use super::pages::Check;
 use super::schedule::Said;
+use super::script::Script;
 use super::store::{self, Routine};
 use super::{limits, service};
 use crate::agent::bots::lasting::{self, legible, Asker};
@@ -64,6 +72,9 @@ const MAY_SET: [&str; 7] = [
     "kind",
     "check",
 ];
+/// What only [`Action::Code`] may set, and all it sets of an automation that
+/// is there.
+const OF_CODE: [&str; 3] = ["code", "chart", "time_limit"];
 
 /// How much of what the trader typed is kept for a run's web searches.
 const SEARCH_WORDS_CHARS: usize = 4000;
@@ -80,6 +91,7 @@ const MOVED_ON: &str = "What the trader approved has changed since, so nothing w
 
 /// Why the trader is asked about a call, as its card tells them.
 const DELETES: &str = "OpenAlgo always asks before an automation is deleted.";
+const SAVES_CODE: &str = "OpenAlgo always asks before an automation's code is saved.";
 const MAY_OFFER: &str = "It may offer you orders, so OpenAlgo asks first.";
 const RUNS_AGAIN: &str = "The bot asks you before it resumes this.";
 const SEARCHES: &str = "It may search the web, and this chat may not, so OpenAlgo asks first.";
@@ -100,6 +112,8 @@ pub enum Action {
     Pause,
     Resume,
     Delete,
+    /// Save a script: for an automation that is there, or for a new one.
+    Code,
 }
 
 impl Action {
@@ -125,6 +139,7 @@ impl Action {
             Action::Pause => "pause",
             Action::Resume => "resume",
             Action::Delete => "delete",
+            Action::Code => "code",
         }
     }
 
@@ -134,6 +149,7 @@ impl Action {
             Action::List => "Not read.",
             Action::Create => "Not made.",
             Action::Delete => "Not deleted.",
+            Action::Code => "Not saved.",
             _ => "Not changed.",
         }
     }
@@ -231,6 +247,7 @@ impl Done {
     fn why(&self, by: &By, request: &Request) -> Option<&'static str> {
         match request.action {
             Action::Delete => return Some(DELETES),
+            Action::Code => return Some(SAVES_CODE),
             Action::Pause => return None,
             _ => {}
         }
@@ -251,7 +268,7 @@ impl Done {
         if !after.fields.options.to.is_empty() {
             return Some(SENDS);
         }
-        let watches = after.fields.check.is_some();
+        let watches = matches!(after.fields.check, Some(Check::Url { .. }));
         if watches && !by.web_search {
             return Some(READS);
         }
@@ -270,9 +287,13 @@ impl Done {
 /// What a call sets, its schedule in the form it is stored in. That is read at
 /// `at`: "in 30 minutes" is so many after the trader was asked, not after they
 /// approved.
-fn fixed(values: &Map<String, Value>, at: DateTime<Utc>) -> Said<Map<String, Value>> {
-    let mut values = values.clone();
-    values.retain(|field, _| MAY_SET.contains(&field.as_str()));
+fn fixed(request: &Request, at: DateTime<Utc>) -> Said<Map<String, Value>> {
+    let mut values = request.values.clone();
+    let (code, here) = (request.action == Action::Code, request.routine > 0);
+    values.retain(|field, _| {
+        let of_code = code && OF_CODE.contains(&field.as_str());
+        of_code || (MAY_SET.contains(&field.as_str()) && !(code && here))
+    });
     if let Some(words) = values.get("schedule").filter(|words| !words.is_null()) {
         let schedule = checks::schedule_of(Some(words), at)?;
         values.insert("schedule".into(), schedule.to_json());
@@ -329,12 +350,17 @@ fn apply(
     at: DateTime<Utc>,
     now: DateTime<Utc>,
 ) -> Result<Said<Done>> {
-    let mut values = match fixed(&request.values, at) {
+    let mut values = match fixed(request, at) {
         Ok(values) => values,
         Err(why) => return Ok(Err(why)),
     };
-    if request.action == Action::Create {
-        return make(tx, by, values, now);
+    let code = request.action == Action::Code;
+    if request.action == Action::Create || (code && request.routine <= 0) {
+        let read = match script_of(&values, None, code) {
+            Ok(read) => read,
+            Err(why) => return Ok(Err(why)),
+        };
+        return make(tx, by, (values, read), now);
     }
     let before = match named(tx, by, request)? {
         Ok(before) => before,
@@ -364,12 +390,33 @@ fn apply(
     if let Err(why) = readable(&values) {
         return Ok(Err(why));
     }
-    let asked = by.asked(values);
+    let stored = before.fields.script.as_ref();
+    let read = match script_of(&values, stored, code && stored.is_some()) {
+        Ok(read) => read,
+        Err(why) => return Ok(Err(why)),
+    };
+    let asked = by.asked(values, read);
     let after = service::change(tx, before.clone(), &asked, false, now)?;
     Ok(after.map(|after| Done {
         before: Some(before),
         after: Some(after),
     }))
+}
+
+/// The script a call that saves code leaves, as its card shows it to the
+/// trader, who says yes to it there; none for any other call (`saves`).
+///
+/// SECURITY: this is no yes yet. [`Done::why`] has every such call wait, and
+/// what it wrote is taken back unless the trader approved its very card.
+fn script_of(
+    values: &Map<String, Value>,
+    stored: Option<&Script>,
+    saves: bool,
+) -> Said<Option<Value>> {
+    match saves {
+        true => Ok(Some(Script::checked(values, stored)?.shown())),
+        false => Ok(None),
+    }
 }
 
 /// Whether the trader can read all a bot wrote.
@@ -382,7 +429,7 @@ fn readable(values: &Map<String, Value>) -> Said<()> {
 fn make(
     tx: &Connection,
     by: &By,
-    mut values: Map<String, Value>,
+    (mut values, read): (Map<String, Value>, Option<Value>),
     now: DateTime<Utc>,
 ) -> Result<Said<Done>> {
     if values.contains_key("schedule") && values.contains_key("event") {
@@ -401,7 +448,7 @@ fn make(
     if let Err(why) = readable(&values) {
         return Ok(Err(why));
     }
-    let made = service::make(tx, &by.asker.owner, &by.asked(values), now)?;
+    let made = service::make(tx, &by.asker.owner, &by.asked(values, read), now)?;
     Ok(made.map(|after| Done {
         before: None,
         after: Some(after),
@@ -409,12 +456,12 @@ fn make(
 }
 
 impl By {
-    fn asked(&self, values: Map<String, Value>) -> Asked {
+    fn asked(&self, values: Map<String, Value>, read: Option<Value>) -> Asked {
         Asked {
             values,
             words: Some(self.typed.clone()),
             to: None,
-            read: None,
+            read,
             page: None,
         }
     }
@@ -466,11 +513,12 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
         let card = shown::card(&tx, &by, &request, &done)?;
         tx.rollback()?;
         let mark = mark(&card, now);
+        let on_record = shown::on_record(&request, &done, &card);
         Ok(Some(Question {
             card,
             mark,
             reason,
-            on_record: None,
+            on_record,
         }))
     });
     asked.await.unwrap_or_else(|e| {

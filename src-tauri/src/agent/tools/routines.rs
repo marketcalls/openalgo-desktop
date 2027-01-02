@@ -1,10 +1,10 @@
-//! `routine_manage`, `routine_resume` and `routine_delete`: a bot makes,
-//! changes, pauses, resumes and deletes automations when the trader asks it in
-//! a chat (the web's `services/agent/tools/routines.py`). What they do, and
-//! when the trader is asked first, is [`crate::agent::routines::by_bot`]'s.
-//!
-//! The web's fourth tool, `routine_code`, is not here: no automation of this
-//! version runs code.
+//! `routine_manage`, `routine_code`, `routine_resume` and `routine_delete`: a
+//! bot makes, changes, pauses, resumes and deletes automations when the trader
+//! asks it in a chat (the web's `services/agent/tools/routines.py`). What they
+//! do, and when the trader is asked first, is
+//! [`crate::agent::routines::by_bot`]'s.
+
+mod code;
 
 use super::specs::web_or_log;
 use crate::agent::chat::build::whole_number;
@@ -36,12 +36,16 @@ fn build(ctx: &ToolCtx) -> Vec<Arc<dyn AgentTool>> {
     }
     let all = [
         ("routine_manage", None),
+        (code::NAME, Some(Action::Code)),
         ("routine_resume", Some(Action::Resume)),
         ("routine_delete", Some(Action::Delete)),
     ];
     all.into_iter()
         .filter_map(|(name, always)| {
-            let spec = web_or_log(GROUP.key, name)?;
+            let spec = match name {
+                code::NAME => code::spec(),
+                _ => web_or_log(GROUP.key, name)?,
+            };
             Some(Arc::new(RoutineTool { spec, always }) as Arc<dyn AgentTool>)
         })
         .collect()
@@ -89,10 +93,15 @@ impl RoutineTool {
     /// What a call asks for; an action there is none of is named back.
     fn request(&self, args: &Map<String, Value>) -> Result<Request, String> {
         if let Some(action) = self.always {
+            let mut set = Map::new();
+            if action == Action::Code {
+                set = values(args);
+                set.extend(code::values(args));
+            }
             return Ok(Request {
                 action,
                 routine: number(args),
-                values: Map::new(),
+                values: set,
                 by_card: true,
             });
         }
@@ -161,6 +170,12 @@ impl AgentTool for RoutineTool {
         !self
             .request(args)
             .is_ok_and(|asked| asked.action == Action::List)
+    }
+
+    /// A script that cannot be saved as it was sent draws no card: the bot is
+    /// told why at once, and nothing was saved.
+    fn draws_its_card(&self) -> bool {
+        self.always == Some(Action::Code)
     }
 
     /// Where a tool that always asks finds no such automation, its card says

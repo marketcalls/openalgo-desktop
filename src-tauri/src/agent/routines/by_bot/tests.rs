@@ -797,3 +797,182 @@ async fn what_it_writes_can_be_read_and_holds_no_key() {
         .await;
     assert!(!made.fields.task.contains(key), "{}", made.fields.task);
 }
+
+const CODE: &str = "study(\"Cross\")\nalert(close > open, \"Up\")\n";
+
+/// A new automation made of code, as a bot asks for one.
+fn code(values: Value) -> Request {
+    let mut all = json!({
+        "name": "Cross", "kind": "code", "code": CODE, "schedule": "every 15m",
+        "chart": {"symbol": "NIFTY", "exchange": "NSE_INDEX", "interval": "15m"},
+    });
+    for (field, value) in values.as_object().unwrap() {
+        all[field] = value.clone();
+    }
+    Request {
+        by_card: true,
+        ..request(Action::Code, 0, all)
+    }
+}
+
+/// New code for the automation `id`.
+fn new_code(id: i64, values: Value) -> Request {
+    Request {
+        by_card: true,
+        ..request(Action::Code, id, values)
+    }
+}
+
+/// SECURITY: code is saved by the card that showed it whole, and the trader's
+/// yes to that card is what lets it run.
+#[tokio::test]
+async fn code_is_saved_by_its_card_and_then_it_runs() {
+    let b = bench();
+    let card = b.approved(code(json!({})), SAVES_CODE).await;
+    assert_eq!(card.args["code"], CODE);
+    assert_eq!(
+        card.args["chart"],
+        json!({"symbol": "NIFTY", "exchange": "NSE_INDEX", "interval": "15m"})
+    );
+    for (field, shown) in [
+        ("action", json!("code")),
+        ("kind", json!("code")),
+        ("routine", json!(0)),
+        ("name", json!("Cross")),
+        ("time_limit", json!(60)),
+        ("paused", json!(false)),
+        ("offers_orders", json!(false)),
+    ] {
+        assert_eq!(card.args[field], shown, "{}", field);
+    }
+    assert!(card.unshown.is_empty());
+    let made = b.all().pop().unwrap();
+    assert!(made.fields.enabled && made.script_is_approved());
+    assert!(!made.fields.options.web_search && !made.fields.options.trading_enabled);
+
+    let check = code(json!({"kind": "check", "check": {"type": "code"}, "task": "Look."}));
+    let card = b.approved(check, SAVES_CODE).await;
+    assert_eq!(card.args["kind"], "check");
+}
+
+/// What cannot be saved is said to the bot at once: the trader is asked
+/// nothing.
+#[tokio::test]
+async fn code_that_cannot_be_saved_asks_nobody() {
+    let b = bench();
+    for (values, says) in [
+        (json!({"code": ""}), "needs its code"),
+        (
+            json!({"code": "plot(\u{200b}close)"}),
+            "invisible character",
+        ),
+        (json!({"chart": null}), "give its symbol"),
+        (json!({"kind": "check", "check": {"type": "code"}}), "task"),
+        (json!({"kind": "ai"}), "has no code"),
+        (json!({"kind": "python"}), "kind is ai, code or check"),
+        (json!({"time_limit": 900}), "5 to 300 seconds"),
+        (json!({"schedule": null}), "schedule"),
+    ] {
+        let request = code(values.clone());
+        assert!(b.asks(&request).await.is_none(), "{}", values);
+        let why = b.call(&request, None).await.err().unwrap();
+        assert!(
+            why.starts_with("Not saved. ") && why.contains(says),
+            "{}: {}",
+            values,
+            why
+        );
+    }
+    assert!(b.all().is_empty());
+}
+
+/// New code is saved for the bot's own automation, and nothing else of it
+/// changes, whatever the call says.
+#[tokio::test]
+async fn new_code_changes_the_code_alone() {
+    let b = bench();
+    b.approved(code(json!({})), SAVES_CODE).await;
+    let before = b.all().pop().unwrap();
+    let request = new_code(
+        before.id,
+        json!({"code": "plot(open)", "name": "Other", "kind": "code", "schedule": "every 1m"}),
+    );
+    let card = b.approved(request, SAVES_CODE).await;
+    assert_eq!(
+        (&card.args["name"], &card.args["code"]),
+        (&json!("Cross"), &json!("plot(open)"))
+    );
+    let after = b.all().pop().unwrap();
+    assert!(after.script_is_approved());
+    assert_eq!(
+        (&after.fields.name, &after.fields.schedule),
+        (&before.fields.name, &before.fields.schedule)
+    );
+    assert_eq!(
+        after.fields.script.unwrap().chart,
+        before.fields.script.unwrap().chart
+    );
+    // One whose runs ask the bot has none to change, and another bot's is not
+    // this one's.
+    let plain = b.done(create(json!({}))).await.id;
+    let request = new_code(plain, json!({"code": "plot(open)"}));
+    assert!(b.asks(&request).await.is_none());
+    let why = b.call(&request, None).await.err().unwrap();
+    assert!(why.contains("has no code"), "{}", why);
+    b.move_to(before.id, b.other);
+    let request = new_code(before.id, json!({"code": "plot(close)"}));
+    assert!(b.asks(&request).await.is_none());
+    let why = b.call(&request, None).await.err().unwrap();
+    assert!(why.contains("is Desk's"), "{}", why);
+}
+
+/// SECURITY: an approval is for the code on its card, and for an automation
+/// that is still as the card showed it.
+#[tokio::test]
+async fn an_approval_is_for_the_code_that_was_shown() {
+    let b = bench();
+    let asked = b.asks(&code(json!({}))).await.unwrap();
+    let other = code(json!({"code": "plot(open)"}));
+    let refused = b.call(&other, Some(&asked.mark)).await.err().unwrap();
+    assert!(refused.ends_with(MOVED_ON), "{}", refused);
+    assert!(b.all().is_empty());
+    b.approved(code(json!({})), SAVES_CODE).await;
+    let id = b.all().pop().unwrap().id;
+    let request = new_code(id, json!({"code": "plot(open)"}));
+    let asked = b.asks(&request).await.unwrap();
+    b.sends_to(id, r#"["telegram"]"#);
+    let refused = b.call(&request, Some(&asked.mark)).await.err().unwrap();
+    assert!(refused.ends_with(MOVED_ON), "{}", refused);
+    assert_eq!(b.all().pop().unwrap().fields.script.unwrap().code, CODE);
+}
+
+/// SECURITY: no other call carries code, and none starts code nobody read.
+#[tokio::test]
+async fn no_other_call_saves_or_starts_code() {
+    let b = bench();
+    b.approved(code(json!({})), SAVES_CODE).await;
+    let id = b.all().pop().unwrap().id;
+    let change = request(Action::Change, id, json!({"code": "plot(open)"}));
+    let why = b.call(&change, None).await.err().unwrap();
+    assert!(why.ends_with(NOTHING), "{}", why);
+    let chart = json!({"symbol": "INFY", "exchange": "NSE", "interval": "D"});
+    let named = request(Action::Change, id, json!({"name": "New", "chart": chart}));
+    b.done(named).await;
+    let stored = b.all().pop().unwrap();
+    assert_eq!(stored.fields.script.as_ref().unwrap().chart.symbol, "NIFTY");
+    assert!(stored.script_is_approved(), "its name is not what it runs");
+    let created = create(json!({"kind": "code", "code": CODE}));
+    let why = b.call(&created, None).await.err().unwrap();
+    assert!(why.contains("needs its code"), "{}", why);
+
+    let sql = "UPDATE ag_routine SET enabled = 0, approved_code = NULL WHERE id = ?1";
+    b.conn().execute(sql, [id]).unwrap();
+    for resume in [
+        request(Action::Resume, id, json!({})),
+        by_card(Action::Resume, id),
+    ] {
+        let why = b.call(&resume, None).await.err().unwrap();
+        assert!(why.contains(checks::READ_ITS_CODE), "{}", why);
+    }
+    assert!(!b.all().pop().unwrap().fields.enabled);
+}

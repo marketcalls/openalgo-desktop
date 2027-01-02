@@ -241,6 +241,11 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Plain("Working on an automation"),
     ),
     (
+        "routine_code",
+        Step::Building,
+        Plain("Writing an automation's code"),
+    ),
+    (
         "routine_resume",
         Step::Building,
         Plain("Resuming an automation"),

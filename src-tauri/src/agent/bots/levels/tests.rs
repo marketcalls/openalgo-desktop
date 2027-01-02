@@ -435,6 +435,7 @@ async fn only_the_two_saves_are_let_through_and_no_tool_takes_a_level() {
             "modify_order",
             "place_order",
             "place_smart_order",
+            "routine_code",
             "routine_delete",
             "routine_resume"
         ]

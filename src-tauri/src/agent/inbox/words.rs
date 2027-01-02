@@ -201,6 +201,7 @@ fn save_summary(tool: &str, shown: &Map<String, Value>) -> String {
             };
             format!("{} {}.", verb, study)
         }
+        "routine_code" => format!("Save the code of an automation{}.", named),
         "memory_update" => "Change what the bot remembers.".into(),
         "skill_manage" => format!("Change a skill the bot keeps{}.", named),
         _ => format!("Run {}.", tool),
@@ -307,6 +308,7 @@ mod tests {
             ),
             ("save_openscript", "Save an OpenScript study."),
             ("save_flow", "Save the flow."),
+            ("routine_code", "Save the code of an automation."),
         ] {
             assert_eq!(says(tool, json!({})), said);
         }

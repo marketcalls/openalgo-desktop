@@ -164,6 +164,10 @@ fn what_is_no_order_is_approved_in_openalgo() {
             "routine_resume",
             json!({"routine": 7, "task": "the whole text"}),
         ),
+        (
+            "routine_code",
+            json!({"routine": 7, "code": "the whole text", "name": "Cross"}),
+        ),
         ("routine_manage", order.clone()),
         ("a_tool_of_tomorrow", order.clone()),
         ("place_order ", order.clone()),
