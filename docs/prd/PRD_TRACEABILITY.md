@@ -285,7 +285,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-262 | `src-tauri/src/agent/routines/at_close.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
 | FR-AI-263 | `src-tauri/src/agent/transfer/automations.rs` | [agent](../bdd/agent.feature) | 3 of 3 |
 | FR-AI-264 | `src-tauri/src/agent/transfer/exporter/automations.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
-| FR-AI-265 | `src-tauri/src/agent/routines/by_bot/mod.rs` | [agent](../bdd/agent.feature) | 1 of 1 |
+| FR-AI-265 | `src-tauri/src/agent/routines/by_bot/mod.rs` | [agent](../bdd/agent.feature) | 2 of 2 |
 
 ## [The app's lifecycle, health and logs](app-lifecycle.md)
 

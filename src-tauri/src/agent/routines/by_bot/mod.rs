@@ -19,9 +19,11 @@
 //! The trader is shown a card that the call itself drew: it is carried out
 //! and taken back ([`question`]), so the card is what is stored and not what
 //! the model says of it, with what stands now beside it. A pause or a resume
-//! sets nothing else, so a card that says "resume" is a resume. One that came
-//! in with a file is turned on by the trader, whichever bot's chat asks. The card's
+//! sets nothing else, so a card that says "resume" is a resume. The card's
 //! mark names the change whole, and [`carry_out`] lets through no other.
+//!
+//! What came in with a file is turned on by the trader alone, whichever bot's
+//! chat asks, and a chat that was told its name has read a file's words.
 
 mod shown;
 
@@ -472,54 +474,79 @@ pub async fn question(app: &Arc<AppState>, by: By, request: Request) -> Option<Q
     })
 }
 
-/// Carry a call out, or say why not. One that waits for the trader is stored
-/// with their approval of exactly this change, and with no other.
+/// What a call came to, before the bot is told of it.
+enum Came {
+    Listed(String),
+    /// With the AI runs its automation has had today.
+    Changed(Done, i64),
+}
+
+/// Do what a call asks for in the caller's transaction, or say why not. One
+/// that waits for the trader is done with their approval of exactly this
+/// change, and with no other.
+fn decided(tx: &Connection, by: &By, request: &Request, now: DateTime<Utc>) -> Result<Said<Came>> {
+    if request.action == Action::List {
+        return Ok(Ok(Came::Listed(shown::list(tx, by)?)));
+    }
+    let approved = by.asker.approved.as_deref();
+    let at = approved.and_then(made_at).unwrap_or(now);
+    let asks = by.asker.why(tx).is_some();
+    let done = match apply(tx, by, request, at, now)? {
+        Ok(done) => done,
+        Err(why) => return Ok(Err(why)),
+    };
+    match approved {
+        Some(approved) if approved != mark(&shown::card(tx, by, request, &done)?, at) => {
+            return Ok(Err(MOVED_ON.into()))
+        }
+        None if asks || done.waits(tx, by, request)?.is_some() => return Ok(Err(ASK_FIRST.into())),
+        _ => {}
+    }
+    let used_today = match &done.after {
+        Some(after) => limits::used_today(tx, after.id, now)?,
+        None => 0,
+    };
+    Ok(Ok(Came::Changed(done, used_today)))
+}
+
+/// Carry a call out, or say why not ([`decided`]).
+///
+/// SECURITY: what the bot is told of an automation names it, when it runs and
+/// its bot, in a refusal as well. Those may be the words of a file the trader
+/// imported, so the chat that is told them has read text from outside. This is
+/// the one place an answer leaves by.
 pub async fn carry_out(app: &Arc<AppState>, by: By, request: Request) -> Said<Told> {
     let action = request.action;
     let done = app.blocking(move |ctx| {
         if let Some(why) = no_reader(ctx, &request) {
             return Ok(Err(why.into()));
         }
-        let conn = ctx.sqlite.conn()?;
-        if action == Action::List {
-            // What another bot's are called may be a file's words.
-            if let Some(chat) = by.asker.conversation {
-                if shown::names_a_files(&conn, &by)? {
-                    lasting::remember_outside(&conn, chat)?;
-                }
-            }
-            return shown::list(&conn, &by).map(|reply| {
-                Ok(Told {
-                    reply,
-                    notice: None,
-                })
-            });
-        }
-        let now = ctx.now();
-        let approved = by.asker.approved.clone();
-        let at = approved.as_deref().and_then(made_at).unwrap_or(now);
+        let (conn, now) = (ctx.sqlite.conn()?, ctx.now());
         let tx = write_transaction(&conn)?;
-        let asks = by.asker.why(&tx).is_some();
-        let done = match apply(&tx, &by, &request, at, now)? {
-            Ok(done) => done,
-            Err(why) => return Ok(Err(why)),
+        // Before the change, as one that is deleted tells it no more.
+        let a_files = shown::names_a_files(&tx, &by, &request)?;
+        let chat = by.asker.conversation.filter(|_| a_files);
+        let remember = |conn: &Connection| match chat {
+            Some(chat) => lasting::remember_outside(conn, chat),
+            None => Ok(()),
         };
-        match approved {
-            Some(approved) if approved != mark(&shown::card(&tx, &by, &request, &done)?, at) => {
-                return Ok(Err(MOVED_ON.into()))
-            }
-            None if asks || done.waits(&tx, &by, &request)?.is_some() => {
-                return Ok(Err(ASK_FIRST.into()))
-            }
-            _ => {}
+        let came = decided(&tx, &by, &request, now)?;
+        // A refusal takes its change back, and not what the chat has read.
+        if came.is_ok() {
+            remember(&tx)?;
+            tx.commit()?;
+        } else {
+            tx.rollback()?;
+            remember(&conn)?;
         }
-        let used_today = match &done.after {
-            Some(after) => limits::used_today(&tx, after.id, now)?,
-            None => 0,
-        };
-        tx.commit()?;
         drop(conn);
-        Ok(Ok(shown::told(ctx, action, &done, used_today, now)))
+        Ok(came.map(|came| match came {
+            Came::Listed(reply) => Told {
+                reply,
+                notice: None,
+            },
+            Came::Changed(done, used_today) => shown::told(ctx, action, &done, used_today, now),
+        }))
     });
     let done = done.await.unwrap_or_else(|e| {
         tracing::error!("An automation a bot was asked for was not stored: {}", e);

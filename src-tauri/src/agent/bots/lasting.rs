@@ -236,8 +236,9 @@ pub fn migrate(conn: &Connection) -> Result<()> {
 /// Mark the chat, for good, as one whose answers may follow text from
 /// outside that no stored run shows: an uploaded skill's description, which
 /// is in the prompt alone, what came with a message OpenAlgo started an
-/// answer with, or a note a bot made of it ([`note_outside`]). Called before
-/// the model is asked, so that neither a stop nor a crash loses it.
+/// answer with, a note a bot made of it ([`note_outside`]), or the name of an
+/// automation another bot got from a file. Called before the model reads it,
+/// so that neither a stop nor a crash loses it.
 pub fn remember_outside(conn: &Connection, chat: i64) -> Result<()> {
     conn.execute(
         "UPDATE ag_conversation SET read_outside = 1 WHERE id = ?1 AND read_outside = 0",

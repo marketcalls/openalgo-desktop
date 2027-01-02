@@ -217,11 +217,17 @@ pub(super) fn bot_names(conn: &Connection, user: &str) -> Result<BTreeMap<Option
     Ok(all.map(|bot| (bot.id, bot.name)).collect())
 }
 
-/// Whether the list has one of a bot that holds what came from a file: its
-/// name may be the file's.
-pub(super) fn names_a_files(conn: &Connection, by: &By) -> Result<bool> {
-    let all = store::of_user(conn, by.user())?;
-    let bots: BTreeMap<Option<i64>, Owner> = all
+/// Whether what the bot is told of a call names an automation of a bot that
+/// holds what came from a file: its name, its task and its bot's name may be
+/// the file's. A list tells of them all.
+pub(super) fn names_a_files(conn: &Connection, by: &By, request: &Request) -> Result<bool> {
+    let told = match request.action {
+        Action::List => store::of_user(conn, by.user())?,
+        _ => store::get(conn, request.routine, by.user())?
+            .into_iter()
+            .collect(),
+    };
+    let bots: BTreeMap<Option<i64>, Owner> = told
         .into_iter()
         .map(|one| (one.owner.bot, one.owner))
         .collect();

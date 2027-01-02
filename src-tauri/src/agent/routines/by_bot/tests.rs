@@ -142,6 +142,27 @@ impl Bench {
         self.conn().execute(sql, params![id, channels]).unwrap();
     }
 
+    /// An automation of the other bot's, which holds what came from a file or
+    /// does not.
+    async fn desks(&self, from_file: bool) -> i64 {
+        let id = self.done(create(json!({}))).await.id;
+        self.move_to(id, self.other);
+        if from_file {
+            let owner = Owner {
+                user: USER.into(),
+                bot: Some(self.other),
+            };
+            mark_from_file(&self.conn(), &owner, self.t.ctx.now()).unwrap();
+        }
+        id
+    }
+
+    /// The trader pauses it, on the page.
+    fn turn_off(&self, id: i64) {
+        let sql = "UPDATE ag_routine SET enabled = 0 WHERE id = ?1";
+        self.conn().execute(sql, [id]).unwrap();
+    }
+
     fn move_to(&self, id: i64, bot: i64) {
         let sql = "UPDATE ag_routine SET bot_id = ?2 WHERE id = ?1";
         self.conn().execute(sql, [id, bot]).unwrap();
@@ -635,25 +656,66 @@ async fn another_bots_is_only_switched() {
 }
 
 /// What another bot got from a file is turned on with the trader's approval
-/// alone, also from a chat that has read nothing from outside; and a chat that
-/// was told its name has read the file's words.
+/// alone, also from a chat that has read nothing from outside.
 #[tokio::test]
 async fn another_bots_from_a_file_waits_for_the_trader() {
     let b = bench();
-    let id = b.done(create(json!({}))).await.id;
-    b.move_to(id, b.other);
-    let other = Owner {
-        user: USER.into(),
-        bot: Some(b.other),
-    };
-    mark_from_file(&b.conn(), &other, b.t.ctx.now()).unwrap();
-    b.done(request(Action::Pause, id, json!({}))).await;
+    let id = b.desks(true).await;
+    b.turn_off(id);
     b.approved(request(Action::Resume, id, json!({})), FROM_FILE)
         .await;
     assert!(b.all()[0].fields.enabled);
-    assert!(!has_read_outside(&b.conn(), b.chat).unwrap());
-    let list = b.call(&request(Action::List, 0, json!({})), None).await;
-    assert!(list.is_ok());
+}
+
+/// Every answer about an automation names it or its bot, a refusal too. Of a
+/// bot that holds what came from a file that is a file's text, so the chat
+/// counts as one that read some; of the trader's own it is not.
+#[tokio::test]
+async fn a_chat_that_is_told_a_files_name_has_read_text_from_outside() {
+    for from_file in [true, false] {
+        for case in ["list", "pause", "resume", "delete", "offers", "change"] {
+            let b = bench();
+            let id = b.desks(from_file).await;
+            let asked = match case {
+                "list" => request(Action::List, 0, json!({})),
+                "pause" => request(Action::Pause, id, json!({})),
+                "delete" => by_card(Action::Delete, id),
+                "change" => request(Action::Change, id, json!({"name": "Mine"})),
+                _ => request(Action::Resume, id, json!({})),
+            };
+            if matches!(case, "resume" | "offers") {
+                b.turn_off(id);
+            }
+            if case == "offers" {
+                b.turn_on(id, "trading_enabled");
+            }
+            let mark = b.asks(&asked).await.map(|card| card.mark);
+            assert!(!has_read_outside(&b.conn(), b.chat).unwrap(), "{}", case);
+            let told = b.call(&asked, mark.as_deref()).await;
+            let refused = matches!(case, "offers" | "change");
+            assert_eq!(told.is_err(), refused, "{}: {:?}", case, told.err());
+            assert_eq!(
+                has_read_outside(&b.conn(), b.chat).unwrap(),
+                from_file,
+                "{}, from a file: {}",
+                case,
+                from_file
+            );
+        }
+    }
+}
+
+/// A call that is refused until the trader was asked changes nothing, and the
+/// chat it told of a file's automation stays marked.
+#[tokio::test]
+async fn a_refused_call_keeps_what_the_chat_has_read() {
+    let b = bench();
+    let id = b.desks(true).await;
+    let before = b.all();
+    let delete = by_card(Action::Delete, id);
+    let refused = b.call(&delete, None).await.err().unwrap();
+    assert!(refused.ends_with(ASK_FIRST), "{}", refused);
+    assert_eq!(b.all(), before);
     assert!(has_read_outside(&b.conn(), b.chat).unwrap());
 }
 

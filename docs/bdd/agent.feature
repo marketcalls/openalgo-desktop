@@ -4831,3 +4831,21 @@ Feature: The Agent and the chart Assistant
     Given another bot holds an automation from a file
     When this bot asks to resume it
     Then the request waits for the trader
+
+  # Source: src-tauri/src/agent/routines/by_bot/mod.rs
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "a_chat_that_is_told_a_files_name_has_read_text_from_outside"
+  # Test: src-tauri/src/agent/routines/by_bot/tests.rs "a_refused_call_keeps_what_the_chat_has_read"
+  @FR-AI-265
+  Scenario Outline: A bot is told the name of what came from a file
+    Given another bot holds an automation from a file
+    When this bot asks to <do> it
+    Then the chat counts as one that has read text from outside
+    And the same of an automation the trader made leaves the chat as it was
+
+    Examples:
+      | do                              |
+      | list                            |
+      | pause                           |
+      | resume                          |
+      | delete                          |
+      | change, which is refused        |
