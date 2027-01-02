@@ -280,7 +280,7 @@ fn after_break(text: &str, at: &Range<usize>) -> Option<Range<usize>> {
 fn word_before(text: &str) -> Option<Range<usize>> {
     let text = text.strip_suffix([' ', '\t'])?;
     let word = text.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
-    (word.len() < text.len()).then(|| word.len()..text.len())
+    (word.len() < text.len()).then_some(word.len()..text.len())
 }
 
 /// Where the value that starts at `from` stands: in its quotes, to the end of
