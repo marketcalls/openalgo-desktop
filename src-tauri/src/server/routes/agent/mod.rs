@@ -1,7 +1,8 @@
 //! The web's `blueprints/agent.py`, split by area: the chat routes
 //! ([`chat`]), the conversation routes ([`conversations`]), the bots
 //! ([`bots`]) and what each of them keeps ([`bot_memory`],
-//! [`bot_skills`]) and did ([`bot_journal`]), when it asks first
+//! [`bot_skills`]) and did ([`bot_journal`]), the chat apps they are talked
+//! to from ([`channels`]), when it asks first
 //! ([`levels`]), what waits on the trader ([`inbox`]),
 //! messages sent while a conversation answers ([`follow_ups`]),
 //! its summary and fresh start ([`long_chats`]), the configuration routes
@@ -30,6 +31,7 @@ pub mod bot_journal;
 pub mod bot_memory;
 pub mod bot_skills;
 pub mod bots;
+pub mod channels;
 pub mod chat;
 pub mod chatgpt;
 pub mod check_backs;
@@ -79,6 +81,7 @@ pub const MAX_REQUEST_BYTES: usize = 12_000_000;
 pub fn table() -> Vec<RouteSpec> {
     let mut routes = chat_table();
     routes.extend(bots::table());
+    routes.extend(channels::table());
     routes.extend(bot_memory::table());
     routes.extend(bot_skills::table());
     routes.extend(bot_journal::table());
@@ -262,6 +265,7 @@ impl<const LIMIT: u8> FromRequestParts<Arc<AppState>> for Caller<LIMIT> {
         Ok(Caller(crate::agent::chat::Caller {
             user: user.username,
             session: user.session_id,
+            app: None,
         }))
     }
 }

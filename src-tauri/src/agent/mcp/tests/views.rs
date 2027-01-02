@@ -11,7 +11,7 @@ use super::service::signing;
 use super::shown::wide;
 use crate::agent::bots::{lasting::has_read_outside, service as bots};
 use crate::agent::contract::frames::Frame;
-use crate::agent::contract::tool::ToolOutcome;
+use crate::agent::contract::tool::{ToolCtx, ToolOutcome};
 use crate::agent::conversations::store::{self, NewConversation, NewMessage};
 use crate::agent::mcp::oauth::tokens;
 use crate::agent::mcp::saved_tools::MAX_TOOL_CHARS;
@@ -60,7 +60,11 @@ async fn notes(d: &Desk, chat: i64) -> Result<ViewAnswer, ViewRefused> {
 /// What `render_ui` says to a view that reads `name` with `args`, and the
 /// views it drew.
 async fn draw(d: &Desk, name: &str, args: &str) -> (ToolOutcome, usize) {
-    let run = turn(d);
+    draw_in(turn(d), name, args).await
+}
+
+/// The same in an answer of the test's own.
+async fn draw_in(run: ToolCtx, name: &str, args: &str) -> (ToolOutcome, usize) {
     let markup = format!(
         "root = Col([t])\nq = Query(\"{name}\", {args}, {{rows: []}})\nt = Table([\"Note\"], @Each(q.rows, \"r\", [r.text]))"
     );
@@ -342,6 +346,35 @@ async fn a_view_sends_nothing_a_bot_wrote_to_itself() {
         let read = view(&d, chat, NOTES, json!({"query": query})).await;
         assert!(read.is_ok(), "{:?}", query);
     }
+}
+
+/// What the trader wrote where others read along, a Discord channel, is not
+/// taken for their own word: no view drawn for it sends it, and none later.
+#[tokio::test]
+async fn a_view_sends_nothing_that_was_written_among_others() {
+    let d = desk();
+    d.with_acme().await;
+    let mut run = turn(&d);
+    run.among_others = true;
+    let (said, drawn) = draw_in(run, NOTES, "{query: \"SBIN\"}").await;
+    assert!(said.text().contains("words the trader did not write"));
+    assert_eq!(drawn, 0);
+
+    let chat = chat_of(&d, None, &["Search my notes for INFY"]);
+    {
+        let app = &d.t.ctx;
+        let conn = app.sqlite.conn().unwrap();
+        let (words, there) = ("And for SBIN", json!([store::among_others()]));
+        store::add_message(&conn, chat, "user", words, None, Some(&there), app.now()).unwrap();
+    }
+    let refused = notes(&d, chat).await.unwrap_err();
+    assert_eq!(outcome(&refused), (422, "refused"));
+    assert!(sent(&d.server).is_empty());
+    let read = view(&d, chat, NOTES, json!({"query": "INFY"})).await;
+    assert!(
+        read.is_ok(),
+        "the chat's other words are still the trader's"
+    );
 }
 
 /// A view sends no more than a call of the Agent's own may, all of it the

@@ -27,7 +27,7 @@ use super::openings::ist_label;
 use super::store::reports::{self, Held, NOTICE};
 use super::store::runs;
 use super::store::{self, Routine};
-use crate::agent::also_send::deliver::{Keeper, Outgoing};
+use crate::agent::also_send::deliver::{Asks, Keeper, Outgoing};
 use crate::agent::bots::lasting::carry_outside;
 use crate::agent::chat::{hold, Caller};
 use crate::agent::contract::tool::Surface;
@@ -95,12 +95,17 @@ pub fn of_run(tx: &Connection, end: &TurnEnd, now: DateTime<Utc>) -> Result<Opti
     let chat = places::of(tx, &routine, now)?;
     let held = reports::hold(tx, run, &text, question.as_deref(), chat)?;
     let to = routine.fields.options.to;
+    let asks = question.map(|_| Asks {
+        item: about(run),
+        bot: routine.owner.bot,
+    });
     Ok((held && !to.is_empty()).then(|| Outgoing {
         heading: format!("{}, {}", routine.fields.name, ist_label(now)),
         text,
         to,
         keeper: &RunReports,
         row: run,
+        question: asks,
     }))
 }
 
@@ -118,6 +123,14 @@ impl Keeper for RunReports {
             Ok(()) => events::routines_changed(app),
             Err(e) => tracing::error!("How a channel took a report was not stored: {}", e),
         }
+    }
+
+    async fn question_comes(&self, app: &Arc<AppState>, run: i64) -> bool {
+        let waits = app.blocking(move |ctx| reports::waits(&*ctx.sqlite.conn()?, run));
+        waits.await.unwrap_or_else(|e| {
+            tracing::error!("Whether a report waits for its chat was not read: {}", e);
+            false
+        })
     }
 }
 
@@ -164,6 +177,7 @@ pub async fn flush(app: &Arc<AppState>, user: &str) -> Result<()> {
         let caller = Caller {
             user: signed_in,
             session,
+            app: None,
         };
         // Named, so that a message that came meanwhile is asked once it is
         // given back.

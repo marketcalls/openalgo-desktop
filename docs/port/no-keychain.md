@@ -79,7 +79,8 @@ the other did not. The file staging of the old password mode
 What is encrypted with the data key (AES-256-GCM, associated data bound to
 table, column and row): the TOTP secret, the OpenAlgo API key (for the API
 Key page), saved broker keys, stored broker sessions, the Telegram bot token
-and linked users' API keys, and the WhatsApp session. The API key's lookup
+and linked users' API keys, the Slack and Discord tokens of the Agent's chat
+apps (`ag_secret`, beside the Agent's other keys), and the WhatsApp session. The API key's lookup
 index and hash, and the password hash, use the pepper. MCP tokens and
 webhook addresses are SHA-256 digests and need no key.
 
@@ -94,9 +95,9 @@ webhook addresses are SHA-256 digests and need no key.
 | Second device signs in | yes (unchanged) | The password still unwraps the vault; the keys in memory are the same. |
 | Logout | wiped | Every browser session ends; the broker session is revoked (memory first); the keys are dropped (the raw key and pepper are zeroed when the last copy goes, the AES key schedule too with `aes/zeroize`) together with every browser session, under the lock a sign-in issues its session under (`lock_with`), so no session issued during the revoke outlives its keys; Telegram and WhatsApp end as at an app exit, keeping their "on" setting, and come back at the next sign-in; every cache is cleared after the lock, and `on_logout` runs on every broker adapter, not only the logged-in one. The lock bumps the credentials generation, so a sign-in that was being checked when the logout landed gets no session. |
 | App quit | wiped | Process exit; the shutdown path runs the same lock. |
-| Password change | yes (unchanged) | Hash and wrapping in one transaction; every browser session ends (as before) and every cache is cleared. The keys do not change, so they stay. |
-| Forgotten password (Set a new password) | no | New keys, new wrapping, new hash, encrypted values dropped, in one transaction. The trader signs in with the new password. |
-| Account reset | no | As before, plus the vault row is deleted in the same transaction. |
+| Password change | yes (unchanged) | Hash and wrapping in one transaction; every browser session ends (as before) and every cache is cleared. Every device is signed out and every chat app is unpaired from the Agent's bots in the same transaction. The keys do not change, so they stay. |
+| Forgotten password (Set a new password) | no | New keys, new wrapping, new hash, encrypted values dropped and every chat app unpaired from the Agent's bots, in one transaction. The trader signs in with the new password. |
+| Account reset | no | As before, plus the vault row is deleted and every chat app unpaired from the Agent's bots in the same transaction. |
 | 03:00 IST boundary | yes | As before: the broker session ends and every browser session ends. The keys are not wiped: the maintainer's rule is logout or quit. A trader who wants the API off overnight logs out. Recorded as a deliberate choice. |
 
 While locked:
@@ -110,6 +111,7 @@ While locked:
 | Strategy and Chartink webhooks | The address is checked first; a valid one gets 503 with the locked sentence (in each webhook's own error shape). Nothing is placed. |
 | Broker resume | Runs only after a password sign-in has installed the keys; before that the stored session cannot be decrypted and nothing resumes. |
 | Telegram and WhatsApp bots | Not started until sign-in; stopped at logout. |
+| The Agent's bots in Slack and Discord | Connected at sign-in and not before; closed, and waited for, at logout, before the keys go (`agent::chat_apps::connect`). |
 
 ## The OpenAlgo server (docs/server-build.md, W3)
 
@@ -214,7 +216,8 @@ secret with every "require the authenticator" switch off; and every
 encrypted value dropped (`key_vault::drop_encrypted_values`): saved broker
 keys (the broker id, client id and redirect URL stay), stored broker
 sessions, pending broker sign-ins, the Telegram bot token and linked users'
-saved keys, the WhatsApp pairing. Kept: the account (name and email),
+saved keys, the Slack and Discord tokens of the Agent's chat apps, the
+WhatsApp pairing. Kept: the account (name and email),
 settings, strategies, webhook and Chartink addresses, AI client tokens,
 watchlists, logs, history and sandbox mode, none of which is encrypted.
 Every browser session ends and every cache is cleared. Then the new vault
@@ -314,6 +317,11 @@ desktop after this change. `crate::cache::TtlCache` is the Rust
 | Banned addresses | `database/traffic_db.py` `_ip_ban_cache`: 2048 addresses, 60 s, filled through its generation | `Monitor.bans`: the whole ban list, bounded by the ban table's cap | address -> expiry | reloaded after every ban, unban and automatic ban (`reload_bans`) | reloads take turns (`ban_reload`), each storing what it read under its turn, so one that read before a ban never stores over one that read after (web cache eval `stale-fill.ip-ban`: `services::monitor::tests::a_ban_survives_a_racing_reload`) | The whole list in memory, reloaded after each change, instead of a per-address answer with a TTL. |
 | Fyers funds | `broker/fyers/api/funds.py` `_cache`: 1 session, 60 s | `fyers::funds::FundsCache`: 1 session, 60 s, with its 429 backoff | the funds of the session's token (keyed by its SHA-256) | every order call through the adapter (place, modify, cancel, cancel all, close all), whatever its outcome; `on_logout` | a generation read before the funds request; a read overtaken by an order call is answered, not kept (`brokers::fyers::funds::tests::a_read_from_before_an_order_is_not_kept`) | The web clears it on no order, so funds read right after a fill were the funds from before it (openalgo#2275, web cache eval `fyers-funds-invalidated-by-orders`). |
 | CoinDCX market snapshots | `broker/coindcx/api/data.py` `_snapshots`: 4, 1 s; `_option_tickers`: 1024, 5 s | `coindcx::data::Market`: snapshots 4, 1 s; option tickers 1024, 5 s | a product's public ticker and book snapshot; an option's public ticker (no account data) | expiry only, as the web's | `TtlCache` generation read before the request | - |
+| One-time codes of the chat apps | `services/agent/channels.py`: 10 min | `agent::chat_apps::codes::Codes`: one code for each app and trader, 10 min; 1,000 accounts that guessed, 5 min | the SHA-256 digest of a code, its trader, the app's bot and the browser session it was made in (never the code) | the code that pairs, one sent where others read it, a new one, the last sign-out | taken and removed in one hold of its lock | On the web a code outlives the sign-out. |
+| Requests sent to a chat app | `services/agent/channel_approvals.py`: 64, 24 h | `agent::chat_apps::held::Cards`: 64, 24 h; the oldest goes first | random token -> the paused answer, the call, and the account, pairing and session it was sent to (no order details) | an answer to it, unpairing, pausing, a switch, a change of bot or phone, the last sign-out | the claim of the paused answer reads the pairing again in its own transaction | On the web a request outlives a pause and a new pairing. |
+| Questions sent to a chat app | `services/agent/channel_approvals.py`: one an app, 30 min | `agent::chat_apps::questions`: ten an app, 30 min; the oldest goes first | the Inbox item, its bot, and the account, pairing and session it was sent to | the next message, as a request | the item is answered by the Inbox's one claim | - |
+| Texts OpenAlgo sent to the trader's own WhatsApp chat | none | `messaging::whatsapp::sent::SentTexts`: 256, 10 min | the digest of a text OpenAlgo sent, so that its copy is not read as the trader's | expiry, a phone unlinked | noted before it is sent | Desktop only. |
+| Slack and Discord events that were read | `services/agent/chat_app_socket.py`: 512 | `agent::chat_apps::connect`: 512 a connection; Slack's last 100 in the database as well | event ids (no text, no account) | the end of the connection; those in the database with the tokens | noted before the event is acted on | Slack's are kept over a restart. |
 
 Not caches in this sense, unchanged: rate limiter and sign-in backoff
 windows (bounded, per source and per account), MCP and webhook rate

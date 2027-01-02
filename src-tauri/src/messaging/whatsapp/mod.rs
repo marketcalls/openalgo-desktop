@@ -14,28 +14,39 @@
 //! after each login, every five minutes when it changed, and at stop. A
 //! logout by WhatsApp clears the stored session (unless a newer pairing
 //! replaced it) and every surface then says to pair again. Slash commands
-//! from the paired owner run on a worker task owned by the same run.
+//! from the paired owner, and what they write to their Agent bots in the chat
+//! with themselves (`incoming`), run on a worker task owned by the same run.
 //!
-//! Both tasks are `tasks`; this module keeps the service that owns them.
+//! SECURITY: a run is of the linking it was started from (`db::Linking`: who
+//! linked the phone and when). Linked again, a phone is another account's: the
+//! earlier run is ended and waited for before a pairing begins, when a bot is
+//! started for the new linking and when the device is unlinked, and what such a
+//! run still hands on is not done.
+//!
+//! Both tasks are `tasks`, what is sent is `sending` and, for a file, `files`;
+//! this module keeps the service that owns them.
 //! Messages about a scalping stop wait for the connection in `stop_notices`.
 
 pub mod commands;
 pub mod db;
+pub(crate) mod files;
 pub mod http;
+mod incoming;
+#[cfg(test)]
+mod linking_tests;
 pub mod page;
+mod sending;
+mod sent;
 mod stop_notices;
 pub mod store;
 mod tasks;
 #[cfg(test)]
 pub(crate) mod testkit;
 
-use crate::events::OrderMeta;
-use crate::messaging::alerts;
-use crate::messaging::channels::bots::render_whatsapp;
-use crate::messaging::channels::formatting::{build_message, AlertMessage};
 use crate::messaging::channels::notice;
-use crate::messaging::format::redact_phone;
 use crate::state::AppState;
+use db::Linking;
+use incoming::Incoming;
 use parking_lot::RwLock;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -49,9 +60,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use whatsapp_rust::bot::Bot;
 use whatsapp_rust::pair_code::PairCodeOptions;
-use whatsapp_rust::prelude::{Event, EventKind, MessageExt};
+use whatsapp_rust::prelude::{Event, EventKind};
 use whatsapp_rust::transport::TokioWebSocketTransportFactory;
-use whatsapp_rust::{Client, Jid, TokioRuntime};
+use whatsapp_rust::{Client, TokioRuntime};
 
 use tasks::{bot_task, pair_task};
 
@@ -61,9 +72,6 @@ pub const SEND_ABANDONED_ERROR: &str = "WhatsApp disconnected before this messag
 pub const LOGGED_OUT_MESSAGE: &str = "WhatsApp logged this device out, so alerts cannot be sent. Pair it again from the /whatsapp page in OpenAlgo.";
 pub const NOT_PAIRED_MESSAGE: &str = "Device not paired. Pair from /whatsapp first.";
 pub const PAIR_TIMEOUT_MESSAGE: &str = "Pairing timed out — please try again";
-/// Most recipients one send reaches (web `MAX_RECIPIENTS`).
-pub const MAX_RECIPIENTS: usize = 5;
-const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_JOIN: Duration = Duration::from_secs(10);
 const START_WAIT: Duration = Duration::from_secs(15);
 
@@ -192,13 +200,7 @@ enum Raw {
     Code(String),
     Connected,
     LoggedOut,
-    Message {
-        is_from_me: bool,
-        is_group: bool,
-        sender: String,
-        chat: String,
-        text: String,
-    },
+    Message(Incoming),
 }
 
 /// What a sender of a slash command is told when it is not the owner.
@@ -342,6 +344,8 @@ impl Report {
 struct Run {
     cancel: CancellationToken,
     join: JoinHandle<()>,
+    /// What a bot's run was started from; none for a pairing.
+    linking: Option<Linking>,
 }
 
 impl Run {
@@ -357,6 +361,13 @@ impl Run {
             let _ = join.await;
         }
     }
+}
+
+/// The client of a run, and the linking that run was started from.
+#[derive(Clone)]
+struct Up {
+    client: Arc<Client>,
+    linking: Linking,
 }
 
 #[derive(Default)]
@@ -375,11 +386,12 @@ pub struct WhatsAppService {
     /// has the last word. Held only around database calls, never across an
     /// `.await`.
     logout_gate: parking_lot::Mutex<()>,
-    client: RwLock<Option<Arc<Client>>>,
+    client: RwLock<Option<Up>>,
     settings: RwLock<ConnSettings>,
     /// Clients built so far (pairing and bot), for tests.
     builds: AtomicU64,
     stop_notices: stop_notices::StopNotices,
+    sent: sent::SentTexts,
     /// The device, when a test plays it.
     #[cfg(test)]
     pub(crate) phone: RwLock<Option<Arc<testkit::Phone>>>,
@@ -403,6 +415,7 @@ impl WhatsAppService {
             settings: RwLock::new(ConnSettings::default()),
             builds: AtomicU64::new(0),
             stop_notices: stop_notices::StopNotices::default(),
+            sent: sent::SentTexts::default(),
             #[cfg(test)]
             phone: RwLock::new(None),
         }
@@ -444,7 +457,7 @@ impl WhatsAppService {
         }
         let client = self.client.read().clone();
         match client.filter(|_| self.is_running()) {
-            Some(client) => Connection::of(&*client).await,
+            Some(up) => Connection::of(&*up.client).await,
             None => Connection::Away,
         }
     }
@@ -567,13 +580,7 @@ impl WhatsAppService {
                     Event::PairingCode { code, .. } => Some(Raw::Code(code.clone())),
                     Event::Connected(_) => Some(Raw::Connected),
                     Event::LoggedOut(_) => Some(Raw::LoggedOut),
-                    Event::Message(m, info) => Some(Raw::Message {
-                        is_from_me: info.source.is_from_me,
-                        is_group: info.source.is_group,
-                        sender: info.source.sender.to_non_ad_string(),
-                        chat: info.source.chat.to_non_ad_string(),
-                        text: m.text_content().unwrap_or("").to_string(),
-                    }),
+                    Event::Message(m, info) => Some(Raw::Message(Incoming::of(m, info))),
                     _ => None,
                 };
                 let tx = tx.clone();
@@ -620,7 +627,9 @@ impl WhatsAppService {
                 "Bot is currently connected. Stop it before re-pairing.".into(),
             );
         }
-        if let Some(old) = t.pair.take() {
+        // The bot may still be trying to connect as the phone that was linked
+        // until now. Once paired anew, nothing of that one is left.
+        for old in [t.pair.take(), t.bot.take()].into_iter().flatten() {
             old.end().await;
         }
         *self.pair.lock() = PairState {
@@ -636,7 +645,11 @@ impl WhatsAppService {
             owner_username,
             cancel.clone(),
         ));
-        t.pair = Some(Run { cancel, join });
+        t.pair = Some(Run {
+            cancel,
+            join,
+            linking: None,
+        });
         (true, "Pairing started. Watch for QR or pair code.".into())
     }
 
@@ -656,7 +669,7 @@ impl WhatsAppService {
     pub async fn start_bot(&self, ctx: &Arc<AppState>) -> (bool, String) {
         let mut t = self.tasks.lock().await;
         if let Some(run) = t.bot.as_ref() {
-            if run.alive() {
+            if run.alive() && Self::still_linked(ctx, run) {
                 return if self.is_running() && self.client.read().is_some() {
                     (true, "Bot already running".into())
                 } else {
@@ -671,7 +684,7 @@ impl WhatsAppService {
             .sqlite
             .conn()
             .and_then(|c| db::load_session(&c, &ctx.security));
-        let (snapshot, stored) = match loaded {
+        let session = match loaded {
             Ok(Some(s)) => s,
             Ok(None) => {
                 return (
@@ -692,14 +705,18 @@ impl WhatsAppService {
         };
         let (ready_tx, ready_rx) = oneshot::channel();
         let cancel = ctx.shutdown.child_token();
+        let linking = Some(session.linking.clone());
         let join = tokio::spawn(bot_task(
             Arc::downgrade(ctx),
-            snapshot,
-            stored,
+            session,
             cancel.clone(),
             ready_tx,
         ));
-        t.bot = Some(Run { cancel, join });
+        t.bot = Some(Run {
+            cancel,
+            join,
+            linking,
+        });
         drop(t);
         match tokio::time::timeout(START_WAIT, ready_rx).await {
             Ok(Ok(true)) => (true, "Bot started".into()),
@@ -715,10 +732,39 @@ impl WhatsAppService {
         }
     }
 
+    /// Whether a run is of the phone that is linked now; one that cannot be
+    /// told is left alone.
+    fn still_linked(ctx: &AppState, run: &Run) -> bool {
+        match ctx.sqlite.conn().and_then(|c| db::get_config(&c)) {
+            Ok(config) => config.linking() == run.linking,
+            Err(e) => {
+                tracing::error!("The WhatsApp settings could not be read: {}", e);
+                true
+            }
+        }
+    }
+
+    /// Whether `linking` is the one that stands now.
+    pub(crate) async fn is_linked_as(app: &Arc<AppState>, linking: &Linking) -> bool {
+        let config = app.blocking(|ctx| db::get_config(&*ctx.sqlite.conn()?));
+        match config.await {
+            Ok(config) => config.linking().as_ref() == Some(linking),
+            Err(e) => {
+                tracing::error!("The WhatsApp settings could not be read: {}", e);
+                false
+            }
+        }
+    }
+
     /// Web `stop_bot`: the session is saved one last time on the way out.
     pub async fn stop_bot(&self, ctx: &AppState) -> (bool, String) {
+        self.stop_held(ctx, &mut *self.tasks.lock().await).await
+    }
+
+    /// Stop the bot; whoever holds the tasks keeps another from starting.
+    async fn stop_held(&self, ctx: &AppState, tasks: &mut Tasks) -> (bool, String) {
         let was_running = self.is_running();
-        let run = self.tasks.lock().await.bot.take();
+        let run = tasks.bot.take();
         match run {
             Some(r) => {
                 let alive = r.alive();
@@ -746,7 +792,9 @@ impl WhatsAppService {
 
     /// Web `unlink`: stop, then forget the session.
     pub async fn unlink(&self, ctx: &AppState) -> (bool, String) {
-        self.stop_bot(ctx).await;
+        // Held until the session is forgotten: no run starts from it meanwhile.
+        let mut tasks = self.tasks.lock().await;
+        self.stop_held(ctx, &mut tasks).await;
         let ok = {
             let _gate = self.logout_gate.lock();
             let ok = ctx
@@ -761,6 +809,7 @@ impl WhatsAppService {
             }
             ok
         };
+        drop(tasks);
         crate::messaging::emit(
             ctx,
             "whatsapp_status",
@@ -791,162 +840,6 @@ impl WhatsAppService {
         }
         self.running.store(false, Ordering::SeqCst);
         *self.client.write() = None;
-    }
-
-    // ---------------------------------------------------------------- send
-
-    /// Web `send_sync`. `to` empty means the paired device itself.
-    pub async fn send(&self, ctx: &AppState, to: &[String], text: &str) -> Report {
-        #[cfg(test)]
-        if let Some(phone) = &*self.phone.read() {
-            return phone.send(to, text);
-        }
-        let client = self.client.read().clone();
-        let Some(client) = client.filter(|_| self.is_running()) else {
-            tracing::warn!("WhatsApp send: bot not running, dropping message");
-            return Report::failed_all(self.unavailable_reason().unwrap_or("Bot not connected"));
-        };
-        let mut report = Report::default();
-        let mut targets: Vec<String> = to.iter().filter(|s| !s.is_empty()).cloned().collect();
-        if targets.is_empty() {
-            let own = Self::config(ctx)
-                .own_jid
-                .or_else(|| client.get_pn().map(|j| j.to_non_ad_string()));
-            match own {
-                Some(j) => targets.push(j),
-                None => {
-                    report
-                        .failed
-                        .push(json!({"to": "<self>", "error": "No recipient resolved"}));
-                    return report;
-                }
-            }
-        }
-        if targets.len() > MAX_RECIPIENTS {
-            report.skipped = targets.len() - MAX_RECIPIENTS;
-            targets.truncate(MAX_RECIPIENTS);
-        }
-        for jid_s in targets {
-            let jid: Jid = match jid_s.parse() {
-                Ok(j) => j,
-                Err(_) => {
-                    report.failed.push(
-                        json!({"to": jid_s, "error": "This is not a valid WhatsApp number."}),
-                    );
-                    continue;
-                }
-            };
-            match tokio::time::timeout(SEND_TIMEOUT, client.send_text(jid, text)).await {
-                Ok(Ok(_)) => {
-                    tracing::info!("WhatsApp message sent to {}", redact_phone(&jid_s));
-                    report.sent.push(jid_s);
-                }
-                Ok(Err(e)) => {
-                    tracing::error!("WhatsApp send to {} failed: {}", redact_phone(&jid_s), e);
-                    report.failed.push(json!({"to": jid_s,
-                        "error": "WhatsApp did not accept the message. Check the number and that the device is still linked."}));
-                }
-                Err(_) => {
-                    report
-                        .failed
-                        .push(json!({"to": jid_s, "error": "send timeout"}));
-                }
-            }
-        }
-        report
-    }
-
-    /// Web `send_alert_sync`: true when at least one recipient got it;
-    /// dropped (not queued) while the bot cannot send.
-    pub async fn send_alert(&self, ctx: &AppState, to: &[String], text: &str) -> bool {
-        if !self.is_ready(ctx) {
-            tracing::debug!("WhatsApp alert dropped: bot not paired or connected");
-            return false;
-        }
-        !self.send(ctx, to, text).await.sent.is_empty()
-    }
-
-    /// Web `send_order_alert`: to the paired owner, plus a linked user.
-    pub async fn send_order_alert(&self, ctx: &AppState, meta: &OrderMeta) {
-        let message = build_message(
-            &meta.api_type,
-            &meta.request_data,
-            &meta.response_data,
-            alerts::is_analyze(meta),
-            &alerts::local_time(ctx),
-        );
-        let text = render_whatsapp(&message);
-        for to in Self::alert_recipients(ctx) {
-            self.send_alert(ctx, &to, &text).await;
-        }
-    }
-
-    /// An alert that the trader has to act on (a scalping stop, something in
-    /// the Inbox), to those an order alert goes to: it waits for WhatsApp to
-    /// connect, and the caller does not wait for it.
-    pub fn send_notice(&self, ctx: &Arc<AppState>, message: &AlertMessage) {
-        let text = render_whatsapp(message);
-        for to in Self::alert_recipients(ctx) {
-            self.stop_notices.send(ctx, to, text.clone());
-        }
-    }
-
-    /// Who the trader's alerts go to, one send each: the paired owner (no
-    /// address: the device itself), and a linked user.
-    fn alert_recipients(ctx: &AppState) -> Vec<Vec<String>> {
-        let mut recipients = Vec::new();
-        let Some(username) = crate::messaging::account_username(ctx) else {
-            return recipients;
-        };
-        let cfg = Self::config(ctx);
-        if cfg.is_paired && cfg.owner_username.as_deref() == Some(username.as_str()) {
-            recipients.push(Vec::new());
-        }
-        let linked = ctx
-            .sqlite
-            .conn()
-            .and_then(|c| db::get_user_by_username(&c, &username))
-            .ok()
-            .flatten();
-        if let Some(u) = linked.filter(|u| u.notifications_enabled) {
-            recipients.push(vec![u.whatsapp_jid]);
-        }
-        recipients
-    }
-
-    /// Fan a message out to linked users (web `send_broadcast_alert`):
-    /// (queued, skipped). Sends run on a task owned by the app context.
-    pub fn broadcast(
-        &self,
-        ctx: &Arc<AppState>,
-        message: &str,
-        broker: Option<String>,
-        notif: Option<bool>,
-    ) -> (usize, usize) {
-        let users = ctx
-            .sqlite
-            .conn()
-            .and_then(|c| db::all_users(&c, broker.as_deref(), notif))
-            .unwrap_or_default();
-        let mut targets = Vec::new();
-        let mut skipped = 0;
-        for u in users {
-            if u.notifications_enabled {
-                targets.push(u.whatsapp_jid);
-            } else {
-                skipped += 1;
-            }
-        }
-        let queued = targets.len();
-        let weak = Arc::downgrade(ctx);
-        let msg = message.to_string();
-        ctx.spawn(async move {
-            for t in targets {
-                let Some(ctx) = weak.upgrade() else { return };
-                ctx.messaging.whatsapp.send_alert(&ctx, &[t], &msg).await;
-            }
-        });
-        (queued, skipped)
     }
 }
 

@@ -10,6 +10,7 @@ use crate::agent::also_send;
 use crate::agent::attachments::Carried;
 use crate::agent::bots::service::{of_turn, unreadable};
 use crate::agent::bots::{self, Bot};
+use crate::agent::chat_apps;
 use crate::agent::check_backs;
 use crate::agent::contract::frames::{Frame, NoticeLevel, WireId};
 use crate::agent::contract::model::{ModelError, ResolvedModel};
@@ -246,6 +247,10 @@ pub struct Turnkey {
     /// ([`started_for`](crate::agent::run::PausedState::started_for)).
     pub started_for: Option<StartedFor>,
     pub trading_asked: bool,
+    /// A paired chat app asks, and its answer is read there as text.
+    pub chat_app: bool,
+    /// It asks where others read along.
+    pub among_others: bool,
     pub web_search: bool,
     pub chart_context: Option<Map<String, Value>>,
     /// The model and the effort the request names (an approval: or the
@@ -463,11 +468,13 @@ async fn remember_outside(app: &Arc<AppState>, key: &Turnkey) -> Result<(), Refu
 /// Every switch that keeps an ability of the run off: the platform's, and the
 /// bot's own (the web's `bots.switches_off`). The bot's connector tools are
 /// named only where the trader has a connector.
-fn switches_of(settings: &RunSettings, bot: &Bot, scope: &BotScope) -> Vec<Switch> {
+fn switches_of(key: &Turnkey, r: &Reads) -> Vec<Switch> {
+    let (settings, bot, scope) = (&r.settings, &r.bot, &r.scope);
     let mut off = settings.switches_off.clone();
     off.extend(
         [
             (Switch::BotTrading, !bot.may_trade),
+            (Switch::ChatAppTrading, key.chat_app && !key.trading_asked),
             (Switch::BotAccount, !account_allowed(scope)),
             (
                 Switch::BotConnectors,
@@ -609,6 +616,7 @@ fn system_prompt(
         key.resuming
             .then(|| turn_context::approval_section(key.asked_at)),
     );
+    extra.extend(key.chat_app.then(chat_apps::told));
     prompts::build_system_prompt(&SystemPrompt {
         surface: Some(key.surface),
         trading_enabled: caps.trading_enabled,
@@ -689,7 +697,7 @@ pub async fn run_parts(
     let to_sandbox = r.analyzer || r.scope.sandbox_only;
     let started_for = key.started_for.or(r.before.started_for);
     let asked_under = AskedUnder::now(app, r.analyzer, started_for.is_some());
-    let switches_off = switches_of(&r.settings, &r.bot, &r.scope);
+    let switches_off = switches_of(&key, &r);
     let system_prompt = system_prompt(app, &key, &r, &caps, &switches_off, quick && may_trade);
     let model_id = model_of_turn(&key.conversation, &r.bot, key.model_id);
     let ctx = ToolCtx {
@@ -718,6 +726,8 @@ pub async fn run_parts(
         // Also when the question could not be stored with its files.
         outside: OutsideText::from_the_start(key.files.count > 0),
         unattended: started_for,
+        chat_app: key.chat_app,
+        among_others: key.among_others,
         cancel,
     };
     let tools = tools_for(app, &ctx, quick);

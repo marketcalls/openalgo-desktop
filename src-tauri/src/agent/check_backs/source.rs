@@ -201,6 +201,7 @@ async fn send_on(app: &Arc<AppState>, row: CheckBack, end: &TurnEnd) {
         to: row.set_with.to,
         keeper: &CHECK_BACKS,
         row: row.id,
+        question: None,
     };
     deliver::deliver(app, out).await;
 }

@@ -13,6 +13,7 @@
 
 use super::history::Change;
 use super::{learned_skills, memory, Bot};
+use crate::agent::chat_apps;
 use crate::agent::check_backs;
 use crate::agent::conversations::store::{iso, stamp};
 use crate::agent::follow_ups::store::{bot_deleted, Left};
@@ -339,6 +340,7 @@ pub fn delete(
     routines::bot_deleted(&tx, &owner, now)?;
     check_backs::store::forget_bot(&tx, id, user)?;
     watches::store::forget_bot(&tx, id, user)?;
+    chat_apps::store::bot_deleted(&tx, id, user)?;
     tx.commit()?;
     Ok(Some(waiting))
 }

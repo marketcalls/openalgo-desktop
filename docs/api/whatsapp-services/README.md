@@ -100,7 +100,19 @@ Once paired, you can send commands to the bot from your own phone, in the
 /quote RELIANCE NSE         # last traded price (exchange defaults to NSE)
 /closeall                   # square off all positions
 /mode                       # shows live or analyze mode
+/bots                       # the Agent's bots, by number
+/bot 2                      # the next message goes to the second of them
+/new                        # a new chat with that bot
+/stop                       # stops the answer being written
+/usage                      # the Agent's tokens and spend this week
 ```
+
+The last five, and every message that is not a command, are for the Agent's
+bots. They work once you turned on WhatsApp in **Agent**, **Settings**,
+**Chat apps**, and only in your chat with yourself; until then a note to
+yourself is read by no bot. An order a bot asks for is approved there by
+writing `approve` and the number in its message, if you also turned on **Trade
+from WhatsApp**.
 
 - Only messages you send yourself are answered. Commands in a group, or from
   another contact, are not run; another contact gets one line saying the bot

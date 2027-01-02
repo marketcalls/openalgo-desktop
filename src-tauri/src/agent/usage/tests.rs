@@ -7,6 +7,7 @@
 
 use super::ledger::{self, book, month, month_start, Booking, Origin, Source, COMPACTION, TURN};
 use super::report::{monday_of, week, weeks_ago_of, Week};
+use super::text::text;
 use crate::agent::contract::frames::{Billing, Usage};
 use crate::agent::conversations::store;
 use chrono::{DateTime, Duration, TimeZone, Utc};
@@ -427,4 +428,55 @@ fn an_empty_week_reads_as_nothing_used_and_names_its_days() {
     assert_eq!(w.label, "14 to 20 Dec 2026");
     assert_eq!(label(2, now), "30 Nov to 6 Dec 2026");
     assert_eq!(label(0, ist(2027, 1, 1, 9, 0)), "28 Dec 2026 to 3 Jan 2027");
+}
+
+/// The web's `test_the_report_names_the_week_its_sources_and_its_bots`, over
+/// the rows the desktop has.
+#[test]
+fn a_week_reads_as_plain_text() {
+    let (_c, w) = week_of_usage();
+    assert_eq!(
+        text(&w),
+        "Agent usage, 14 to 20 Dec 2026 (IST)\n\
+         \n\
+         Total: 10,300 tokens in 4 runs. API spend: $0.5300.\n\
+         On your plan: 5,500 tokens, with no per-token cost.\n\
+         One answer used a model with no published price, so its cost is not counted.\n\
+         \n\
+         By source\n\
+         You: 2,400 tokens, $0.0300\n\
+         Routines: 5,500 tokens, on your plan\n\
+         Chat apps: 1,200 tokens, $0.5000\n\
+         Not recorded: 1,200 tokens, price unknown\n\
+         \n\
+         By bot\n\
+         A deleted bot: 6,700 tokens, $0.5000, 5,500 on your plan, 2 runs\n\
+         OpenAlgo: 3,600 tokens, $0.0300, 2 runs\n\
+         \n\
+         December so far: $18.53 API spend."
+    );
+}
+
+/// The web's `test_an_empty_week_says_nothing_was_used`.
+#[test]
+fn an_empty_week_says_so() {
+    let w = week(&db(), 1, ist(2026, 12, 16, 12, 0)).unwrap();
+    assert_eq!(
+        text(&w),
+        "Agent usage, 7 to 13 Dec 2026 (IST)\n\nNo agent usage.\n\n\
+         December so far: $0.00 API spend."
+    );
+}
+
+#[test]
+fn a_week_lists_ten_bots_and_counts_the_others() {
+    let (_c, mut w) = week_of_usage();
+    let one = w.bots[0].clone();
+    w.bots = vec![one; 11];
+    w.total.unpriced = 1200;
+    let said = text(&w);
+    assert_eq!(said.matches("A deleted bot").count(), 10);
+    assert!(said.contains("\nAnd 1 more bot.\n"), "{}", said);
+    let many = "1,200 answers used models with no published price, so their cost is not counted.";
+    assert!(said.contains(many), "{}", said);
 }

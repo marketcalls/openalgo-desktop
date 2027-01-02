@@ -27,6 +27,7 @@ pub mod smart;
 mod validate;
 
 pub use preview::smart_order_preview;
+pub(crate) use preview::{position_to_close, smart_order_now, NotKnown};
 
 #[cfg(test)]
 pub(crate) use pipeline::{INTERNAL_MESSAGE, UNKNOWN_MESSAGE};

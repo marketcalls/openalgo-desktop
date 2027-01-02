@@ -44,6 +44,8 @@ pub(crate) fn run(h: &H, session: &str) -> ToolCtx {
     ToolCtx {
         app: h.ctx.clone(),
         surface: Surface::Chat,
+        chat_app: false,
+        among_others: false,
         conversation_id: Some(1),
         run_id: format!("run-{}", session),
         session_id: session.into(),

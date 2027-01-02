@@ -69,7 +69,7 @@ fn or(value: String, missing: &str) -> String {
 }
 
 /// One sentence on what approving a call does.
-fn call_summary(tool: &str, args: &Map<String, Value>) -> String {
+pub(crate) fn call_summary(tool: &str, args: &Map<String, Value>) -> String {
     match call_kind(tool) {
         "order" => order_summary(tool, args),
         "connector" => format!(
@@ -141,7 +141,7 @@ fn order_summary(tool: &str, args: &Map<String, Value>) -> String {
 }
 
 /// `BUY` as `Buy`.
-fn side_of(action: &str) -> String {
+pub(crate) fn side_of(action: &str) -> String {
     let mut letters = action.chars();
     match letters.next() {
         None => "Trade".into(),

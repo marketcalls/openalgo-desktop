@@ -523,9 +523,13 @@ and send commands.
   your broker, and to GitHub, to check for updates and to refresh the Agent's
   list of models when it starts. Only when you turn them on or set them up, it
   also talks to ngrok (the built-in tunnel), to Telegram, WhatsApp, Slack and
-  Discord (your alerts), and to the Agent's model, voice, web search and MCP
-  services; what the Agent reads, your account's figures included, goes to the
-  model you choose. A Flow **HTTP Request** node calls the address you give it
+  Discord (your alerts, and your chats with the Agent's bots), and to the
+  Agent's model, voice, web search and MCP services; what the Agent reads, your
+  account's figures included, goes to the model you choose, and a bot's answer
+  to the chat app you asked it from. Slack is reached at `slack.com`,
+  `hooks.slack.com` and, for its live connection, at a `slack.com` or
+  `slack-msgs.com` address it names; Discord at `discord.com` and
+  `gateway.discord.gg`. A Flow **HTTP Request** node calls the address you give it
 
 ### Modern React Interface
 

@@ -120,6 +120,12 @@ pub fn held(conn: &Connection, user: &str) -> Result<Vec<Held>> {
     Ok(rows)
 }
 
+/// Whether the report of a run is still on its way to its chat.
+pub fn waits(conn: &Connection, run: i64) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM ag_routine_run WHERE id = ?1 AND report = 'held')";
+    Ok(conn.query_row(sql, [run], |r| r.get(0))?)
+}
+
 /// Point a report that waits at another chat.
 pub fn moved(tx: &Connection, run: i64, chat: i64) -> Result<()> {
     tx.execute(

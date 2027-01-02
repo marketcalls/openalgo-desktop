@@ -34,6 +34,7 @@ vi.mock('@/components/agent/config/RegisteredModelsTable', () => ({
 vi.mock('@/components/agent/config/ProviderCatalogPanel', () => ({
   ProviderCatalogPanel: stub('provider catalogue'),
 }))
+vi.mock('@/components/agent/config/ChatAppsGroup', () => ({ ChatAppsGroup: stub('chat apps') }))
 vi.mock('@/components/agent/config/ChatGptSubscriptionPanel', () => ({
   ChatGptSubscriptionPanel: stub('chatgpt panel'),
 }))
@@ -120,6 +121,7 @@ describe('AgentConfig', () => {
       'behaviour',
       'usage',
       'trading',
+      'chat-apps',
       'connectors',
       'web-search',
       'voice',

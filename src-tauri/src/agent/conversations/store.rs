@@ -604,25 +604,42 @@ pub fn list_messages(conn: &Connection, conversation_id: i64, limit: i64) -> Res
     Ok(rows)
 }
 
+/// What marks a message the trader wrote where others read along, in its
+/// notices ([`trader_messages`]).
+const AMONG_OTHERS: &str = "among_others";
+
+/// The notice of a message that was written where others read along.
+pub fn among_others() -> Value {
+    json!({"type": AMONG_OTHERS})
+}
+
 /// The trader's own among a conversation's newest `limit` of them, oldest
 /// first, each with whether it was sent while an answer was written.
 ///
-/// SECURITY: a message OpenAlgo started an answer with has a bot's words, so
-/// it is there without them: what the trader sent into that answer is not
-/// taken for part of an earlier question.
+/// SECURITY: a message OpenAlgo started an answer with has a bot's words, and
+/// one from a place where others read along is not the trader's own word, so
+/// these are there without their words: what the trader sent into that answer
+/// is not taken for part of an earlier question.
 pub fn trader_messages(
     conn: &Connection,
     conversation_id: i64,
     limit: i64,
 ) -> Result<Vec<(String, bool)>> {
     let mut st = conn.prepare(
-        "SELECT IIF(origin IS NULL, content, ''), sent_mid_turn FROM ag_message
+        "SELECT IIF(origin IS NULL, content, ''), sent_mid_turn, notices FROM ag_message
          WHERE conversation_id = ?1 AND role = 'user'
          ORDER BY created_at DESC, id DESC LIMIT ?2",
     )?;
     let mut rows = st
         .query_map(params![conversation_id, limit], |r| {
-            Ok((r.get(0)?, r.get(1)?))
+            let notices: Option<String> = r.get(2)?;
+            let notices = notices.and_then(|n| serde_json::from_str::<Vec<Value>>(&n).ok());
+            let mut notices = notices.into_iter().flatten();
+            let words = match notices.any(|n| n["type"] == AMONG_OTHERS) {
+                true => String::new(),
+                false => r.get(0)?,
+            };
+            Ok((words, r.get(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.reverse();
@@ -821,6 +838,12 @@ pub fn paused_of(
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?)
+}
+
+/// Whether the approval of a paused run was given or refused, or has ended.
+pub fn was_answered(conn: &Connection, run_id: &str) -> Result<bool> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM ag_paused_run WHERE run_id = ?1 AND state <> 'paused')";
+    Ok(conn.query_row(sql, [run_id], |r| r.get(0))?)
 }
 
 /// What a resume found.

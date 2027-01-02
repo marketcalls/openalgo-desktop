@@ -471,7 +471,8 @@ impl AuthService {
     ) -> Result<u64> {
         // Every device is signed out in the password's own transaction
         // (device sign-in design revision R4 M3; the web signs them out
-        // after its commit, best effort).
+        // after its commit, best effort), and a phone paired with the
+        // Agent's bots is one of them (the web keeps it paired).
         let mut devices = Default::default();
         let generation = state.security.change_password(
             &state.sqlite,
@@ -481,7 +482,7 @@ impl AuthService {
             || AppError::Validation(PASSWORD_CHANGED_MEANWHILE.into()),
             |conn| {
                 devices = crate::device_auth::service::sign_out::password_changed_in(state, conn)?;
-                Ok(())
+                crate::agent::chat_apps::store::wipe(conn)
             },
         )?;
         state.sessions.clear();
@@ -508,6 +509,7 @@ impl AuthService {
         state.agent.mcp().reload();
         state.agent.previous_closes().clear();
         state.agent.told_of_bots().clear();
+        state.agent.chat_apps().forget();
         // Device sign-in's caches and signing key; open device sockets are
         // told to check their standing again.
         state.device_auth.clear();
@@ -638,6 +640,7 @@ impl AuthService {
         }
         ctx.messaging.telegram.stop(ctx).await;
         ctx.messaging.whatsapp.stop_bot(ctx).await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
@@ -671,6 +674,7 @@ impl AuthService {
             ctx.flow.stop_all(crate::flow::STOP_GRACE),
         );
         ctx.messaging.shutdown().await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
@@ -736,8 +740,9 @@ impl AuthService {
     /// outside stops working in the same transaction: MCP tokens are
     /// revoked, strategy, Chartink and Flow webhooks get new secret addresses
     /// (nobody holds them yet; every Flow workflow is stopped), Telegram
-    /// and WhatsApp links are removed, and the Slack and Discord alert
-    /// webhooks are forgotten.
+    /// and WhatsApp links are removed, the accounts paired with the bots in
+    /// the chat apps are forgotten, and so are the Slack and Discord alert
+    /// webhooks.
     /// Strategy, Chartink and log history is kept.
     ///
     /// Only the desktop window calls this (the `reset_account` command,
@@ -769,6 +774,7 @@ impl AuthService {
                 crate::agent::models::secrets::wipe(&conn)?;
                 crate::agent::media::store::forget_all(&conn)?;
                 crate::agent::apps::store::forget_all(&conn)?;
+                crate::agent::chat_apps::store::wipe(&conn)?;
                 crate::messaging::channels::store::drop_secrets(&conn)?;
                 // Every device, request and signing key goes; device
                 // sign-in is off again.
@@ -865,6 +871,7 @@ impl AuthService {
         }
         ctx.messaging.telegram.stop(ctx).await;
         ctx.messaging.whatsapp.stop_bot(ctx).await;
+        ctx.agent.close_chat_apps().await;
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;

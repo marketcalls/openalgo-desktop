@@ -234,6 +234,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         crate::agent::routines::store::pages::migrate,
     ),
     (
+        "168_agent_chat_apps",
+        crate::agent::chat_apps::store::migrate,
+    ),
+    (
         "176_agent_mcp_show_views",
         crate::agent::mcp::store::views::migrate,
     ),

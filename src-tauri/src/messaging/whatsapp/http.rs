@@ -2,9 +2,12 @@
 //! app's shared `reqwest::Client`, instead of the crate's ureq client. The
 //! URLs come from the crate and WhatsApp's servers, never from a user.
 
+use std::time::Duration;
 use whatsapp_rust::http::{HttpClient, HttpRequest, HttpResponse};
 
-const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+const TIMEOUT: Duration = Duration::from_secs(60);
+/// For a request that brings something: a file of an agent's answer.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub struct ReqwestHttp {
     http: reqwest::Client,
@@ -25,12 +28,13 @@ impl HttpClient for ReqwestHttp {
             anyhow::bail!("outbound WhatsApp HTTP is disabled");
         }
         let method = reqwest::Method::from_bytes(req.method.as_bytes())?;
-        let mut b = self.http.request(method, &req.url).timeout(TIMEOUT);
+        let timeout = req.body.as_ref().map_or(TIMEOUT, |_| UPLOAD_TIMEOUT);
+        let mut b = self.http.request(method, &req.url).timeout(timeout);
         for (k, v) in &req.headers {
             b = b.header(k, v);
         }
         if let Some(body) = req.body {
-            b = b.body(body.to_vec());
+            b = b.body(body);
         }
         let resp = b
             .send()

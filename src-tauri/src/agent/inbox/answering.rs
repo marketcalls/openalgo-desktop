@@ -9,9 +9,11 @@
 
 use super::store::{self, Item, Kind, SettledBy, Which};
 use super::{tell, words, After};
+use crate::agent::chat::approval::{Only, SentTo};
 use crate::agent::chat::{self, request, Caller, Refusal};
 use crate::agent::follow_ups::{self, Sent};
 use crate::agent::routines;
+use crate::agent::run::tape::Follower;
 use crate::agent::run::PausedState;
 use crate::agent::unattended::ties;
 use crate::error::Result as Stored;
@@ -83,8 +85,18 @@ async fn waiting(app: &Arc<AppState>, caller: &Caller, id: i64) -> Result<Item, 
     ))
 }
 
+/// An item was answered, and its chat goes on.
+pub(crate) struct Given {
+    conversation: Option<i64>,
+    /// What the chat says to it, for whoever reads on; none when the answer
+    /// waits there for its turn.
+    pub frames: Option<Follower>,
+    started: bool,
+}
+
 /// `POST /agent/api/inbox/{id}/answer`: `{decision, note}` for an approval,
-/// `{text, trading_enabled}` for a question.
+/// `{text, trading_enabled}` for a question. Its chat goes on with nobody
+/// following it, as an answer does when its page is left.
 pub async fn answer(
     app: &Arc<AppState>,
     caller: &Caller,
@@ -92,13 +104,65 @@ pub async fn answer(
     body: &Map<String, Value>,
 ) -> Result<Value, Refusal> {
     let item = waiting(app, caller, id).await?;
-    if item.is(Kind::Approval) {
-        decide(app, caller, &item, body).await
+    let given = if item.is(Kind::Approval) {
+        decide(app, caller, &item, body, None).await?
     } else if item.is(Kind::Question) {
-        reply(app, caller, &item, body).await
+        reply(app, caller, &item, body).await?
     } else {
-        Err(refused(409, NOT_ANSWERED_HERE))
-    }
+        return Err(refused(409, NOT_ANSWERED_HERE));
+    };
+    Ok(json!({"status": "success", "data": {
+        "settled": true,
+        "conversation_id": given.conversation,
+        "started": given.started,
+    }}))
+}
+
+/// The approval `id` is given or refused with a button in a chat app, by the
+/// account it was `sent` to.
+pub(crate) async fn press(
+    app: &Arc<AppState>,
+    caller: &Caller,
+    id: i64,
+    approve: bool,
+    sent: SentTo,
+) -> Result<Given, Refusal> {
+    let item = waiting(app, caller, id).await?;
+    let decision = if approve { "approve" } else { "reject" };
+    let body = object(json!({ "decision": decision }));
+    decide(app, caller, &item, &body, Some(sent)).await
+}
+
+/// The question `id` is answered with a message in a chat app; it may trade
+/// where `trading` and the answer that asked say so.
+pub(crate) async fn write(
+    app: &Arc<AppState>,
+    caller: &Caller,
+    id: i64,
+    words: &str,
+    trading: bool,
+) -> Result<Given, Refusal> {
+    let item = waiting(app, caller, id).await?;
+    let body = object(json!({"text": words, "trading_enabled": trading}));
+    reply(app, caller, &item, &body).await
+}
+
+/// Whether the trader's item `id` still waits.
+pub(crate) async fn waits(app: &Arc<AppState>, caller: &Caller, id: i64) -> bool {
+    waiting(app, caller, id).await.is_ok()
+}
+
+/// The approval the trader is asked for by a run that waits.
+pub(crate) async fn approval_of(
+    app: &Arc<AppState>,
+    caller: &Caller,
+    run_id: &str,
+) -> Result<Option<Item>, Refusal> {
+    let (user, run) = (caller.user.clone(), run_id.to_string());
+    db(app, move |ctx| {
+        store::approval_of(&*ctx.sqlite.conn()?, &user, &run, ctx.now())
+    })
+    .await
 }
 
 /// Approve or reject every call of a paused run.
@@ -107,7 +171,8 @@ async fn decide(
     caller: &Caller,
     item: &Item,
     body: &Map<String, Value>,
-) -> Result<Value, Refusal> {
+    pressed: Option<SentTo>,
+) -> Result<Given, Refusal> {
     let approve = match body.get("decision").and_then(Value::as_str) {
         Some("approve") => true,
         Some("reject") => false,
@@ -137,14 +202,19 @@ async fn decide(
         "web_search": true,
         "trading_enabled": paused.trading,
     });
-    // The run goes on with nobody following it, as an answer does when its
-    // page is left.
-    if let Err(refused) = chat::resume(app, caller, object(answer)).await {
-        // Somebody was quicker: how it ended says more than why this did not.
-        waiting(app, caller, item.id).await?;
-        return Err(refused);
+    let only = Only {
+        item: item.id,
+        pressed,
+    };
+    match chat::resume(app, caller, object(answer), Some(only)).await {
+        Ok(goes_on) => Ok(given(item, Some(goes_on.frames), true)),
+        Err(refused) => {
+            // Somebody was quicker: how it ended says more than why this did
+            // not.
+            waiting(app, caller, item.id).await?;
+            Err(refused)
+        }
     }
-    Ok(settled(item, true))
 }
 
 fn decisions(paused: &PausedState, approve: bool) -> Vec<Value> {
@@ -177,7 +247,7 @@ async fn reply(
     caller: &Caller,
     item: &Item,
     body: &Map<String, Value>,
-) -> Result<Value, Refusal> {
+) -> Result<Given, Refusal> {
     let trading = match body.get("trading_enabled") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(on)) => *on,
@@ -220,8 +290,11 @@ async fn reply(
         return Err(refused(409, super::ENDED));
     }
     match follow_ups::send(app, caller, object(message)).await {
-        Ok(Sent::Answer(_)) => Ok(settled(item, true)),
-        Ok(Sent::FollowUp(told)) => Ok(settled(item, told["follow_up"]["started"] == true)),
+        Ok(Sent::Answer(goes_on)) => Ok(given(item, Some(goes_on.frames), true)),
+        Ok(Sent::FollowUp(told)) => {
+            let started = told["follow_up"]["started"] == true;
+            Ok(given(item, None, started))
+        }
         Err(why) => {
             let id = item.id;
             db(app, move |ctx| store::reopen(&*ctx.sqlite.conn()?, id)).await?;
@@ -231,12 +304,12 @@ async fn reply(
     }
 }
 
-fn settled(item: &Item, started: bool) -> Value {
-    json!({"status": "success", "data": {
-        "settled": true,
-        "conversation_id": item.conversation,
-        "started": started,
-    }})
+fn given(item: &Item, frames: Option<Follower>, started: bool) -> Given {
+    Given {
+        conversation: item.conversation,
+        frames,
+        started,
+    }
 }
 
 /// Settle one item, once.

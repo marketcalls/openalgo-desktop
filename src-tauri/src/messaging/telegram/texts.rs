@@ -516,6 +516,15 @@ pub const HELP_TEXT: &str = "
 /unlink - Unlink your account
 /status - Check connection status
 
+*Chat with your bots:*
+/pair `<code>` - Pair with your agent (make the code in OpenAlgo: Agent, Settings, Chat apps)
+/unpair - End the pairing
+/bots - Choose which bot to talk to
+/new - Start a new chat with the bot
+/stop - Stop the bot's answer
+/usage - This week's tokens and spend, by source and by bot
+Once paired, any other message goes to your bot.
+
 *Trading Information:*
 /orderbook - View open orders
 /tradebook - View executed trades

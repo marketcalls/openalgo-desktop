@@ -20,6 +20,7 @@ pub mod request;
 
 use crate::agent::attachments;
 use crate::agent::bots;
+use crate::agent::chat_apps::store::Account;
 use crate::agent::contract::frames::WireId;
 use crate::agent::contract::tool::Surface;
 use crate::agent::data::drawn::tables_drawn;
@@ -40,11 +41,23 @@ use serde_json::{json, Map, Value};
 pub use crate::agent::reply::{Refusal, NOT_FOUND};
 use std::sync::Arc;
 
-/// Who is asking: the signed-in user and the browser session.
+/// Who is asking: the signed-in user and the browser session, or the app's own
+/// session ([`crate::session::of_the_app`]).
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub user: String,
     pub session: String,
+    /// The paired account they wrote from, where it was a chat app and no page.
+    /// Only [`crate::agent::chat_apps`] sets it; no request names one.
+    pub app: Option<Account>,
+}
+
+impl Caller {
+    /// Whether they wrote where others read along: what is there is not taken
+    /// for the trader's own word.
+    fn among_others(&self) -> bool {
+        self.app.as_ref().is_some_and(|there| !there.is_private())
+    }
 }
 
 /// An answer the route streams: its frames, and the slot of a page that
@@ -216,6 +229,8 @@ async fn ask(
             Asks::Itself(opening) => Some(opening.started_for),
         },
         trading_asked: request::trading_asked(body),
+        chat_app: caller.app.is_some(),
+        among_others: caller.among_others(),
         web_search,
         chart_context: request::chart_context_of(body),
         model_id,
@@ -237,6 +252,7 @@ async fn ask(
         effort.as_deref(),
         web_search,
         attachments::stored_metadata(&files),
+        caller.among_others(),
     );
     build::keep_first_model(app, conversation.id, model_id, parts.bot_model).await;
     let user_row = match &asks {
@@ -435,12 +451,14 @@ fn run_id_of(named: &str) -> Result<String, Refusal> {
     Ok(run_id.to_string())
 }
 
-/// `POST /agent/api/chat/confirm`, and an approval given in the Inbox:
-/// resume a paused run with the trader's decisions.
+/// `POST /agent/api/chat/confirm`, and an approval given in the Inbox or from
+/// a chat app, which says what it is for (`only`): resume a paused run with
+/// the trader's decisions.
 pub async fn resume(
     app: &Arc<AppState>,
     caller: &Caller,
     body: Map<String, Value>,
+    only: Option<approval::Only>,
 ) -> Result<Streaming, Refusal> {
     let asked_at = app.now();
     let slot = app.agent.slots().admit().ok_or_else(no_slot)?;
@@ -477,6 +495,8 @@ pub async fn resume(
         // What its run was started for is kept with it.
         started_for: None,
         trading_asked: request::trading_asked(&body),
+        chat_app: caller.app.is_some(),
+        among_others: caller.among_others(),
         // The narrower of the stored switch and this request's.
         web_search: stored_web && request::web_search_of(&body),
         chart_context: request::chart_context_of(&body),
@@ -496,6 +516,7 @@ pub async fn resume(
         run_id: run_id.clone(),
         user: caller.user.clone(),
         conversation_id,
+        only,
     };
     let (paused, messages) = approval::claim(app, of, &decisions).await?;
     // Answered here, so a spoken yes can no longer approve it.

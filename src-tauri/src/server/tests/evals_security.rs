@@ -401,6 +401,7 @@ fn sql_formats(text: &str) -> Vec<String> {
 /// clause or a table, column or index name the code itself chose. The
 /// count may only fall: a new place fails until it is reviewed here.
 const SQL_FORMATS: &[(&str, usize, &str)] = &[
+    ("agent/chat_apps/store.rs", 4, "constant column list"),
     ("agent/conversations/store.rs", 5, "constant column lists"),
     ("agent/follow_ups/store.rs", 2, "constant column list"),
     ("agent/long_chats/store.rs", 2, "a constant list of a chat's runs"),

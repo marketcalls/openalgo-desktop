@@ -196,6 +196,7 @@ Only the routes this part added are listed; they keep the web's shapes
   - `address` is only in the answer that made or replaced it
 - **Called by a service, not by the page**: `/agent/webhook/<token>` POST :4997, without a session or a CSRF token. 202 `{status: "accepted", run}`, 200 `{status: "duplicate", run}`, 409 and 429 `{status: "skipped", message}`, 400, 413, and 404 for every address that starts nothing. The web answers 409 `paused` for a paused one
 - A stored message and a hit of the chat search carry `origin`: null for what the trader or a bot wrote, else `check_back`, `watch` or `routine` for what OpenAlgo started an answer with
+- **/agent/config, Chat apps**: `/agent/api/channels` GET :5438 `{channels, telegram, whatsapp, slack, discord}`; `/<kind>` POST :5462 (turn on WhatsApp), PATCH `{enabled}` or `{trading}` :5529, DELETE :5559; `/<kind>/code` POST :5495. `/agent/api/chat-apps/<kind>` (`slack` or `discord`; agent_chat_apps.py) PUT the tokens :60, PATCH `{channel_id}` :82, DELETE :105. The tokens are never answered
 - `/agent/api/chat/confirm` answers 409 with `outcome` where the approval is over: how it ended, as the Inbox says it. Desktop only
 
 Calls with no web route behind them: `authApi.getSession`, `getBrokers`,

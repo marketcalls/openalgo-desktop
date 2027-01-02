@@ -166,6 +166,7 @@ const AGENT_CONFIG_SECTIONS: &[&str] = &[
     "behaviour",
     "usage",
     "trading",
+    "chat-apps",
     "connectors",
     "web-search",
     "voice",

@@ -143,6 +143,7 @@ fn answer(row: i64, text: &str) -> Outgoing {
         to: to(&["slack"]),
         keeper: &Told,
         row,
+        question: None,
     }
 }
 

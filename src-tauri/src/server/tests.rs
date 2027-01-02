@@ -725,6 +725,14 @@ async fn python_paths_are_not_found_and_the_agent_answers() {
         "POST /agent/api/chat/stream",
         "POST /agent/api/chat/confirm",
         "POST /agent/api/chat/{run_id}/cancel",
+        "GET /agent/api/channels",
+        "PATCH /agent/api/channels/{kind}",
+        "DELETE /agent/api/channels/{kind}",
+        "POST /agent/api/channels/{kind}",
+        "POST /agent/api/channels/{kind}/code",
+        "PUT /agent/api/chat-apps/{kind}",
+        "PATCH /agent/api/chat-apps/{kind}",
+        "DELETE /agent/api/chat-apps/{kind}",
     ] {
         assert!(agent.iter().any(|r| r == route), "{} is not routed", route);
     }

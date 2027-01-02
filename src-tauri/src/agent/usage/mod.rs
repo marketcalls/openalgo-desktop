@@ -6,13 +6,15 @@
 //! - [`report`]: one IST week: each day by source, each bot, the total.
 //! - [`spend_cap`]: the monthly limit on what API models may cost, checked
 //!   before a question starts.
+//! - [`text`]: that week in words, for a chat app's `/usage` and the Agent's
+//!   own `usage_report` tool.
 //!
-//! The engines' and the summaries' rows, the chat apps' `/usage` command and
-//! the Agent's own `usage_report` tool come with the parts they belong to.
+//! The engines' rows come with the engines.
 
 pub mod ledger;
 pub mod report;
 pub mod spend_cap;
+pub mod text;
 
 #[cfg(test)]
 mod tests;

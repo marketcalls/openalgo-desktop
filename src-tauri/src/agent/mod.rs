@@ -53,6 +53,9 @@
 //!   text on its way out of OpenAlgo; `routines/`: the bots' automations
 //!   (migrations `160_agent_routines`, `161_agent_routine_reports`,
 //!   `162_agent_routine_calls`).
+//! - `chat_apps/`: the trader's own accounts in Telegram, WhatsApp, Slack and
+//!   Discord, paired to talk to the bots from there (migration
+//!   `168_agent_chat_apps`).
 //! - `voice/`: the spoken surface (the session mint, its settings and key,
 //!   spoken approval, the spoken-line record).
 //! - `mcp/`: the connectors the Agent reads over MCP (NSE India's and the
@@ -92,6 +95,7 @@ pub mod chart_catalogue;
 pub mod chart_contract;
 pub mod chart_geometry;
 pub mod chat;
+pub mod chat_apps;
 pub mod chatgpt;
 pub mod check_backs;
 pub mod contract;
@@ -196,6 +200,8 @@ pub struct AgentModule {
     watches: Arc<watches::Watching>,
     /// What happened to orders, for the automations that wait for it.
     happenings: Arc<routines::happenings::Happenings>,
+    /// The chat apps the trader talks to the bots from.
+    chat_apps: chat_apps::ChatApps,
 }
 
 impl Default for AgentModule {
@@ -231,6 +237,7 @@ impl AgentModule {
             also_send: Default::default(),
             watches: Default::default(),
             happenings: Default::default(),
+            chat_apps: Default::default(),
         }
     }
 
@@ -265,6 +272,11 @@ impl AgentModule {
 
     pub(crate) fn happenings(&self) -> &Arc<routines::happenings::Happenings> {
         &self.happenings
+    }
+
+    /// The chat apps the trader talks to the bots from.
+    pub fn chat_apps(&self) -> &chat_apps::ChatApps {
+        &self.chat_apps
     }
 
     /// The toolkits a run is built from.
@@ -343,6 +355,12 @@ impl AgentModule {
             tracing::info!("Stopped {} Agent turn(s)", n);
         }
         n
+    }
+
+    /// Close the connections to Slack and Discord and wait until they are
+    /// over; the next sign-in opens them again.
+    pub async fn close_chat_apps(&self) {
+        self.chat_apps.connections().close_all().await;
     }
 
     /// Wait until the stopped turns have stored what they had and the

@@ -35,11 +35,14 @@ fn markup_of(channel: ChannelName) -> &'static Markup {
 }
 
 /// An answer to lay out: its heading, and as much of its text as is read.
+#[derive(Clone)]
 pub struct Answer {
     heading: String,
     text: String,
     /// There is more of it in the chat than is read here.
     cut: bool,
+    /// A line of OpenAlgo's own below it, whatever is cut.
+    ends: Option<&'static str>,
 }
 
 impl Answer {
@@ -49,6 +52,15 @@ impl Answer {
             heading: heading.to_string(),
             text: read.to_string(),
             cut: read.len() < text.len(),
+            ends: None,
+        }
+    }
+
+    /// It with `line` as its last.
+    pub fn ending(self, line: &'static str) -> Answer {
+        Answer {
+            ends: Some(line),
+            ..self
         }
     }
 
@@ -60,6 +72,7 @@ impl Answer {
             heading: mask(&self.heading),
             cut: self.cut || text != self.text,
             text,
+            ends: self.ends,
         }
     }
 }
@@ -77,7 +90,9 @@ fn beginning(text: &str) -> &str {
 
 /// An answer as one message for a phone, of at most `limit` characters.
 fn message(answer: &Answer, limit: usize, markup: &Markup) -> String {
-    let Answer { heading, text, cut } = answer;
+    let Answer {
+        heading, text, cut, ..
+    } = answer;
     let room = limit.saturating_sub(length(heading) + 2);
     let whole = messages(text, room, markup);
     if whole.len() < 2 && !cut {
@@ -94,12 +109,21 @@ fn message(answer: &Answer, limit: usize, markup: &Markup) -> String {
     )
 }
 
+/// [`message`] with the line it ends with.
+fn whole_message(answer: &Answer, limit: usize, markup: &Markup) -> String {
+    let Some(ends) = answer.ends else {
+        return message(answer, limit, markup);
+    };
+    let room = limit.saturating_sub(length(ends) + 2);
+    format!("{}\n\n{}", message(answer, room, markup), ends)
+}
+
 /// `answer` as `channel` gets it. It is masked by now, so a key that the cut
 /// would split is gone whole.
 pub fn laid_out(channel: ChannelName, answer: &Answer) -> String {
     let mut limit = limit_of(channel);
     let markup = markup_of(channel);
-    let said = message(answer, limit, markup);
+    let said = whole_message(answer, limit, markup);
     if channel != ChannelName::Telegram {
         return said;
     }
@@ -112,7 +136,7 @@ pub fn laid_out(channel: ChannelName, answer: &Answer) -> String {
             break;
         }
         limit = limit.saturating_sub(over);
-        escaped = escape_telegram(&message(answer, limit, markup));
+        escaped = escape_telegram(&whole_message(answer, limit, markup));
     }
     escaped
 }

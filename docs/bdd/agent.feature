@@ -5332,3 +5332,568 @@ Feature: The Agent and the chart Assistant
       | resume                          |
       | delete                          |
       | change, which is refused        |
+
+  # Source: src-tauri/src/agent/chat_apps/codes.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/pairing.rs "a_code_from_the_page_pairs_the_account_that_sends_it"
+  # Test: src-tauri/src/agent/chat_apps/codes/tests.rs "a_code_pairs_the_account_that_sends_it_once"
+  # Test: src-tauri/src/agent/chat_apps/codes/tests.rs "a_code_is_kept_as_a_digest_only"
+  @FR-AI-270
+  Scenario: A code pairs the account that sends it, once
+    Given the trader made a code for Telegram on the settings page
+    When they send it to the bot from their own account
+    Then that account is paired, and the bot says so
+    And the same code pairs no second account
+
+  # Source: src-tauri/src/agent/chat_apps/codes.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/pairing.rs "a_code_lasts_ten_minutes"
+  # Test: src-tauri/src/agent/chat_apps/codes/tests.rs "five_wrong_codes_pause_the_account_for_five_minutes"
+  @FR-AI-270
+  Scenario: A code that is late, or guessed
+    Given a code was made ten minutes ago
+    When it is sent to the bot
+    Then it pairs nobody
+    And after five wrong codes the account is not listened to for five minutes, not even with the right one
+
+  # Source: src-tauri/src/agent/chat_apps/commands.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/pairing.rs "a_code_sent_in_a_group_ends_and_pairs_nobody"
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "a_code_pairs_nobody_from_anywhere_else"
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "a_code_where_others_can_read_it_ends"
+  @FR-AI-271
+  Scenario Outline: A code sent in the wrong place
+    Given the trader has a code that is still good
+    When it is sent <where>
+    Then nobody is paired
+    And the code no longer works in the direct message either
+
+    Examples:
+      | where                            |
+      | in a Telegram group              |
+      | in a Slack channel               |
+      | in a channel of a Discord server |
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "nobody_but_the_paired_account_is_answered"
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "nobody_else_and_nothing_else_reaches_a_bot"
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "nobody_but_the_paired_member_is_answered"
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "nobody_but_the_paired_account_is_answered"
+  @FR-AI-272
+  Scenario Outline: Somebody else writes to the bot
+    Given the trader's account is paired in <app>
+    When another person, a group or another bot writes to the bot, or a message is edited or forwarded
+    Then nothing is answered
+    And no bot is asked, no chat is opened and no command is followed
+
+    Examples:
+      | app      |
+      | Telegram |
+      | WhatsApp |
+      | Slack    |
+      | Discord  |
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "what_a_reply_quotes_is_not_passed_on"
+  @FR-AI-272
+  Scenario: A reply that quotes somebody
+    Given the trader answers a message of somebody else's in their chat with the bot
+    When the bot is asked
+    Then it reads what the trader typed, and not what was quoted
+
+  # Source: src-tauri/src/agent/chat_apps/store.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/pairing.rs "the_page_switches_a_pairing"
+  # Test: src-tauri/src/agent/chat_apps/store/tests.rs "a_pairing_starts_on_and_without_trading"
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_paused_app_changes_nothing"
+  @FR-AI-273
+  Scenario: The switches of a pairing
+    Given an account was just paired
+    Then the bots answer there, and nothing can be traded from it
+    When the trader turns the answers off
+    Then the app says that it is paused, whatever is sent, and only unpairing works
+
+  # Source: src-tauri/src/agent/chat_apps/store.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/pairing.rs "a_password_change_ends_every_pairing"
+  # Test: src-tauri/src/agent/chat_apps/tests/pairing.rs "a_fresh_start_ends_every_pairing"
+  # Test: src-tauri/src/agent/chat_apps/tests/pairing.rs "an_account_reset_ends_every_pairing"
+  @FR-AI-273
+  Scenario Outline: What ends a pairing
+    Given an account is paired
+    When <what>
+    Then no app is paired any more, and the account reaches no bot
+
+    Examples:
+      | what                                               |
+      | the trader changes their password                  |
+      | the trader starts fresh after a forgotten password |
+      | the account is reset                               |
+
+  # Source: src-tauri/src/agent/chat_apps/store.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "the_bot_before_reaches_nothing_once_another_is_used"
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_new_token_of_the_same_bot_keeps_the_pairing"
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "another_bot_is_paired_anew"
+  @FR-AI-273
+  Scenario: Another bot takes the place of the paired one
+    Given an account is paired with one Telegram bot
+    When the trader saves the token of another bot
+    Then the account reaches nothing through the new one until it is paired with it
+    And a new token of the same bot keeps the pairing
+
+  # Source: src-tauri/src/agent/transfer/settings_policy.rs
+  # Test: src-tauri/src/agent/transfer/tests/chat_apps.rs "nothing_of_a_pairing_leaves_in_a_file"
+  # Test: src-tauri/src/agent/transfer/tests/chat_apps.rs "a_file_changes_no_pairing"
+  @FR-AI-273
+  Scenario: The Agent moves to another computer
+    Given the trader's Discord account is paired and may trade
+    When they save the Agent as a file and bring a file in
+    Then the file holds no token, no account and no pairing
+    And no pairing, switch or token here changes, and an imported bot is no app's bot
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_message_opens_a_chat_and_its_answer_comes_back"
+  @FR-AI-274
+  Scenario: A question from the phone
+    Given the trader's Telegram is paired
+    When they ask the bot what NIFTY is at
+    Then the answer comes back to the same chat
+    And the chat is in OpenAlgo with the question and the answer
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_message_sent_while_the_bot_answers_is_read_next"
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "a_message_waits_its_turn_and_stop_ends_the_answer"
+  @FR-AI-274
+  Scenario: A second message while the bot answers
+    Given the bot is writing an answer
+    When the trader sends another message
+    Then the app says that it is read next
+    And it is asked once the first answer is over
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_flood_of_messages_is_cut_off"
+  @FR-AI-274
+  Scenario: A flood of messages
+    Given an account sends message after message
+    When more than twenty came within a minute
+    Then the others are not asked
+
+  # Source: src-tauri/src/agent/chat_apps/commands.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "the_trader_picks_who_answers"
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "the_trader_picks_who_answers_by_number"
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "each_command_answers_the_paired_member"
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "each_command_answers_the_paired_account"
+  @FR-AI-275
+  Scenario Outline: Picking a bot from the phone
+    Given the trader has two bots
+    When they ask for the list in <app> and pick the second
+    Then their next message opens a chat with that bot
+
+    Examples:
+      | app      |
+      | Telegram |
+      | WhatsApp |
+      | Slack    |
+      | Discord  |
+
+  # Source: src-tauri/src/agent/chat_apps/commands.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "stop_ends_the_answer_being_written"
+  @FR-AI-275
+  Scenario: Stopping an answer from the phone
+    Given the bot is writing an answer
+    When the trader sends stop
+    Then the answer ends, and the app says so
+
+  # Source: src-tauri/src/agent/chat_apps/through.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "an_answer_is_not_sent_after_the_app_was_unpaired"
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "an_answer_is_not_sent_while_the_app_is_paused"
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "an_answer_is_not_sent_by_another_bot"
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_stopped_telegram_bot_sends_nothing"
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "an_answer_is_not_sent_after_the_trader_signed_out"
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "an_answer_is_not_sent_to_the_phone_linked_next"
+  @FR-AI-276
+  Scenario Outline: The app is unpaired while the bot answers
+    Given the bot is writing an answer for the app
+    When <what>
+    Then nothing of the answer is sent to the app
+    And the whole answer is in the chat in OpenAlgo
+
+    Examples:
+      | what                              |
+      | the trader unpairs the app        |
+      | the trader pauses the app         |
+      | the token of another bot is saved |
+      | the Telegram bot is stopped       |
+      | the trader signs out              |
+      | another phone is linked           |
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "nothing_is_answered_while_nobody_is_signed_in"
+  @FR-AI-277
+  Scenario: A message while the trader is signed out
+    Given nobody is signed in to OpenAlgo
+    When the paired account sends several messages within an hour
+    Then it gets one line that says to sign in
+    And no bot is asked
+
+  # Source: src-tauri/src/agent/chat_apps/messenger.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "an_answer_leaves_without_keys_and_without_the_account"
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "a_bots_name_is_masked_on_its_button"
+  @FR-AI-278
+  Scenario: An answer that holds a key
+    Given a bot's answer names the trader's API key and broker account
+    When it goes to the phone
+    Then neither can be read in the message
+
+  # Source: src-tauri/src/agent/chat_apps/card.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_press_of_approve_sends_the_order_and_the_answer_goes_on"
+  # Test: src-tauri/src/agent/chat_apps/card/tests.rs "an_order_is_shown_with_every_argument"
+  @FR-AI-279
+  Scenario: An order is approved from the phone
+    Given trading from Telegram is on
+    And the bot asks to buy 1 SBIN
+    When the trader presses Approve under the order
+    Then that order is sent, once
+    And the bot goes on with its answer in the app
+
+  # Source: src-tauri/src/agent/chat_apps/card.rs
+  # Test: src-tauri/src/agent/chat_apps/card/tests.rs "what_is_no_order_is_approved_in_openalgo"
+  # Test: src-tauri/src/agent/chat_apps/card/tests.rs "an_order_names_what_it_is_for"
+  # Test: src-tauri/src/agent/chat_apps/card/tests.rs "one_press_approves_one_call"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "the_claim_takes_an_approval_of_one_order_only"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_request_that_is_not_shown_whole_is_denied_there_only"
+  @FR-AI-279
+  Scenario Outline: What cannot be approved from a phone
+    Given trading from the app is on
+    When a bot asks for <what>
+    Then the message offers Deny and no Approve, and says to open OpenAlgo
+    And an approval that comes from the app all the same is refused
+
+    Examples:
+      | what                                                 |
+      | a request to a connector                             |
+      | a save                                               |
+      | every position to be closed                          |
+      | two orders at once                                   |
+      | an order with an argument that is hidden or too long |
+
+  # Source: src-tauri/src/agent/chat_apps/card/position.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_smart_order_is_approved_as_the_order_it_sends"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_smart_order_whose_position_moved_is_not_sent"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "what_the_page_shows_later_is_not_what_the_phone_approves"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "an_approval_whose_position_cannot_be_kept_is_not_taken"
+  @FR-AI-279
+  Scenario: A smart order is approved from the position it was shown with
+    Given the trader holds 10 SBIN
+    And the bot asks for a smart order to a position of 4
+    When the request goes to the phone
+    Then it says "You hold 10. This sends: Sell 6."
+    But if the trader holds another number when they press Approve, no order is sent
+
+  # Source: src-tauri/src/agent/chat_apps/card/position.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_smart_order_that_cannot_be_sized_is_not_approved_from_a_phone"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "the_claim_asks_for_the_position_of_a_smart_order"
+  @FR-AI-279
+  Scenario: A smart order whose size is not known
+    Given the position held in SBIN cannot be read
+    When the bot asks for a smart order in SBIN
+    Then the message says so, and offers Deny and no Approve
+    And an approval that comes from the app all the same is refused
+
+  # Source: src-tauri/src/agent/chat_apps/card/position.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_close_brings_one_position_to_zero"
+  # Test: src-tauri/src/agent/chat_apps/card/position/tests.rs "a_close_says_what_is_held_when_that_is_known"
+  @FR-AI-279
+  Scenario: Closing one position says what it closes
+    Given the trader is short 10 SBIN
+    When the bot asks to close SBIN
+    Then the message says "You are short 10. This buys back all that is held of it when it is sent."
+    And Approve closes that one position, whatever is held of it by then
+
+  # Source: src-tauri/src/agent/chat_apps/card.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "with_trading_off_nothing_of_a_request_leaves"
+  # Test: src-tauri/src/agent/chat_apps/tests/sized.rs "a_pairing_that_changed_while_the_position_was_read_is_shown_nothing"
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "a_request_waits_in_openalgo_without_its_details"
+  @FR-AI-279
+  Scenario: Trading from the app is off
+    Given the trader did not turn on trading from Telegram
+    When a bot asks for an order there
+    Then the app says that a request waits in OpenAlgo
+    And the message names no symbol, size or price
+
+  # Source: src-tauri/src/agent/chat_apps/held.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_request_sent_before_the_app_was_switched_is_not_approved_after"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_request_sent_to_the_pairing_before_is_not_approved_by_the_next"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_paused_app_approves_nothing"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_request_ends_with_the_sign_out"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_request_ends_with_the_bot_it_was_sent_by"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "the_claim_reads_the_pairing_again"
+  @FR-AI-280
+  Scenario Outline: A request that was sent before something changed
+    Given a request for an order stands in the app
+    When <what>, and then Approve is pressed
+    Then no order is sent
+
+    Examples:
+      | what                                             |
+      | trading from the app was turned off and on again |
+      | the account was unpaired and paired again        |
+      | the app was paused                               |
+      | the trader signed out                            |
+      | another bot took its place                       |
+
+  # Source: src-tauri/src/agent/chat_apps/held.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "nobody_else_answers_a_request"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_made_up_token_answers_nothing"
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "nobody_else_and_no_typed_word_approves"
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "nobody_else_and_no_other_place_approves"
+  @FR-AI-280
+  Scenario: Somebody else presses the button
+    Given a request for an order stands in the trader's chat
+    When another account presses Approve, or a button is made up
+    Then no order is sent, and the request still waits for the trader
+
+  # Source: src-tauri/src/agent/chat/approval.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "the_phone_and_openalgo_answer_it_once_between_them"
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "two_presses_at_once_send_one_order"
+  @FR-AI-281
+  Scenario: Approved twice
+    Given a request for an order stands in the app and in the Inbox
+    When it is approved in both at the same moment
+    Then one order is sent
+    And the later answer is told that it was approved
+
+  # Source: src-tauri/src/agent/chat/approval.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/deciding.rs "a_request_ends_with_its_time_its_mode_and_its_account"
+  @FR-AI-281
+  Scenario Outline: A request whose time is over
+    Given a request for an order stands in the app
+    When <what>, and then Approve is pressed
+    Then no order is sent, and the app says why
+
+    Examples:
+      | what                                 |
+      | ten minutes went by                  |
+      | OpenAlgo was switched to live        |
+      | another broker account was connected |
+
+  # Source: src-tauri/src/agent/chat_apps/questions.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "the_next_message_answers_it_in_the_reports_chat"
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "it_is_offered_orders_where_both_may_trade"
+  @FR-AI-282
+  Scenario: Answering a report from the phone
+    Given a report asked in Telegram whether to close a position
+    When the trader writes back within half an hour
+    Then their message goes to the chat of that report
+    And an order it leads to waits for its own approval
+
+  # Source: src-tauri/src/agent/routines/reports/mod.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "an_automations_question_is_answered_from_telegram"
+  @FR-AI-282
+  Scenario: An automation asks before its chat is free
+    Given an automation asked the trader something, and its report reached Telegram before its chat
+    When the trader answers in Telegram
+    Then they are told to send the answer again in a minute
+    And once the report is in its chat, their message there answers it
+
+  # Source: src-tauri/src/agent/chat_apps/questions.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "a_message_answers_neither_of_two_reports"
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "a_message_answers_the_one_report_that_still_waits"
+  @FR-AI-282
+  Scenario: Two reports wait for an answer
+    Given two reports in Telegram each asked the trader something
+    When the trader writes "Yes"
+    Then it answers neither of them and goes to no bot
+    And they are told to answer each in the Inbox
+
+  # Source: src-tauri/src/agent/chat_apps/questions.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "a_report_to_another_account_asks_nobody"
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "a_report_by_another_bot_asks_nobody"
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "a_report_of_a_bot_that_is_not_talked_to_here_asks_nobody"
+  # Test: src-tauri/src/agent/chat_apps/tests/questions.rs "it_waits_for_the_account_the_pairing_and_the_bot_it_was_sent_to"
+  @FR-AI-282
+  Scenario: A report that went elsewhere
+    Given the report went to another account, by another bot, or before the app was paired again
+    When the trader writes to their bot
+    Then their message does not answer it
+
+  # Source: src-tauri/src/agent/chat_apps/whatsapp.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "an_approve_with_the_requests_number_sends_the_order_once"
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "an_answer_that_names_no_request_answers_none"
+  @FR-AI-283
+  Scenario: Approving in WhatsApp
+    Given a bot asks for an order in the trader's chat with themselves
+    When the trader writes approve and the number of the request
+    Then that order is sent once
+    And approve without the number sends nothing
+
+  # Source: src-tauri/src/agent/chat_apps/whatsapp.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "off_the_chat_with_oneself_is_a_notebook"
+  @FR-AI-283
+  Scenario: The chat with oneself stays a notebook
+    Given the trader did not turn on WhatsApp in Agent settings
+    When they write a note to themselves
+    Then no bot reads it and nothing is answered
+
+  # Source: src-tauri/src/agent/chat_apps/whatsapp.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "a_phone_linked_again_reaches_nothing_of_the_one_before"
+  # Test: src-tauri/src/agent/chat_apps/tests/whatsapp.rs "nothing_the_phone_before_hands_over_is_the_new_ones"
+  @FR-AI-283
+  Scenario: Another phone is linked
+    Given a request was sent to the phone that was linked before
+    When another phone is linked and approves it
+    Then no order is sent
+
+  # Source: src-tauri/src/agent/chat_apps/connect/saved.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "slack_is_asked_about_its_tokens_and_connected"
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "no_token_is_shown_kept_in_the_clear_or_sent"
+  @FR-AI-284
+  Scenario: Connecting Slack
+    Given the trader made a Slack app of their own
+    When they save its two tokens in Agent settings
+    Then OpenAlgo asks Slack about them and connects
+    And neither token can be read on the page, in the database or in a log
+
+  # Source: src-tauri/src/agent/chat_apps/connect/saved.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "refused_tokens_leave_the_connection_as_it_is"
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "tokens_the_app_does_not_take_are_not_kept"
+  @FR-AI-284
+  Scenario: Tokens the app does not take
+    Given Slack is connected
+    When the trader saves tokens that Slack refuses
+    Then the page says so, and the connection of before goes on
+
+  # Source: src-tauri/src/agent/chat_apps/connect/connection.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "they_run_only_while_somebody_is_signed_in"
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "what_is_saved_is_opened_at_a_sign_in"
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "the_quit_closes_them"
+  @FR-AI-285
+  Scenario: Signing out with Slack and Discord connected
+    Given Slack and Discord are connected
+    When the trader signs out
+    Then both connections are closed before the keys are gone
+    And both are opened again at the next sign-in
+
+  # Source: src-tauri/src/agent/chat_apps/connect/connection.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "a_connection_that_dropped_says_so_and_is_opened_again"
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "two_connects_at_once_leave_one_connection"
+  @FR-AI-285
+  Scenario: A connection that drops
+    Given Slack is connected
+    When the connection drops
+    Then the page says so and it is opened again
+    And there is one connection, also when two tokens are saved at once
+
+  # Source: src-tauri/src/agent/chat_apps/connect/arriving.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/slack.rs "an_event_that_comes_again_is_acted_on_once"
+  # Test: src-tauri/src/agent/chat_apps/slack/arriving/tests.rs "an_event_is_acted_on_once_also_after_a_restart"
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "a_message_that_comes_again_is_answered_once"
+  # Test: src-tauri/src/agent/chat_apps/tests/connecting.rs "an_envelope_is_acknowledged_before_it_is_read"
+  @FR-AI-286
+  Scenario: A message that is delivered twice
+    Given Slack delivers the trader's message again
+    When OpenAlgo reads it
+    Then the bot is asked once
+
+  # Source: src-tauri/src/agent/chat_apps/discord/arriving.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "nothing_trades_from_a_server_channel"
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "a_request_from_the_channel_waits_in_openalgo"
+  @FR-AI-287
+  Scenario: A bot asks for an order in the channel
+    Given the trader picked a channel and may trade from Discord
+    When their question there leads to an order
+    Then no order tool is offered, and nothing can be approved in the channel
+
+  # Source: src-tauri/src/agent/conversations/store.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "what_is_said_in_a_server_channel_lets_no_view_send_it_on"
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "nothing_said_in_a_server_channel_is_noticed"
+  # Test: src-tauri/src/agent/follow_ups/tests.rs "what_was_written_among_others_stays_marked"
+  @FR-AI-287
+  Scenario: What is said in the channel is not the trader's own word
+    Given the trader wrote a company's name to their bot in the channel
+    When a view in that chat would send the name to a connector
+    Then nothing is sent
+    And no bot keeps what was said there as a fact about the trader
+
+  # Source: src-tauri/src/agent/chat_apps/discord/arriving.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/discord.rs "a_channel_that_is_not_picked_any_more_gets_nothing"
+  @FR-AI-287
+  Scenario: The channel is cleared while a bot answers
+    Given the bot is writing an answer for the channel
+    When the trader clears the channel
+    Then nothing more is sent to the channel
+
+  # Source: src-tauri/src/agent/data/text.rs
+  # Test: src-tauri/src/agent/data/text/tests.rs "every_view_reads_as_the_web_writes_it"
+  # Test: src-tauri/src/agent/data/text/tests.rs "a_long_table_says_how_much_more_there_is"
+  # Test: src-tauri/src/agent/chat_apps/bridge/reading/tests.rs "a_view_of_what_was_read_comes_as_text"
+  @FR-AI-288
+  Scenario: A view on the phone
+    Given a bot read 30 positions and drew them as a table
+    When the answer goes to the phone
+    Then the message holds the first fifteen rows, and says how many more there are
+
+  # Source: src-tauri/src/agent/data/text.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/reading/tests.rs "what_is_drawn_is_named"
+  @FR-AI-288
+  Scenario: A chart on the phone
+    Given a bot drew a price chart
+    When the answer goes to the phone
+    Then the message says that a chart is in the chat in OpenAlgo
+
+  # Source: src-tauri/src/agent/chat_apps/mod.rs
+  # Test: src-tauri/src/agent/chat/tests/views.rs "a_chat_app_gets_the_figures_of_a_view_once"
+  @FR-AI-288
+  Scenario: A view comes once
+    Given a bot drew what it read for a question from the phone
+    When the answer goes to the phone
+    Then the message holds the figures once, as the table that OpenAlgo makes of the view
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_picture_a_connector_made_follows_the_words_in_telegram"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_gets_a_file_at_an_address_of_its_own"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_gets_no_file_at_an_address_of_anybody_elses"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "discord_gets_a_file_where_the_answer_goes"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "whatsapp_gets_a_file_in_the_chat_with_oneself"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "telegram_gets_a_document_where_it_takes_nothing_else"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_description_leaves_without_a_key"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_file_of_another_chat_is_never_sent"
+  @FR-AI-288
+  Scenario: A picture on the phone
+    Given a connector made a picture for an answer, which the chat keeps
+    When the answer goes to the phone
+    Then the picture follows its words as a file with OpenAlgo's own name
+    And no address of it, and no file of another chat, is sent
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_file_an_app_does_not_take_is_said"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "no_more_than_four_files_are_sent"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "one_file_is_on_its_way_at_a_time"
+  @FR-AI-288
+  Scenario: A video the app is too small for
+    Given a connector made a video of 30 MB for an answer to a question from Discord
+    When the answer goes to Discord
+    Then a line says that it is larger than the 10 MB Discord takes, and is in the chat in OpenAlgo
+
+  # Source: src-tauri/src/agent/chat_apps/bridge/files.rs
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "slack_is_sent_no_step_of_a_file_once_the_pairing_ends"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "a_file_is_shown_nowhere_once_its_chat_is_deleted"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "whatsapp_shows_no_file_once_the_pairing_ends"
+  # Test: src-tauri/src/agent/chat_apps/bridge/files/tests.rs "telegram_gets_no_document_once_the_pairing_or_the_bot_ends"
+  @FR-AI-288
+  Scenario Outline: A picture that is on its way when it may go no more
+    Given the bytes of a picture are on their way to an app
+    When <what> meanwhile
+    Then the picture is shown nowhere there, and nothing is said of it
+
+    Examples:
+      | what                       |
+      | the trader pauses the app  |
+      | the trader unpairs the app |
+      | the last browser signs out |
+      | the chat is deleted        |
+
+  # Source: src-tauri/src/agent/usage/text.rs
+  # Test: src-tauri/src/agent/chat_apps/tests/bridge.rs "the_weeks_usage_is_told"
+  # Test: src-tauri/src/agent/usage/tests.rs "a_week_reads_as_plain_text"
+  # Test: src-tauri/src/agent/tools/usage.rs "the_bot_reads_the_week_it_asks_for"
+  @FR-AI-289
+  Scenario: This week's usage on the phone
+    Given the bots answered in the app and in OpenAlgo this week
+    When the trader sends the usage command
+    Then the reply names the tokens and the cost of the week, by source and by bot

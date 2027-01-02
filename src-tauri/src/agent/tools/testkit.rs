@@ -232,6 +232,8 @@ impl Kit {
             pages: Default::default(),
             outside: Default::default(),
             unattended: None,
+            chat_app: false,
+            among_others: false,
             cancel: CancellationToken::new(),
         }
     }

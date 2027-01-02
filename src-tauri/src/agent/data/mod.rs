@@ -10,6 +10,7 @@
 //! | [`keys`] | what a column's figures are, by the words of its key |
 //! | [`times`] | a time cell read, and written as text or for an axis |
 //! | [`table`] | an answer read as rows and columns |
+//! | [`text`] | such a view as lines of text, for a chat app |
 //! | [`shapes`] | whether a table fits a shape, and the view that draws it |
 //! | [`text`] | such a view as lines of text or as Markdown |
 //! | [`drawn`] | every table of what an answer drew, for a report sent as text |

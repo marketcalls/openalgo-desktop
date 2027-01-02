@@ -741,6 +741,7 @@ impl AppState {
             .await;
         self.reconciler.stop();
         self.messaging.shutdown().await;
+        self.agent.close_chat_apps().await;
         self.trading.shutdown().await;
         self.strategy.shutdown().await;
         self.scalping.shutdown().await;

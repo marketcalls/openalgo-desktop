@@ -7,8 +7,9 @@
 //! both, and a crash loses none. A row marked `steering` has been handed to
 //! the running answer, which has not taken it in yet.
 
+use crate::agent::chat_apps::store::Account;
 use crate::agent::conversations::store::{
-    awaits_trader, get_conversation, insert_message, iso, stamp, NewMessage, STORED,
+    among_others, awaits_trader, get_conversation, insert_message, iso, stamp, NewMessage, STORED,
 };
 use crate::error::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
@@ -395,6 +396,24 @@ pub struct TakenIn {
     pub question: i64,
 }
 
+/// Whether any of these was written where others read along.
+fn others_read(conn: &Connection, conversation_id: i64, ids: &[i64]) -> Result<bool> {
+    let mut options = conn.prepare(
+        "SELECT options FROM ag_queued_message
+         WHERE conversation_id = ?1 AND id IN (SELECT value FROM json_each(?2))",
+    )?;
+    let mut options = options.query(params![conversation_id, ids_json(ids)?])?;
+    while let Some(row) = options.next()? {
+        let kept: String = row.get(0)?;
+        let kept: Map<String, Value> = serde_json::from_str(&kept).unwrap_or_default();
+        let private = |from: &Value| Account::from_json(from).is_some_and(|a| a.is_private());
+        if kept.get(super::CHAT_APP).is_some_and(|from| !private(from)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Take messages off the list as the running answer takes them in: the
 /// answer before them, then their words as a question. None when the chat
 /// was deleted or they are no longer the answer's to take.
@@ -407,6 +426,7 @@ pub fn take_in(
     now: DateTime<Utc>,
 ) -> Result<Option<TakenIn>> {
     let tx = crate::db::sqlite::write_transaction(conn)?;
+    let notices = others_read(&tx, conversation_id, ids)?.then(|| json!([among_others()]));
     let taken = tx.execute(
         "DELETE FROM ag_queued_message
          WHERE conversation_id = ?1 AND steering = 1
@@ -434,7 +454,7 @@ pub fn take_in(
         role: "user",
         content: words,
         tools: None,
-        notices: None,
+        notices: notices.as_ref(),
         sent_mid_turn: true,
         origin: None,
     };

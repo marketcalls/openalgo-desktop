@@ -459,6 +459,58 @@ pub fn of_user(conn: &Connection, user: &str, id: i64, now: DateTime<Utc>) -> Re
         .optional()?)
 }
 
+/// The approval `user` is asked for by a run that waits; none when it waits no
+/// more.
+pub fn approval_of(
+    conn: &Connection,
+    user: &str,
+    run_id: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<Item>> {
+    let sql = items!(
+        "i.user_id = ?2 AND i.run_id = ?3 AND i.kind = 'approval'
+         ORDER BY i.id DESC LIMIT 1"
+    );
+    let found = conn
+        .query_row(sql, params![stamp(now), user, run_id], Item::from_row)
+        .optional()?;
+    Ok(found.filter(|item| item.open))
+}
+
+/// The question `user` is asked under this name ([`NewItem::request_id`]), open
+/// or not.
+pub fn question_named(
+    conn: &Connection,
+    user: &str,
+    name: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<Item>> {
+    let sql = items!(
+        "i.user_id = ?2 AND i.request_id = ?3 AND i.kind = 'question'
+         ORDER BY i.id DESC LIMIT 1"
+    );
+    Ok(conn
+        .query_row(sql, params![stamp(now), user, name], Item::from_row)
+        .optional()?)
+}
+
+/// How the item `id` ended, in the transaction that claims the run it is
+/// about: none while it is open and that run's.
+pub fn ended(conn: &Connection, id: i64, run_id: &str) -> Result<Option<Option<String>>> {
+    let item: Option<(bool, Option<String>)> = conn
+        .query_row(
+            "SELECT state = 'open' AND run_id = ?2, outcome FROM ag_inbox WHERE id = ?1",
+            params![id, run_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    Ok(match item {
+        Some((true, _)) => None,
+        Some((false, how)) => Some(how),
+        None => Some(None),
+    })
+}
+
 /// Which open items to settle: what is named must all match.
 #[derive(Default)]
 pub struct Which<'a> {

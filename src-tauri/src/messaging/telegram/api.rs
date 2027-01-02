@@ -12,6 +12,9 @@ pub const DEFAULT_API_BASE: &str = "https://api.telegram.org";
 
 /// Ceiling for a normal Bot API call.
 const CALL_TIMEOUT: Duration = Duration::from_secs(30);
+/// For a chart, and for a file of any size a bot may send.
+const CHART_TIMEOUT: Duration = Duration::from_secs(60);
+const FILE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone)]
 pub enum TgError {
@@ -73,6 +76,13 @@ impl std::fmt::Debug for BotApi {
     }
 }
 
+/// The bot a token is of: the number it begins with, which is no secret. A
+/// new token of the same bot has the same.
+pub(crate) fn bot_of(token: &Secret) -> &str {
+    let token = token.expose();
+    token.split_once(':').map_or("", |(bot, _)| bot)
+}
+
 impl BotApi {
     pub fn new(http: reqwest::Client, base: &str, token: Secret) -> Self {
         Self {
@@ -80,6 +90,11 @@ impl BotApi {
             base: base.trim_end_matches('/').to_string(),
             token,
         }
+    }
+
+    /// The bot it speaks for.
+    pub(crate) fn bot(&self) -> &str {
+        bot_of(&self.token)
     }
 
     fn url(&self, method: &str) -> String {
@@ -209,11 +224,16 @@ impl BotApi {
         .await
     }
 
-    async fn send_form(&self, method: &str, form: Form) -> Result<Value, TgError> {
+    async fn send_form(
+        &self,
+        method: &str,
+        form: Form,
+        timeout: Duration,
+    ) -> Result<Value, TgError> {
         let resp = self
             .http
             .post(self.url(method))
-            .timeout(Duration::from_secs(60))
+            .timeout(timeout)
             .multipart(form)
             .send()
             .await
@@ -238,7 +258,7 @@ impl BotApi {
             .text("chat_id", chat_id.to_string())
             .text("caption", caption.to_string())
             .part("photo", Self::png_part(png, "chart")?);
-        self.send_form("sendPhoto", form).await
+        self.send_form("sendPhoto", form, CHART_TIMEOUT).await
     }
 
     pub async fn send_media_group(
@@ -256,6 +276,21 @@ impl BotApi {
             form = form.part(name.clone(), Self::png_part(png, &name)?);
         }
         form = form.text("media", Value::Array(media).to_string());
-        self.send_form("sendMediaGroup", form).await
+        self.send_form("sendMediaGroup", form, CHART_TIMEOUT).await
+    }
+
+    /// Send a file by `method`, which takes it in the field `field`.
+    pub(crate) async fn send_file(
+        &self,
+        chat_id: i64,
+        (method, field): (&str, &'static str),
+        file: Part,
+        caption: String,
+    ) -> Result<Value, TgError> {
+        let form = Form::new()
+            .text("chat_id", chat_id.to_string())
+            .text("caption", caption)
+            .part(field, file);
+        self.send_form(method, form, FILE_TIMEOUT).await
     }
 }

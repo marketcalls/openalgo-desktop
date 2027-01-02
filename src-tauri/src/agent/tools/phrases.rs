@@ -257,6 +257,11 @@ const PHRASES: &[(&str, Step, Say)] = &[
         Plain("Reading a skill's notes"),
     ),
     (
+        "usage_report",
+        Step::Reading,
+        Plain("Reading the agent's usage"),
+    ),
+    (
         "read_ui_guide",
         Step::Reading,
         Plain("Reading how to draw a view"),
