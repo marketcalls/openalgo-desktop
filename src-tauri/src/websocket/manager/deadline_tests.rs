@@ -370,6 +370,22 @@ async fn an_unanswered_heartbeat_ends_the_session_at_its_deadline() {
     );
 }
 
+/// What the broker sends at the very moment one of the session's waits ends
+/// is read, whichever the session turns to first (web openalgo#3039, whose
+/// listener lost a message that came as its wait ended): here the heartbeat's
+/// wait, every 5 s, and the stall watchdog's, every 15 s.
+#[tokio::test(start_paused = true)]
+async fn a_frame_that_comes_as_a_wait_ends_is_read() {
+    for _ in 0..20 {
+        let script: Vec<_> = (1..=20).map(|n| (n * 5, "PING")).collect();
+        let sent = script.len();
+        let run = run_session(plain(), usize::MAX, script, Some(103)).await;
+        assert_eq!(run.end, Some("stopped"));
+        let answered = run.sent.iter().filter(|(_, f)| f == "PONG").count();
+        assert_eq!(answered, sent, "{:?}", run.sent);
+    }
+}
+
 const KOTAK_LOGIN_OK: &str =
     r#"{"message_code":1119,"exchanges":{"nse_cm":{"value":1,"divider":100}}}"#;
 

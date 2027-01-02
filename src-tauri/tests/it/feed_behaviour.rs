@@ -379,6 +379,56 @@ async fn throttle_coalesces_and_keeps_the_latest() {
     h.handle.stop().await;
 }
 
+/// Web `test/test_feed_listener_keeps_messages.py` (openalgo#3039): the web's
+/// listener lost a message that came just as its wait ended, a price, an
+/// order update or a sign-out. Every wait of this server holds on to what it
+/// has taken, so nothing is lost when a price, an order update and a client's
+/// own message come at the end of its two short waits, the throttle's window
+/// and the ping's.
+#[tokio::test]
+async fn a_message_that_comes_as_a_wait_ends_is_kept() {
+    const WAIT: Duration = Duration::from_millis(20);
+    let bus = EventBus::new();
+    let relay = OrderRelay::register(&bus);
+    let h = start_full(FakeSource::new(known()), relay, Some(BROKER), |c| {
+        c.throttle = WAIT;
+        c.ping_interval = WAIT;
+    })
+    .await;
+    let mut ends = tokio::time::interval(WAIT);
+    let mut c = Client::connect(&h.url).await;
+    c.auth().await;
+    c.request(json!({"action": "subscribe", "symbol": "SBIN", "exchange": "NSE", "mode": 1}))
+        .await;
+    c.request(json!({"action": "subscribe_orders"})).await;
+    for round in 0..60u64 {
+        // The server's waits began within a few milliseconds of `ends`.
+        ends.tick().await;
+        tokio::time::sleep(Duration::from_millis(round % 5)).await;
+        h.source.publish(MarketUpdate::ltp(
+            InstrumentKey::new("SBIN", "NSE"),
+            900.0 + round as f64,
+            1_791_000_000_000 + round as i64,
+        ));
+        bus.publish(Event::OrderUpdate(order_update(&round.to_string())));
+        c.send(&json!({"action": "ping", "timestamp": round})).await;
+        let mut came = BTreeSet::new();
+        while came.len() < 3 {
+            let v = c.recv().await;
+            let kind = v["type"].as_str().unwrap_or_default().to_string();
+            match kind.as_str() {
+                "market_data" => assert_eq!(v["data"]["ltp"], 900.0 + round as f64),
+                "order_update" => assert_eq!(v["orderid"], round.to_string()),
+                "pong" => assert_eq!(v["client_timestamp"], round),
+                other => panic!("round {round}: unexpected {other}: {v}"),
+            }
+            assert!(came.insert(kind), "round {round}: twice: {v}");
+        }
+    }
+    h.handle.stop().await;
+    bus.shutdown(Duration::from_secs(1)).await;
+}
+
 /// Without a throttle every tick is forwarded to a reading client (the web's
 /// current behaviour).
 #[tokio::test]
