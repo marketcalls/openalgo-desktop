@@ -190,6 +190,21 @@ export interface MediaFrame {
   items: unknown[]
 }
 
+/**
+ * A connector tool's own view of the call named by `tool_id`, sent right after
+ * its `tool_end`. Read through `readMcpApp` before anything draws.
+ */
+export interface McpAppFrame {
+  type: 'mcp_app'
+  tool_id: string
+  server: string
+  server_title: string
+  tool: string
+  tool_title: string
+  page: string
+  call: string
+}
+
 /** Commands for the `/charts` terminal to apply. */
 export interface ChartCommandFrame {
   type: 'chart_command'
@@ -331,6 +346,7 @@ export type AgentFrame =
   | UiFrame
   | VizFrame
   | MediaFrame
+  | McpAppFrame
   | ChartCommandFrame
   | ConfirmFrame
   | NoticeFrame

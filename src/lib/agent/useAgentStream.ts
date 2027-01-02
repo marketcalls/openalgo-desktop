@@ -55,6 +55,7 @@ import { shouldDraw, startDrawing } from './chartReplay'
 import { failureOf } from './failedActions'
 import { cancelFrame, requestFrame } from './frame'
 import { putTurnStatus } from './liveStatus'
+import { putMcpApp } from './mcpApps/app'
 import { mergeMedia, readMedia } from './media'
 import { proseAfterStep } from './proseAfterStep'
 import { type AgentQuestionSet, readQuestionSet } from './questions'
@@ -630,6 +631,9 @@ export function useAgentStream(options: UseAgentStreamOptions = {}): UseAgentStr
           }
           break
         }
+        case 'mcp_app':
+          if (putMcpApp(draft.tools, frame)) scheduleFlush()
+          break
         case 'chart_command':
           commandsRef.current += 1
           if (
