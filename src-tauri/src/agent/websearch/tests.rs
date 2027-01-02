@@ -5,7 +5,7 @@
 //!
 //! The web's `test/test_agent_webfetch.py` and
 //! `test_agent_websearch_settings.py` are ported in `fetch_url`, `keyed`,
-//! `sources`, `fetch`, `preferred` and `prompt`, its `test_agent_page_reader.py`
+//! `serpapi`, `sources`, `fetch`, `preferred` and `prompt`, its `test_agent_page_reader.py`
 //! in `page_reader`.
 
 mod chain;
@@ -20,6 +20,7 @@ mod preferred;
 mod prompt;
 mod providers;
 mod research;
+mod serpapi;
 mod sources;
 mod taint;
 mod tool;
@@ -45,6 +46,7 @@ pub const FIRECRAWL_SEARCH: &str = "/firecrawl/v2/search";
 pub const FIRECRAWL_SCRAPE: &str = "/firecrawl/v2/scrape";
 pub const TINYFISH_SEARCH: &str = "/tinyfish/search";
 pub const TINYFISH_FETCH: &str = "/tinyfish/fetch";
+pub const SERPAPI_SEARCH: &str = "/serpapi/search.json";
 
 pub fn ctx() -> TestCtx {
     let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now());
@@ -67,6 +69,7 @@ pub fn net_on(fake: &FakeServer, places: usize) -> Net {
         firecrawl_scrape: fake.url(FIRECRAWL_SCRAPE),
         tinyfish_search: fake.url(TINYFISH_SEARCH),
         tinyfish_fetch: fake.url(TINYFISH_FETCH),
+        serpapi_search: fake.url(SERPAPI_SEARCH),
         pages: Reach {
             lookup: Arc::new(page_reader::Names::default()),
             ..Reach::internet()

@@ -1,8 +1,8 @@
 //! Web search and page fetch for the Agent (the web's
 //! `services/agent/tools/websearch.py`, `services/agent/web_prompt.py` and
 //! the web search block of `services/agent/settings.py`): links from
-//! DuckDuckGo, Exa, Firecrawl, Tavily or TinyFish, a cited answer from
-//! Exa or Perplexity, and the text of one page from Exa, Firecrawl or
+//! DuckDuckGo, Exa, Firecrawl, SerpApi, Tavily or TinyFish, a cited answer
+//! from Exa or Perplexity, and the text of one page from Exa, Firecrawl or
 //! TinyFish.
 //!
 //! - this file: the providers, the setting keys and their defaults and
@@ -19,6 +19,7 @@
 //! - `keyed`: Firecrawl and TinyFish, each a link search and a page read,
 //!   and which provider a link search or a page read goes to.
 //! - `exa`: Exa, on one key a link search, a page read and a cited answer.
+//! - `serpapi`: SerpApi, a link search on Google's results.
 //! - `page_reader`, `page_text`: a page read from this computer, for a page no
 //!   provider with a key reads, and its words.
 //! - `duckduckgo`: the keyless provider through DuckDuckGo's html and lite
@@ -42,6 +43,7 @@ pub mod payloads;
 pub mod probe;
 pub mod prompt;
 pub mod providers;
+pub mod serpapi;
 pub mod service;
 pub mod settings;
 pub mod sources;
@@ -56,6 +58,7 @@ pub const DUCKDUCKGO: &str = "duckduckgo";
 pub const EXA: &str = "exa";
 pub const FIRECRAWL: &str = "firecrawl";
 pub const PERPLEXITY: &str = "perplexity";
+pub const SERPAPI: &str = "serpapi";
 pub const TAVILY: &str = "tavily";
 pub const TINYFISH: &str = "tinyfish";
 /// This computer, as who reads a page (`PROVIDER_DIRECT`).
@@ -64,7 +67,7 @@ pub const DIRECT: &str = "direct";
 /// The keyed link providers, in the order one is tried when the
 /// configured provider cannot answer (`KEYED_LINK_PROVIDERS`): Tavily
 /// first, as it was the only one for a long time.
-pub const KEYED_LINK_PROVIDERS: &[&str] = &[TAVILY, EXA, FIRECRAWL, TINYFISH];
+pub const KEYED_LINK_PROVIDERS: &[&str] = &[TAVILY, EXA, FIRECRAWL, TINYFISH, SERPAPI];
 
 /// The providers that read a page for `web_fetch`, in the order one is
 /// borrowed (`FETCH_PROVIDERS`).
@@ -178,6 +181,16 @@ pub const PROVIDERS: &[ProviderSpec] = &[
         description: "Answers a question from current sources and cites them. It returns no links, so it answers web_research and leaves web_search to another provider.",
         fetch: false,
         research: true,
+    },
+    ProviderSpec {
+        id: SERPAPI,
+        label: "SerpApi",
+        needs_key: true,
+        result_kind: "links",
+        tool: "web_search",
+        description: "Returns links and snippets from Google search results.",
+        fetch: false,
+        research: false,
     },
     ProviderSpec {
         id: TAVILY,

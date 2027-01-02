@@ -1,5 +1,5 @@
 //! The `websearch` toolkit (the web's `WebSearchToolkit`): `web_search`
-//! for links from DuckDuckGo, Exa, Firecrawl, Tavily or TinyFish,
+//! for links from DuckDuckGo, Exa, Firecrawl, SerpApi, Tavily or TinyFish,
 //! `web_research` for a cited answer from Exa or Perplexity, and
 //! `web_fetch` for the text of one page through Exa, Firecrawl or
 //! TinyFish, or from this computer. Offered on every surface, only when the turn's Web search

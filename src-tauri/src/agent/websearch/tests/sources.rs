@@ -79,6 +79,7 @@ fn the_providers_are_listed_by_name() {
         "Exa",
         "Firecrawl",
         "Perplexity",
+        "SerpApi",
         "Tavily",
         "TinyFish",
     ];

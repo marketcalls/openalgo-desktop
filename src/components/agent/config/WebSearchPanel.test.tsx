@@ -88,6 +88,20 @@ function provider(
       api_key_last_used_at: null,
       ready: false,
     },
+    serpapi: {
+      id: 'serpapi',
+      label: 'SerpApi',
+      needs_key: true,
+      result_kind: 'links',
+      tool: 'web_search',
+      description: 'Returns links and snippets from Google search results.',
+      fetch: false,
+      research: false,
+      has_api_key: false,
+      api_key_fingerprint: null,
+      api_key_last_used_at: null,
+      ready: false,
+    },
     firecrawl: {
       id: 'firecrawl',
       label: 'Firecrawl',
@@ -282,6 +296,47 @@ describe('WebSearchPanel page fetch', () => {
 })
 
 describe('WebSearchPanel keys', () => {
+  // The web's case (openalgo#3029).
+  it('selects SerpApi and saves its key without keeping the key in the form', async () => {
+    const rows = (overrides: Partial<WebSearchProvider> = {}) => [
+      provider('duckduckgo'),
+      provider('firecrawl'),
+      provider('serpapi', overrides),
+    ]
+    respond(config({ fetch_direct: true, fetch_ready: true, providers: rows() }))
+    const selected = { provider: 'serpapi', fetch_direct: true, fetch_ready: true } as const
+    update.mockResolvedValue(config({ ...selected, providers: rows() }))
+    setKey.mockResolvedValue(
+      config({
+        ...selected,
+        providers: rows({ has_api_key: true, ready: true, api_key_fingerprint: '...test' }),
+      })
+    )
+    wrap(<WebSearchPanel />)
+    expect(await screen.findByText(/SerpApi, Tavily or TinyFish instead/)).toBeInTheDocument()
+
+    await userEvent.click(await screen.findByRole('combobox', { name: 'Search provider' }))
+    await userEvent.click(screen.getByRole('option', { name: 'SerpApi (no key stored)' }))
+    await userEvent.click(screen.getByRole('button', { name: /Save settings/ }))
+    expect(
+      await screen.findByText(
+        'SerpApi is selected but no SerpApi key is stored, so link searches run on DuckDuckGo.'
+      )
+    ).toBeVisible()
+    expect(update).toHaveBeenCalledWith({ provider: 'serpapi' })
+
+    const key = screen.getByPlaceholderText('Paste the SerpApi key')
+    await userEvent.type(key, 'fake-serpapi-key')
+    const [saveKey] = screen
+      .getAllByRole<HTMLButtonElement>('button', { name: 'Save key' })
+      .filter((button) => !button.disabled)
+    await userEvent.click(saveKey)
+
+    expect(await screen.findByText('Link searches run on SerpApi.')).toBeVisible()
+    expect(setKey).toHaveBeenCalledWith('serpapi', 'fake-serpapi-key')
+    expect(key).toHaveValue('')
+  })
+
   it('names who takes over before a key is removed', async () => {
     const stored = { has_api_key: true, ready: true }
     respond(config({ providers: [provider('duckduckgo'), provider('exa', stored)] }))

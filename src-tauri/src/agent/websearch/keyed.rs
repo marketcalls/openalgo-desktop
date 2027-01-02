@@ -2,7 +2,8 @@
 //! `_tinyfish_search`, `_firecrawl_fetch`, `_tinyfish_fetch` and the
 //! `_LINK_SEARCH` and `_PAGE_FETCH` tables): each answers `web_search`
 //! with links and `web_fetch` with the text of one page, on one key. Exa,
-//! which answers those two and `web_research`, is in `exa`.
+//! which answers those two and `web_research`, is in `exa`, and SerpApi,
+//! which answers the first only, in `serpapi`.
 //!
 //! A page is asked for as markdown, with no links: a fetched page cannot
 //! hand the model new addresses to fetch (the fetch boundary,
@@ -14,7 +15,7 @@ use super::providers::{
     self, ask_json, bounded, Age, Ask, Auth, Failed, Link, Net, Outcome, FETCH_PROVIDER_TIMEOUT_MS,
     FETCH_TIMEOUT, MAX_SNIPPET_CHARS, MAX_TITLE_CHARS, SEARCH_TIMEOUT,
 };
-use super::{exa, label, EXA, FIRECRAWL, TAVILY, TINYFISH};
+use super::{exa, label, serpapi, EXA, FIRECRAWL, SERPAPI, TAVILY, TINYFISH};
 use crate::security::Secret;
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -38,6 +39,7 @@ pub async fn search_with(
         EXA => exa::search(net, query, max_results, key).await,
         FIRECRAWL => firecrawl_search(net, query, max_results, key).await,
         TINYFISH => tinyfish_search(net, query, max_results, key).await,
+        SERPAPI => serpapi::search(net, query, max_results, key).await,
         other => Outcome::failed(other, format!("{} does not return links.", label(other))),
     }
 }

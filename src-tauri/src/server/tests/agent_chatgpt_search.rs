@@ -112,7 +112,7 @@ async fn the_web_search_configuration_reads_and_writes_as_the_web() {
             "daily_cap": 200
         })
     );
-    assert_eq!(v["data"]["providers"].as_array().unwrap().len(), 6);
+    assert_eq!(v["data"]["providers"].as_array().unwrap().len(), 7);
     let (s, v) = h
         .json(call(
             Method::PUT,
@@ -140,7 +140,7 @@ async fn the_web_search_configuration_reads_and_writes_as_the_web() {
         (
             StatusCode::BAD_REQUEST,
             json!(
-                "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
+                "provider must be one of: duckduckgo, exa, firecrawl, perplexity, serpapi, tavily, tinyfish"
             )
         )
     );
@@ -182,7 +182,7 @@ async fn a_key_goes_in_write_only_and_comes_back_as_a_fingerprint() {
         (
             StatusCode::BAD_REQUEST,
             json!(
-                "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
+                "provider must be one of: duckduckgo, exa, firecrawl, perplexity, serpapi, tavily, tinyfish"
             )
         ),
         "the provider is resolved first"
@@ -330,6 +330,40 @@ async fn a_provider_test_runs_one_real_query_and_never_stores_a_typed_key() {
         ))
         .await;
     assert_eq!(v["message"], "Tavily answered but returned no results. It is most likely rate limiting this server; try again in a minute.");
+}
+
+/// Web `test_serpapi_selection_and_key_are_saved_through_the_api`.
+#[tokio::test]
+async fn serpapi_and_its_key_are_saved_and_the_key_never_shown() {
+    let (h, c, t) = harness();
+    let url = "/agent/api/websearch";
+    let (_, initial) = h.json(call(Method::GET, url, None, &c, &t)).await;
+    assert_eq!(initial["data"]["provider"], "duckduckgo");
+    let chosen = Some(r#"{"provider": "serpapi"}"#);
+    let (s, _) = h.json(call(Method::PUT, url, chosen, &c, &t)).await;
+    assert_eq!(s, StatusCode::OK);
+    let key = "fake-serpapi-saved-key";
+    let body = json!({ "api_key": key }).to_string();
+    let keyed = format!("{url}/providers/serpapi/key");
+    let (s, saved) = h.json(call(Method::PUT, &keyed, Some(&body), &c, &t)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(saved["message"], "SerpApi key stored");
+
+    let (_, loaded) = h.json(call(Method::GET, url, None, &c, &t)).await;
+    assert_eq!(loaded["data"]["provider"], "serpapi");
+    let rows = loaded["data"]["providers"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["id"] == "serpapi").unwrap();
+    assert_eq!(
+        (row["ready"].clone(), row["has_api_key"].clone()),
+        (json!(true), json!(true))
+    );
+    assert_eq!(
+        (row["fetch"].clone(), row["research"].clone()),
+        (json!(false), json!(false))
+    );
+    assert!(!format!("{saved}{loaded}").contains(key));
+    let stored = crate::agent::websearch::settings::stored_key(h.ctx(), "serpapi").unwrap();
+    assert_eq!(stored.expose(), key);
 }
 
 /// Web 46af9591f: an Exa, Firecrawl or TinyFish test runs a search and then

@@ -3791,6 +3791,43 @@ Feature: The Agent and the chart Assistant
     And no request carries a cookie, a key or the address of the page before
     And a page that is too large is cut and says so, and one that takes too long is given up
 
+  # Source: src-tauri/src/agent/websearch/serpapi.rs
+  # Test: src-tauri/src/agent/websearch/tests/serpapi.rs "it_is_asked_after_the_other_providers_with_a_key"
+  # Test: src-tauri/src/agent/websearch/tests/serpapi.rs "it_answers_first_when_the_trader_chose_it"
+  # Test: src/lib/agent/webSearchRouting.test.ts "names the chosen provider before the others"
+  @FR-AI-400
+  Scenario Outline: When SerpApi is asked for links
+    Given <provider> is the search provider and there are keys for <keys>
+    When the Agent searches the web
+    Then <answers> is asked first, and the Web search page names the same one
+
+    Examples:
+      | provider   | keys                 | answers    |
+      | SerpApi    | SerpApi and Tavily   | SerpApi    |
+      | SerpApi    | Tavily               | Tavily     |
+      | Firecrawl  | SerpApi and TinyFish | TinyFish   |
+      | Firecrawl  | SerpApi              | SerpApi    |
+      | DuckDuckGo | SerpApi              | DuckDuckGo |
+
+  # Source: src-tauri/src/agent/websearch/serpapi.rs
+  # Test: src-tauri/src/agent/websearch/tests/serpapi.rs "what_serpapi_writes_about_an_error_is_never_quoted"
+  # Test: src-tauri/src/agent/websearch/tests/serpapi.rs "a_connection_that_fails_does_not_tell_the_address"
+  # Test: src-tauri/src/agent/websearch/tests/serpapi.rs "a_redirect_is_not_followed"
+  # Test: src-tauri/src/agent/websearch/tests/serpapi.rs "the_key_is_masked_in_an_address"
+  @FR-AI-400
+  Scenario Outline: The SerpApi key stays between OpenAlgo and SerpApi
+    Given a SerpApi key, which stands in the address OpenAlgo asks SerpApi at
+    When SerpApi <answer>
+    Then the Agent says <said>
+    And the key is in no message, no log and no other request
+
+    Examples:
+      | answer                                      | said                                   |
+      | refuses the key and repeats the address     | that SerpApi rejected the stored key   |
+      | answers an error that repeats the address   | that it could not complete the search  |
+      | does not answer                             | that it could not be reached           |
+      | sends OpenAlgo on to another address        | that it rejected the request           |
+
   # Source: src-tauri/src/agent/tools/websearch/research.rs
   # Test: src-tauri/src/agent/websearch/tests/research.rs "the_chosen_provider_answers_first_when_it_can_answer_a_question"
   # Test: src/lib/agent/webSearchRouting.test.ts "with %s chosen and keys for %j"

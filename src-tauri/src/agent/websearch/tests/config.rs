@@ -62,11 +62,12 @@ async fn the_configuration_describes_every_key_and_shows_none() {
             "exa",
             "firecrawl",
             "perplexity",
+            "serpapi",
             "tavily",
             "tinyfish"
         ]
     );
-    let tavily = &c["providers"][4];
+    let tavily = &c["providers"][5];
     assert_eq!(
         (tavily["has_api_key"].clone(), tavily["ready"].clone()),
         (json!(true), json!(true))
@@ -101,12 +102,12 @@ fn the_provider_vocabulary_is_closed_and_case_insensitive() {
     for bad in ["bing", "", "duckduckgo2"] {
         assert_eq!(
             provider_spec(bad).unwrap_err(),
-            "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
+            "provider must be one of: duckduckgo, exa, firecrawl, perplexity, serpapi, tavily, tinyfish"
         );
     }
     assert_eq!(
         prepare(&body(json!({"provider": null}))).unwrap_err(),
-        "provider must be one of: duckduckgo, exa, firecrawl, perplexity, tavily, tinyfish"
+        "provider must be one of: duckduckgo, exa, firecrawl, perplexity, serpapi, tavily, tinyfish"
     );
 }
 

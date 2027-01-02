@@ -403,6 +403,17 @@ policy names (`agent/apps/policy.rs`), nothing of the app window's bridge
 - **A link's name is not looked up.** A name on the internet can lead to a
   private number once the browser asks for it. The trader reads the name first.
 
+## SerpApi's key stands in the address
+
+SerpApi takes its key only as a part of the address (`api_key=`), where every
+other search provider takes a header. The search goes over TLS on the Agent's
+client, which follows no redirect and sends no referrer, so the key reaches
+SerpApi and nobody else; OpenAlgo writes the address into no log, error or
+answer, and nothing SerpApi writes about an error is repeated
+(`agent::websearch::tests::serpapi`). Residual: SerpApi's own request logs, and
+a proxy the trader's company opens TLS at, see the key in the address as well
+as they would see a header. A trader who doubts it makes a new key at SerpApi.
+
 ## The Agent's page reads (web_fetch)
 
 `web_fetch` sends a page address to Exa, Firecrawl or TinyFish, which read the

@@ -1,14 +1,14 @@
 //! The Agent's requests outside a model turn: the ChatGPT plan's sign-in
 //! (keys, token exchange, renewal, revocation, models) and the web search and
-//! page read providers (DuckDuckGo, Exa, Firecrawl, Perplexity, Tavily,
-//! TinyFish).
+//! page read providers (DuckDuckGo, Exa, Firecrawl, Perplexity, SerpApi,
+//! Tavily, TinyFish).
 //!
 //! One client for the process, built on first use with the Agent's own
 //! client settings (`run::client::http_client`: rustls on ring, no
 //! redirect, the link-local guard), never the broker one. Every request
 //! sets its own timeout. A request's failure is described by its kind
-//! only: a transport error's text can quote the URL (a search query) or
-//! the body (a refresh token).
+//! only: a transport error's text can quote the URL (a search query, and
+//! SerpApi's key) or the body (a refresh token).
 
 use parking_lot::Mutex;
 use std::sync::LazyLock;

@@ -41,6 +41,7 @@ pub const FIRECRAWL_SEARCH_URL: &str = "https://api.firecrawl.dev/v2/search";
 pub const FIRECRAWL_SCRAPE_URL: &str = "https://api.firecrawl.dev/v2/scrape";
 pub const TINYFISH_SEARCH_URL: &str = "https://api.search.tinyfish.ai";
 pub const TINYFISH_FETCH_URL: &str = "https://api.fetch.tinyfish.ai";
+pub const SERPAPI_SEARCH_URL: &str = "https://serpapi.com/search.json";
 
 /// The most of one provider answer read: a page's text is kept to 400,000
 /// characters, and this leaves room for its JSON and metadata.
@@ -112,6 +113,7 @@ pub struct Net {
     pub firecrawl_scrape: String,
     pub tinyfish_search: String,
     pub tinyfish_fetch: String,
+    pub serpapi_search: String,
     /// Where a page read from this computer may be.
     pub pages: Reach,
     pub gate: Arc<Semaphore>,
@@ -130,6 +132,7 @@ static DEFAULT_NET: LazyLock<Net> = LazyLock::new(|| Net {
     firecrawl_scrape: FIRECRAWL_SCRAPE_URL.into(),
     tinyfish_search: TINYFISH_SEARCH_URL.into(),
     tinyfish_fetch: TINYFISH_FETCH_URL.into(),
+    serpapi_search: SERPAPI_SEARCH_URL.into(),
     pages: Reach::internet(),
     gate: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
     gate_wait: GATE_WAIT,
@@ -334,6 +337,9 @@ pub enum Auth<'a> {
     Bearer(&'a Secret),
     /// The key in a header of the provider's own (Exa and TinyFish).
     Header(&'static str, &'a Secret),
+    /// The key in the address, under a name of the provider's own (SerpApi,
+    /// which takes it nowhere else).
+    Query(&'static str, &'a Secret),
 }
 
 /// One request to a keyed provider.
@@ -371,6 +377,9 @@ pub async fn ask_json(ask: Ask<'_>) -> Result<Value, Failed> {
     if !ask.query.is_empty() {
         url.query_pairs_mut().extend_pairs(ask.query.iter());
     }
+    if let Auth::Query(name, key) = ask.auth {
+        url.query_pairs_mut().append_pair(name, key.expose());
+    }
     let mut request = match ask.body {
         Some(body) => client.post(url.as_str()).json(body),
         None => client.get(url.as_str()),
@@ -378,6 +387,7 @@ pub async fn ask_json(ask: Ask<'_>) -> Result<Value, Failed> {
     request = match ask.auth {
         Auth::Bearer(key) => request.bearer_auth(key.expose()),
         Auth::Header(name, key) => request.header(name, key.expose()),
+        Auth::Query(..) => request,
     };
     let mut response = request.timeout(ask.timeout).send().await.map_err(|e| {
         tracing::error!(
